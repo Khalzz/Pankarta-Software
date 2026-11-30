@@ -7,7 +7,7 @@
 // Inputs (the model pipelines' bind groups - there are only four):
 //   0 - the mesh's texture   1 - the camera
 //   2 - the mesh's transform 3 - the light (it carries the time too, and
-//                                  the sun's shadow map)
+//       and its glow               the sun's shadow map)
 
 struct CameraUniform {
     view_proj: mat4x4<f32>,
@@ -26,6 +26,8 @@ struct Transform {
     // The lowest corner of the mesh's geometry, in its model (see
     // MeshUniform).
     bounds_min: vec4<f32>,
+    // Its material's emissive factor (rgb, linear) - see `emissive`.
+    emissive: vec4<f32>,
 };
 
 struct Light {
@@ -61,6 +63,12 @@ var<uniform> camera: CameraUniform;
 
 @group(2) @binding(0)
 var<uniform> transform: Transform;
+// The mesh's emissive map (plain white if its material has none) - times
+// `transform.emissive`, the light it gives off by itself (see `emissive`).
+@group(2) @binding(1)
+var t_emissive: texture_2d<f32>;
+@group(2) @binding(2)
+var s_emissive: sampler;
 
 @group(3) @binding(0)
 var<uniform> light: Light;
@@ -163,6 +171,12 @@ struct FragmentIn {
     // facing away from it) - in between at a shadow's soft edge. 1 without
     // shadows, or on a node they don't fall on (Model::receives_shadows).
     shadow: f32,
+    // The light the surface gives off by itself (linear, can pass 1) - its
+    // glTF material's emissive map times its emissive factor, 0 for none.
+    // Added to `lit_color` after the lighting, so it shows in the dark and
+    // in shadow alike; a shader working out its own color adds it the same
+    // way (`f.lighting * color + f.emissive`).
+    emissive: vec3<f32>,
 }
 
 // Where a point the sun's view `clip` puts falls in its map (0..1).
@@ -553,7 +567,10 @@ fn fs_main(in: VertexOutput, @builtin(front_facing) front_facing: bool) -> @loca
     if (light.shadow_debug.x > 0.5 && in.receives_shadows > 0.5 && light.shadow_params.x > 0.5) {
         lighting *= cascade_tint(in.world_position, face_normal);
     }
-    let result = lighting * object_color.xyz;
+    // What it gives off by itself - after the lighting, so the sun, the
+    // shadows and the ambient light don't change it.
+    let emissive = textureSample(t_emissive, s_emissive, in.tex_coords).rgb * transform.emissive.rgb;
+    let result = lighting * object_color.xyz + emissive;
 
     // Long-distance atmospheric haze - same start/end as water.wgsl's fog,
     // fading toward the sky's horizon haze (SkyboxRender::new_procedural's
@@ -564,5 +581,5 @@ fn fs_main(in: VertexOutput, @builtin(front_facing) front_facing: bool) -> @loca
     let fogged_color = mix(result, vec3<f32>(0.448, 0.604, 0.711), fog_factor);
     let lit = vec4<f32>(fogged_color, object_color.a);
 
-    return fragment(FragmentIn(in.world_position, in.world_position + engine.camera_position, normal, in.tex_coords, object_color, lit, front_facing, in.local_position, normalize(in.local_normal), in.local_bounds_min, lighting, shadow));
+    return fragment(FragmentIn(in.world_position, in.world_position + engine.camera_position, normal, in.tex_coords, object_color, lit, front_facing, in.local_position, normalize(in.local_normal), in.local_bounds_min, lighting, shadow, emissive));
 }

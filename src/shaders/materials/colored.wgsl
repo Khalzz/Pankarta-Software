@@ -6,5 +6,5 @@ struct Params {
 }
 
 fn fragment(f: FragmentIn) -> vec4<f32> {
-    return vec4<f32>(f.lighting * f.base_color.rgb * params.color.rgb, f.base_color.a * params.color.a);
+    return vec4<f32>(f.lighting * f.base_color.rgb * params.color.rgb + f.emissive, f.base_color.a * params.color.a);
 }

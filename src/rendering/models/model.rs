@@ -56,6 +56,36 @@ pub struct Material {
     pub name: String,
     pub diffuse_texture: Texture,
     pub bind_group: wgpu::BindGroup,
+    /// The light it gives off by itself, whatever lights it - this map
+    /// (sRGB, plain white if it has none) times `emissive` (linear, 0 for
+    /// none - can go past 1): glTF's emissiveTexture and emissiveFactor
+    /// (times KHR_materials_emissive_strength). Each of its meshes carries
+    /// a copy (see `Emissive`).
+    pub(crate) emissive_texture: Texture,
+    pub(crate) emissive: [f32; 3],
+}
+
+/// A mesh's material's glow (see `Material::emissive_texture`) - in its bind
+/// group 2, next to its transform, so it's there whichever shader draws the
+/// mesh (see standard_template.wgsl's `emissive`).
+#[derive(Clone)]
+pub(crate) struct Emissive {
+    pub(crate) texture: Texture,
+    pub(crate) color: [f32; 3],
+}
+
+/// A mesh's bind group 2 (see `Mesh::create_bind_group_layout`): its
+/// transform buffer and its emissive map.
+pub(crate) fn mesh_bind_group(device: &Device, layout: &wgpu::BindGroupLayout, transform_buffer: &wgpu::Buffer, emissive: &Texture, label: &str) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some(label),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry { binding: 0, resource: transform_buffer.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&emissive.view) },
+            wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&emissive.sampler) },
+        ],
+    })
 }
 
 pub struct Mesh {
@@ -89,6 +119,8 @@ pub struct Mesh {
     /// node's `ModelMesh::visible` on the node's own copy (see
     /// `properties::Model::mesh_mut`).
     pub visible: bool,
+    /// Its material's glow (see `Emissive`).
+    pub(crate) emissive: Emissive,
 }
 
 /// The object a mesh key belongs to: the key without the `#primN` an object
@@ -159,21 +191,23 @@ impl Model {
 }
 
 /// What a mesh's transform buffer holds (its bind group 2): where the mesh
-/// is in its model, then the lowest corner of its geometry there - see
-/// standard_template.wgsl's `Transform`.
+/// is in its model, the lowest corner of its geometry there, and its
+/// material's emissive factor - see standard_template.wgsl's `Transform`.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 pub(crate) struct MeshUniform {
     pub(crate) matrix: [[f32; 4]; 4],
     /// x, y, z - and 0, to fill the vector.
     pub(crate) bounds_min: [f32; 4],
+    /// r, g, b (linear) - and 0, to fill the vector.
+    pub(crate) emissive: [f32; 4],
 }
 
 impl MeshUniform {
     /// `transform` (the mesh's in its model), and the lowest corner of
     /// `local_bounds` (its geometry's, in its own space) once `transform` has
-    /// put it there.
-    pub(crate) fn new(transform: &Transform3D, local_bounds: ([f32; 3], [f32; 3])) -> Self {
+    /// put it there - and `emissive`, its material's emissive factor.
+    pub(crate) fn new(transform: &Transform3D, local_bounds: ([f32; 3], [f32; 3]), emissive: [f32; 3]) -> Self {
         let matrix: [[f32; 4]; 4] = transform.matrix().into();
         let (lo, hi) = local_bounds;
         let mut bounds_min = [f32::MAX; 3];
@@ -189,7 +223,7 @@ impl MeshUniform {
                 bounds_min[axis] = bounds_min[axis].min(moved);
             }
         }
-        Self { matrix, bounds_min: [bounds_min[0], bounds_min[1], bounds_min[2], 0.0] }
+        Self { matrix, bounds_min: [bounds_min[0], bounds_min[1], bounds_min[2], 0.0], emissive: [emissive[0], emissive[1], emissive[2], 0.0] }
     }
 }
 
@@ -203,12 +237,8 @@ impl Mesh {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        queue.write_buffer(&transform_buffer, 0, bytemuck::cast_slice(&[MeshUniform::new(&self.transform, self.local_bounds)]));
-        let transform_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("shared mesh transform bind group"),
-            layout,
-            entries: &[wgpu::BindGroupEntry { binding: 0, resource: transform_buffer.as_entire_binding() }],
-        });
+        queue.write_buffer(&transform_buffer, 0, bytemuck::cast_slice(&[MeshUniform::new(&self.transform, self.local_bounds, self.emissive.color)]));
+        let transform_bind_group = mesh_bind_group(device, layout, &transform_buffer, &self.emissive.texture, "shared mesh transform bind group");
         Mesh {
             name: self.name.clone(),
             first_index: self.first_index,
@@ -224,6 +254,7 @@ impl Mesh {
             double_sided: self.double_sided,
             local_bounds: self.local_bounds,
             visible: self.visible,
+            emissive: self.emissive.clone(),
         }
     }
 
@@ -271,7 +302,7 @@ impl Mesh {
     /// drawn exactly as loaded. (`transform` already has a nested mesh's
     /// parent in - see asset_manager::gltf::traverse_node.)
     pub fn update_transform(&self, queue: &wgpu::Queue) {
-        queue.write_buffer(&self.transform_buffer, 0, bytemuck::cast_slice(&[MeshUniform::new(&self.transform, self.local_bounds)]));
+        queue.write_buffer(&self.transform_buffer, 0, bytemuck::cast_slice(&[MeshUniform::new(&self.transform, self.local_bounds, self.emissive.color)]));
     }
 
     pub fn change_transform(&mut self, queue: &wgpu::Queue, transform: Transform3D) {
@@ -285,14 +316,33 @@ impl Mesh {
         device.create_bind_group_layout(&BindGroupLayoutDescriptor {
             label: Some("transform_bind_group_layout"),
             entries: &[
+                // The transform (and the emissive factor, read by the
+                // fragment shader).
                 wgpu::BindGroupLayoutEntry {
                     binding: 0,
-                    visibility: wgpu::ShaderStages::VERTEX,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
                         has_dynamic_offset: false,
                         min_binding_size: None,
                     },
+                    count: None,
+                },
+                // The emissive map (see `Emissive`).
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        multisampled: false,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
             ],

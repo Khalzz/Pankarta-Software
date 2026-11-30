@@ -344,7 +344,9 @@ pub(crate) fn build_mesh_model(name: &str, vertices: &[ModelVertex], indices: &[
         label: Some("primitive_material_bind_group"),
     });
 
-    let materials = vec![model::Material { name: "Default Material".to_owned(), diffuse_texture: default_texture, bind_group }];
+    // No glow until a `Material` gives it one.
+    let emissive = model::Emissive { texture: default_texture.clone(), color: [0.0; 3] };
+    let materials = vec![model::Material { name: "Default Material".to_owned(), diffuse_texture: default_texture, bind_group, emissive_texture: emissive.texture.clone(), emissive: emissive.color }];
 
     let mut geometry = ModelGeometry::default();
     let (first_index, base_vertex) = geometry.add(vertices, indices);
@@ -361,14 +363,10 @@ pub(crate) fn build_mesh_model(name: &str, vertices: &[ModelVertex], indices: &[
     }
     let transform_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("primitive transform buffer"),
-        contents: bytemuck::cast_slice(&[model::MeshUniform::new(&transform, local_bounds)]),
+        contents: bytemuck::cast_slice(&[model::MeshUniform::new(&transform, local_bounds, emissive.color)]),
         usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
     });
-    let transform_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("primitive transform bind group"),
-        layout: transform_bind_group_layout,
-        entries: &[wgpu::BindGroupEntry { binding: 0, resource: transform_buffer.as_entire_binding() }],
-    });
+    let transform_bind_group = model::mesh_bind_group(device, transform_bind_group_layout, &transform_buffer, &emissive.texture, "primitive transform bind group");
 
     let mesh = model::Mesh {
         name: name.to_owned(),
@@ -385,6 +383,7 @@ pub(crate) fn build_mesh_model(name: &str, vertices: &[ModelVertex], indices: &[
         double_sided,
         local_bounds,
         visible: true,
+        emissive,
     };
     let mut opaque = HashMap::new();
     opaque.insert(name.to_owned(), mesh);

@@ -62,28 +62,8 @@ pub(crate) fn load_model_with(file_name: &str, read: &dyn Fn(&Path) -> anyhow::R
     }
 
     // Load materials
-    let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                entries: &[
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 0,
-                        visibility: wgpu::ShaderStages::FRAGMENT,
-                        ty: wgpu::BindingType::Texture {
-                            multisampled: false,
-                            view_dimension: wgpu::TextureViewDimension::D2,
-                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        },
-                        count: None,
-                    },
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 1,
-                        visibility: wgpu::ShaderStages::FRAGMENT,
-                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                        count: None,
-                    },
-                ],
-                label: Some("texture_bind_group_layout"),
-            });
-    
+    let bind_group_layout = Texture::create_bind_group_layout(device);
+
     model_log!(
         "[model {}] {} material(s), {} mesh(es), {} node(s)",
         file_name,
@@ -92,182 +72,120 @@ pub(crate) fn load_model_with(file_name: &str, read: &dyn Fn(&Path) -> anyhow::R
         gltf.nodes().count(),
     );
 
-    let mut materials = Vec::new();
     // Every image decoded once, by its index in the file - many materials
     // share one (the F-16's 64 materials use 10), and decoding a PNG is by
     // far the slowest part of loading a model. Textures are GPU handles,
     // so sharing one is just a clone.
     let mut decoded: HashMap<usize, Texture> = HashMap::new();
+    let mut image_texture = |texture: gltf::Texture<'_>| -> anyhow::Result<Texture> {
+        let source = texture.source();
+        if let Some(texture) = decoded.get(&source.index()) {
+            return Ok(texture.clone());
+        }
+        let texture = match source.source() {
+            image::Source::View { view, .. } => {
+                let buffer = &buffer_data[view.buffer().index()];
+                Texture::from_bytes(&buffer[view.offset()..view.offset() + view.length()], device, queue, file_name)?
+            }
+            image::Source::Uri { uri, .. } => {
+                let full_path = Path::new(file_name).parent().unwrap_or(Path::new("")).join(uri);
+                Texture::from_bytes(&read(&full_path)?, device, queue, &full_path.to_string_lossy())?
+            }
+        };
+        decoded.insert(source.index(), texture.clone());
+        Ok(texture)
+    };
+
+    // Plain white: the base color of a material with no texture of its own
+    // (or none at all - see below), and the emissive map of one whose glow
+    // is just its emissive factor.
+    let white = Texture::from_image(
+        &::image::DynamicImage::ImageRgba8(::image::RgbaImage::from_pixel(1, 1, ::image::Rgba([255, 255, 255, 255]))),
+        device,
+        queue,
+        Some("default_texture"),
+    )?;
+    let material_bind_group = |texture: &Texture| device.create_bind_group(&wgpu::BindGroupDescriptor {
+        layout: &bind_group_layout,
+        entries: &[
+            wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&texture.view) },
+            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&texture.sampler) },
+        ],
+        label: None,
+    });
+
+    let mut materials = Vec::new();
     for (mat_index, material) in gltf.materials().enumerate() {
+        let name = material.name().unwrap_or("Default Material").to_string();
         let pbr = material.pbr_metallic_roughness();
 
-        let texture_source = pbr
-            .base_color_texture()
-            .map(|tex| (tex.texture().source().index(), tex.texture().source().source()));
-
-        let Some((image_index, texture_source)) = texture_source else {
-            // No base color texture assigned (e.g. a flat-color/procedural material) -
-            // fall back to a solid-color texture built from the material's base_color_factor.
-            let [r, g, b, a] = pbr.base_color_factor();
-            model_log!(
-                "[model {}]   material {} \"{}\": no base-color texture -> solid color rgba({:.2}, {:.2}, {:.2}, {:.2})",
-                file_name, mat_index, material.name().unwrap_or("<unnamed>"), r, g, b, a,
-            );
-            // glTF's factor is linear, but the texture is sRGB (the GPU
-            // decodes it to linear when sampling) - so it's encoded to sRGB
-            // first, or the curve would be applied twice (darker, more
-            // saturated than the color picked). Alpha is linear either way.
-            let srgb = |channel: f32| (linear_to_srgb(channel) * 255.0).round() as u8;
-            let solid_texture = Texture::from_image(
-                &::image::DynamicImage::ImageRgba8(::image::RgbaImage::from_pixel(
-                    1,
-                    1,
-                    ::image::Rgba([
-                        srgb(r),
-                        srgb(g),
-                        srgb(b),
-                        (a.clamp(0.0, 1.0) * 255.0).round() as u8,
-                    ]),
-                )),
-                device,
-                queue,
-                Some("solid_color_texture"),
-            ).expect("Couldn't create solid color texture");
-
-            let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                layout: &bind_group_layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: wgpu::BindingResource::TextureView(&solid_texture.view),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::Sampler(&solid_texture.sampler),
-                    },
-                ],
-                label: None,
-            });
-
-            materials.push(model::Material {
-                name: material.name().unwrap_or("Default Material").to_string(),
-                diffuse_texture: solid_texture,
-                bind_group,
-            });
-
-            continue;
-        };
-
-        match texture_source {
-            gltf::image::Source::View { view, .. } => {
-                    model_log!(
-                        "[model {}]   material {} \"{}\": embedded base-color texture ({} bytes in buffer {})",
-                        file_name, mat_index, material.name().unwrap_or("<unnamed>"),
-                        view.length(), view.buffer().index(),
-                    );
-                    let buffer = &buffer_data[view.buffer().index()];
-                    let start = view.offset();
-                    let end = start + view.length();
-                    let diffuse_texture = match decoded.get(&image_index) {
-                        Some(texture) => texture.clone(),
-                        None => {
-                            let texture = Texture::from_bytes(&buffer[start..end], device, queue, file_name).expect("Couldn't load diffuse");
-                            decoded.insert(image_index, texture.clone());
-                            texture
-                        }
-                    };
-                    
-                    let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                        layout: &bind_group_layout,
-                        entries: &[
-                            wgpu::BindGroupEntry {
-                                binding: 0,
-                                resource: wgpu::BindingResource::TextureView(&diffuse_texture.view),
-                            },
-                            wgpu::BindGroupEntry {
-                                binding: 1,
-                                resource: wgpu::BindingResource::Sampler(&diffuse_texture.sampler),
-                            },
-                        ],
-                        label: None,
-                    });
-
-                    materials.push(model::Material {
-                        name: material.name().unwrap_or("Default Material").to_string(),
-                        diffuse_texture,
-                        bind_group,
-                    });
-                }
-            image::Source::Uri { uri, mime_type: _ } => {
-                let file_dir = Path::new(file_name).parent().unwrap_or(Path::new(""));
-
-                // Join the GLTF directory with the URI to get the correct path.
-                let full_path = file_dir.join(uri);
+        let diffuse_texture = match pbr.base_color_texture() {
+            Some(info) => {
+                model_log!("[model {}]   material {} \"{}\": base-color texture (image {})", file_name, mat_index, name, info.texture().source().index());
+                image_texture(info.texture())?
+            }
+            None => {
+                // No base color texture assigned (e.g. a flat-color/procedural material) -
+                // fall back to a solid-color texture built from the material's base_color_factor.
+                let [r, g, b, a] = pbr.base_color_factor();
                 model_log!(
-                    "[model {}]   material {} \"{}\": external base-color texture \"{}\"",
-                    file_name, mat_index, material.name().unwrap_or("<unnamed>"),
-                    full_path.display(),
+                    "[model {}]   material {} \"{}\": no base-color texture -> solid color rgba({:.2}, {:.2}, {:.2}, {:.2})",
+                    file_name, mat_index, name, r, g, b, a,
                 );
-                let diffuse_texture = match decoded.get(&image_index) {
-                    Some(texture) => texture.clone(),
-                    None => {
-                        let texture = Texture::from_bytes(&read(&full_path)?, device, queue, &full_path.to_string_lossy())?;
-                        decoded.insert(image_index, texture.clone());
-                        texture
-                    }
-                };
-
-                let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                    layout: &bind_group_layout,
-                    entries: &[
-                        wgpu::BindGroupEntry {
-                            binding: 0,
-                            resource: wgpu::BindingResource::TextureView(&diffuse_texture.view),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 1,
-                            resource: wgpu::BindingResource::Sampler(&diffuse_texture.sampler),
-                        },
-                    ],
-                    label: None,
-                });
-
-                materials.push(model::Material {
-                    name: material.name().unwrap_or("Default Material").to_string(),
-                    diffuse_texture,
-                    bind_group,
-                });
-            },
+                // glTF's factor is linear, but the texture is sRGB (the GPU
+                // decodes it to linear when sampling) - so it's encoded to sRGB
+                // first, or the curve would be applied twice (darker, more
+                // saturated than the color picked). Alpha is linear either way.
+                let srgb = |channel: f32| (linear_to_srgb(channel) * 255.0).round() as u8;
+                Texture::from_image(
+                    &::image::DynamicImage::ImageRgba8(::image::RgbaImage::from_pixel(
+                        1,
+                        1,
+                        ::image::Rgba([srgb(r), srgb(g), srgb(b), (a.clamp(0.0, 1.0) * 255.0).round() as u8]),
+                    )),
+                    device,
+                    queue,
+                    Some("solid_color_texture"),
+                )?
+            }
         };
+
+        // The light it gives off by itself: its emissive map (sRGB, like the
+        // base color) times its emissive factor (linear) - times
+        // KHR_materials_emissive_strength's strength, for one brighter than
+        // a factor of 1 allows. Without a map, the factor alone.
+        let strength = material.emissive_strength().unwrap_or(1.0);
+        let emissive = material.emissive_factor().map(|channel| channel * strength);
+        let emissive_texture = match material.emissive_texture() {
+            Some(info) => image_texture(info.texture())?,
+            None => white.clone(),
+        };
+        if emissive != [0.0; 3] {
+            model_log!(
+                "[model {}]   material {} \"{}\": emissive ({:.2}, {:.2}, {:.2}){}",
+                file_name, mat_index, name, emissive[0], emissive[1], emissive[2],
+                if material.emissive_texture().is_some() { " x its emissive map" } else { "" },
+            );
+        }
+
+        materials.push(model::Material {
+            name,
+            bind_group: material_bind_group(&diffuse_texture),
+            diffuse_texture,
+            emissive_texture,
+            emissive,
+        });
     }
 
     // Primitives with no material assigned (valid glTF - it means "use the default material")
     // fall back to this plain white material so they still render instead of indexing out of bounds.
     let default_material_index = materials.len();
-    let default_texture = Texture::from_image(
-        &::image::DynamicImage::ImageRgba8(::image::RgbaImage::from_pixel(1, 1, ::image::Rgba([255, 255, 255, 255]))),
-        device,
-        queue,
-        Some("default_texture"),
-    ).expect("Couldn't create default texture");
-    let default_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-        layout: &bind_group_layout,
-        entries: &[
-            wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::TextureView(&default_texture.view),
-            },
-            wgpu::BindGroupEntry {
-                binding: 1,
-                resource: wgpu::BindingResource::Sampler(&default_texture.sampler),
-            },
-        ],
-        label: Some("default_material_bind_group"),
-    });
     materials.push(model::Material {
         name: "Default Material".to_string(),
-        diffuse_texture: default_texture,
-        bind_group: default_bind_group,
+        bind_group: material_bind_group(&white),
+        diffuse_texture: white.clone(),
+        emissive_texture: white,
+        emissive: [0.0; 3],
     });
 
     let mut mesh_lists = HashMap::new();
@@ -275,7 +193,7 @@ pub(crate) fn load_model_with(file_name: &str, read: &dyn Fn(&Path) -> anyhow::R
 
     for scene in gltf.scenes() {
         for node in scene.nodes() {
-            traverse_node(node, &buffer_data, device, queue, transform_bind_group_layout, &mut mesh_lists, &mut geometry, file_name, None, default_material_index, double_sided)?;
+            traverse_node(node, &buffer_data, device, queue, transform_bind_group_layout, &mut mesh_lists, &mut geometry, file_name, None, default_material_index, &materials, double_sided)?;
         }
     }
     let (vertex_buffer, index_buffer) = geometry.upload(device, file_name);
@@ -382,12 +300,12 @@ fn collect_collision_meshes(
     }
 }
 
-fn traverse_node(node: gltf::Node<'_>, buffer_data: &[Vec<u8>], device: &wgpu::Device, queue: &wgpu::Queue, transform_bind_group_layout: &wgpu::BindGroupLayout, mesh_lists: &mut HashMap<String, HashMap<String, Mesh>>, geometry: &mut ModelGeometry, file_name: &str, parent_transform: Option<([f32; 3], [f32; 4], [f32; 3])>, default_material_index: usize, double_sided: DoubleSided) -> anyhow::Result<()> {
+fn traverse_node(node: gltf::Node<'_>, buffer_data: &[Vec<u8>], device: &wgpu::Device, queue: &wgpu::Queue, transform_bind_group_layout: &wgpu::BindGroupLayout, mesh_lists: &mut HashMap<String, HashMap<String, Mesh>>, geometry: &mut ModelGeometry, file_name: &str, parent_transform: Option<([f32; 3], [f32; 4], [f32; 3])>, default_material_index: usize, materials: &[model::Material], double_sided: DoubleSided) -> anyhow::Result<()> {
         // Nodes without a mesh (Blender Empties, armatures, pure parent/group
         // nodes) are valid glTF - just recurse past them into their children.
         let Some(mesh) = node.mesh() else {
             for child in node.children() {
-                traverse_node(child, buffer_data, device, queue, transform_bind_group_layout, mesh_lists, geometry, file_name, Some(node.transform().decomposed()), default_material_index, double_sided)?;
+                traverse_node(child, buffer_data, device, queue, transform_bind_group_layout, mesh_lists, geometry, file_name, Some(node.transform().decomposed()), default_material_index, materials, double_sided)?;
             }
             return Ok(());
         };
@@ -452,26 +370,6 @@ fn traverse_node(node: gltf::Node<'_>, buffer_data: &[Vec<u8>], device: &wgpu::D
                 },
             }
 
-            // The corner is filled in once the geometry's bounds are known,
-            // below.
-            let uniform = model::MeshUniform { matrix: transform.matrix().into(), bounds_min: [0.0; 4] };
-            let transform_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some(&format!("Transform Buffer")),
-                contents: bytemuck::cast_slice(&[uniform]),
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            });
-
-            let transform_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("transform bind group"),
-                layout: &transform_bind_group_layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: transform_buffer.as_entire_binding(),
-                    },
-                ],
-            });
-
             // A mesh split across several materials in the DCC tool exports as
             // ONE node -> ONE mesh -> multiple primitives. The mesh map is
             // keyed by node name, so without this the primitives all land on
@@ -492,7 +390,15 @@ fn traverse_node(node: gltf::Node<'_>, buffer_data: &[Vec<u8>], device: &wgpu::D
             if vertices.is_empty() {
                 (lo, hi) = ([0.0; 3], [0.0; 3]);
             }
-            queue.write_buffer(&transform_buffer, 0, bytemuck::cast_slice(&[model::MeshUniform::new(&transform, (lo, hi))]));
+            let material_index = primitive.material().index().unwrap_or(default_material_index);
+            let material = &materials[material_index];
+            let emissive = model::Emissive { texture: material.emissive_texture.clone(), color: material.emissive };
+            let transform_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("Transform Buffer"),
+                contents: bytemuck::cast_slice(&[model::MeshUniform::new(&transform, (lo, hi), emissive.color)]),
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            });
+            let transform_bind_group = model::mesh_bind_group(device, transform_bind_group_layout, &transform_buffer, &emissive.texture, "transform bind group");
 
             let node_name = node.name().map(str::to_owned).unwrap_or_else(|| format!("node{}", node.index()));
             let key = if primitive.index() == 0 {
@@ -506,7 +412,7 @@ fn traverse_node(node: gltf::Node<'_>, buffer_data: &[Vec<u8>], device: &wgpu::D
                 first_index,
                 num_elements: indices.len() as u32,
                 base_vertex,
-                material: primitive.material().index().unwrap_or(default_material_index),
+                material: material_index,
                 transform_buffer,
                 transform_bind_group,
                 transform,
@@ -518,6 +424,7 @@ fn traverse_node(node: gltf::Node<'_>, buffer_data: &[Vec<u8>], device: &wgpu::D
                 double_sided: double_sided.covers(&node_name) || double_sided.covers(&key),
                 local_bounds: (lo, hi),
                 visible: true,
+                emissive,
             };
 
             let list = if primitive.material().alpha_mode() == gltf::material::AlphaMode::Blend || primitive.material().alpha_mode() == gltf::material::AlphaMode::Mask {
@@ -565,7 +472,7 @@ fn traverse_node(node: gltf::Node<'_>, buffer_data: &[Vec<u8>], device: &wgpu::D
 
         });
     for child in node.children() {
-        traverse_node(child, buffer_data, device, queue, transform_bind_group_layout, mesh_lists, geometry, file_name, Some(node.transform().decomposed()), default_material_index, double_sided)?;
+        traverse_node(child, buffer_data, device, queue, transform_bind_group_layout, mesh_lists, geometry, file_name, Some(node.transform().decomposed()), default_material_index, materials, double_sided)?;
     }
 
     Ok(())

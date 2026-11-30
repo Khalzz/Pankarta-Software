@@ -161,6 +161,15 @@ for mesh in model.meshes() { println!("{}", mesh.name()); }
 - A node shares the one loaded copy of its file with every other node using it until one of its meshes changes. From then on it's drawn with its own light copy (see `Model::share`: its own mesh transforms, the same geometry and textures), so nothing else moves with it. That node no longer shares an instance buffer with the others.
 - An object with several materials is one `ModelMesh` (all its `#primN` pieces move together).
 
+### Glowing parts (emissive)
+
+A file's materials can give off light of their own: the glTF `emissiveTexture` times `emissiveFactor` (and times `KHR_materials_emissive_strength`, which Blender writes when Emission Strength is above 1). This is added after the lighting, so the part shows the same in the sun, in shadow and at night. Use it for screens, HUD glass, indicator lamps, position lights and exhaust.
+
+- In Blender, connect the Principled BSDF's **Emission Color** (a texture or a color) and set **Emission Strength** above 0. A material with an emissive factor of 0 (Blender's default) doesn't glow.
+- engine/standard, engine/colored and engine/tiled add it on their own. Your own shader gets it as `f.emissive` and adds it like this: `f.lighting * color + f.emissive`. `f.lit_color` already includes it.
+- Generated meshes (`Mesh::cube()` and the others) don't glow.
+- Nothing makes it bloom: a glow brighter than white clips to white.
+
 ### File-only settings (unchanged)
 
 `.double_sided(DoubleSidedMeshes::..)` and `.variant(name)` work as before, on the file's meshes.

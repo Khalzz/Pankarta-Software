@@ -116,7 +116,7 @@ path = "examples/scenes/loading.rs"
 
 [dependencies.gltf]
 version = "1.4"
-features = ["extras", "names", "utils"]
+features = ["extras", "names", "utils", "KHR_materials_emissive_strength"]
 
 [profile.dev.package."*"]
 opt-level = 3

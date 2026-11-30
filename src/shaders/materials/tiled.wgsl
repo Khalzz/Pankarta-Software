@@ -56,5 +56,5 @@ fn fragment(f: FragmentIn) -> vec4<f32> {
     }
     let scale = 1.0 / max(params.tile_size, 0.0001);
     let color = textureSampleGrad(t_diffuse, s_diffuse, uv * scale, uv_x * scale, uv_y * scale);
-    return vec4<f32>(f.lighting * color.rgb * params.color.rgb, color.a * params.color.a);
+    return vec4<f32>(f.lighting * color.rgb * params.color.rgb + f.emissive, color.a * params.color.a);
 }

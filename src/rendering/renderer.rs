@@ -72,6 +72,10 @@ pub struct Renderer {
   /// The fingerprint of what the last full material setup read, and the
   /// Fullscreen steps it got ready - see App::place_materials.
   pub(crate) placed: Option<(u64, std::collections::HashSet<String>)>,
+  /// How many full material setups there have been - which one this is.
+  pub(crate) material_setup: u64,
+  /// What the scene passes draw - see render_pipeline::draw_list.
+  pub(crate) draw_list: Option<crate::rendering::render_pipeline::draw_list::DrawList>,
   /// 2D nodes' shapes, refilled each frame (see App::prepare_node_visuals).
   pub shapes_2d: crate::rendering::shapes_2d::Shapes2D,
   /// Nodes' text and lines, refilled each frame (see rendering::node_visuals).
@@ -280,6 +284,8 @@ impl Renderer {
       material_placements: HashMap::new(),
       overlay_materials: HashMap::new(),
       placed: None,
+      material_setup: 0,
+      draw_list: None,
       frame_log: Default::default(),
       shapes_2d,
       frame_plan: FramePlan::engine_default(),

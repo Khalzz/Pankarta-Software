@@ -305,6 +305,7 @@ fn register_instance(scene: &mut Scene, app: &mut App, pending: Pending) -> Resu
         shadow_runs: Vec::new(),
         mesh_materials: Default::default(),
         stamp: ModelDataInstance::new_stamp(),
+        shown_meshes: 0,
     });
     Ok(())
 }

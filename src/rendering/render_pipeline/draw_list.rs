@@ -1,0 +1,201 @@
+//! What each scene pass draws, worked out once and kept: every mesh the pass
+//! has to draw, recorded into a render bundle that's run again each frame
+//! until something about it changes (see `App::update_draw_list`). Where
+//! things are isn't part of it - that's in the instance buffers, written
+//! every frame.
+
+use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
+
+use crate::app::App;
+use crate::rendering::frame::{FramePlan, FrameStep};
+use crate::rendering::models::textures::Texture;
+use crate::rendering::render_pipeline::render_pass::{material_runs, mesh_base_name};
+use crate::rendering::shader_library::{Blend, Cull, PipelineKey, Placement};
+
+/// Every scene pass's draws - `Renderer::draw_list`.
+pub(crate) struct DrawList {
+    made_from: MadeFrom,
+    passes: HashMap<String, PassDraws>,
+}
+
+/// What a draw list is recorded from - the same, and it's still right.
+#[derive(PartialEq)]
+struct MadeFrom {
+    /// The material setup it's after (see App::place_materials) - a new one
+    /// for any change to the frame plan, the shaders, which models there are
+    /// or their materials.
+    setup: u64,
+    /// Which instances each model draws with each material, and which of its
+    /// meshes are shown - as one number.
+    models: u64,
+    camera: wgpu::BindGroup,
+    light: wgpu::BindGroup,
+    transparent_light: wgpu::BindGroup,
+}
+
+/// One scene pass's draws - only there if it has any.
+struct PassDraws {
+    bundle: wgpu::RenderBundle,
+    reads_depth: bool,
+}
+
+impl DrawList {
+    /// The draws of the scene pass `pass` - None: it has none.
+    pub fn bundle(&self, pass: &str) -> Option<&wgpu::RenderBundle> {
+        self.passes.get(pass).map(|draws| &draws.bundle)
+    }
+
+    /// Whether anything the scene pass `pass` draws reads the depth so far
+    /// (see ShaderLibrary::reads_depth).
+    pub fn reads_depth(&self, pass: &str) -> bool {
+        self.passes.get(pass).is_some_and(|draws| draws.reads_depth)
+    }
+}
+
+impl App {
+    /// Records the draws of `plan`'s scene passes again if anything they're
+    /// made from changed - once the materials are placed. Anything added to
+    /// what `record_pass` reads has to be in `MadeFrom` too.
+    pub(crate) fn update_draw_list(&mut self, plan: &FramePlan) {
+        let light = &self.renderer.light.rendering_data;
+        let made_from = MadeFrom {
+            setup: self.renderer.material_setup,
+            models: self.drawn_models_key(),
+            camera: self.renderer.camera_resources.bind_group.clone(),
+            light: light.bind_group.clone(),
+            // See-through meshes unshadowed, unless shadows fall on them
+            // (Shadows::on_transparent).
+            transparent_light: if self.renderer.shadows().on_transparent { &light.bind_group } else { &light.no_shadows_bind_group }.clone(),
+        };
+        if self.renderer.draw_list.as_ref().is_some_and(|list| list.made_from == made_from) {
+            return;
+        }
+        let mut passes = HashMap::new();
+        for step in &plan.steps {
+            let FrameStep::Scene { pass } = step else { continue };
+            if !passes.contains_key(pass) {
+                if let Some(draws) = self.record_pass(pass, &made_from) {
+                    passes.insert(pass.clone(), draws);
+                }
+            }
+        }
+        self.renderer.draw_list = Some(DrawList { made_from, passes });
+        self.renderer.frame_log.draw_lists += 1;
+    }
+
+    /// See `MadeFrom::models`.
+    fn drawn_models_key(&self) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        for (_, model) in self.drawn_models() {
+            (model.stamp, model.instance_count, model.shown_meshes).hash(&mut hasher);
+            for (_, instances) in &model.material_ranges {
+                instances.hash(&mut hasher);
+            }
+        }
+        hasher.finish()
+    }
+
+    /// Records every model's meshes whose material is placed in the scene
+    /// pass `pass` (see `place_materials`): like engine/standard - solid
+    /// meshes in "opaque", see-through ones in "transparent" -, all of them
+    /// in the pass its shader names, or (with engine/error) in "opaque". A
+    /// mesh's material is its model's own for it (`mesh_materials`), else its
+    /// instances'.
+    fn record_pass(&self, pass: &str, made_from: &MadeFrom) -> Option<PassDraws> {
+        let mut encoder = self.renderer.device.create_render_bundle_encoder(&wgpu::RenderBundleEncoderDescriptor {
+            label: Some(pass),
+            color_formats: &[Some(self.renderer.config.format)],
+            depth_stencil: Some(wgpu::RenderBundleDepthStencil { format: Texture::DEPTH_FORMAT, depth_read_only: false, stencil_read_only: true }),
+            sample_count: 1,
+            multiview: None,
+        });
+        // The same for every mesh this pass - set once. (wgpu keeps them bound
+        // across pipeline changes, rebinding them itself where a pipeline's
+        // layout needs it.)
+        encoder.set_bind_group(1, &made_from.camera, &[]);
+        encoder.set_bind_group(3, if pass == "transparent" { &made_from.transparent_light } else { &made_from.light }, &[]);
+        // What's bound now - set again only when a mesh needs another.
+        let mut bound_pipeline: Option<&wgpu::RenderPipeline> = None;
+        let mut bound_group0: Option<&wgpu::BindGroup> = None;
+        let (mut draws, mut reads_depth) = (false, false);
+        for (model_ref, model_data) in self.drawn_models() {
+            // Every mesh of the model draws from these - once per model, if
+            // any does.
+            let mut buffers_set = false;
+            for (material, instances) in material_runs(model_data).filter(|(_, instances)| !instances.is_empty()) {
+                for list in ["opaque", "transparent"] {
+                    let Some(meshes) = model_data.model.mesh_lists.get(list) else { continue };
+                    for (mesh_key, mesh) in meshes.iter().filter(|(_, mesh)| mesh.visible) {
+                        let key = model_data.mesh_materials.get(mesh_base_name(mesh_key)).map_or(material, String::as_str);
+                        let Some(placement) = self.renderer.material_placements.get(key) else { continue };
+                        let Some((single, double, shell)) = self.mesh_pipelines(key, placement, pass, list) else { continue };
+                        let Some(single) = self.renderer.shaders.pipeline(key, placement, single) else { continue };
+                        let double = double.and_then(|pipeline| self.renderer.shaders.pipeline(key, placement, pipeline));
+                        let shell = shell.and_then(|pipeline| self.renderer.shaders.pipeline(key, placement, pipeline));
+                        let error = *placement == Placement::Error;
+                        // Its own bind group 0 (params, textures), or the
+                        // mesh's (just its texture).
+                        let own_texture = self.renderer.shaders.instance_texture(key).and_then(|path| self.assets.textures.get(path));
+                        let group0 = if !error && self.renderer.shaders.has_group0(key) {
+                            let Some(group0) = self.renderer.shaders.group0(key, model_ref, mesh.material) else { continue };
+                            group0
+                        } else if let (false, Some(texture)) = (error, own_texture) {
+                            &texture.bind_group
+                        } else {
+                            &model_data.model.materials[mesh.material].bind_group
+                        };
+                        if !buffers_set {
+                            encoder.set_vertex_buffer(0, model_data.model.vertex_buffer.slice(..));
+                            encoder.set_vertex_buffer(1, model_data.instance_buffer.slice(..));
+                            encoder.set_index_buffer(model_data.model.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+                            buffers_set = true;
+                        }
+                        if bound_group0 != Some(group0) {
+                            encoder.set_bind_group(0, group0, &[]);
+                            bound_group0 = Some(group0);
+                        }
+                        encoder.set_bind_group(2, &mesh.transform_bind_group, &[]);
+                        let mut draw = |pipeline| {
+                            if bound_pipeline != Some(pipeline) {
+                                encoder.set_pipeline(pipeline);
+                                bound_pipeline = Some(pipeline);
+                            }
+                            encoder.draw_indexed(mesh.first_index..mesh.first_index + mesh.num_elements, mesh.base_vertex, instances.clone());
+                        };
+                        match (mesh.double_sided, shell, double) {
+                            // A see-through shell: its far side, then its near.
+                            (true, Some(shell), _) => {
+                                draw(shell);
+                                draw(single);
+                            }
+                            (true, None, Some(double)) => draw(double),
+                            _ => draw(single),
+                        }
+                        draws = true;
+                        reads_depth |= !error && self.renderer.shaders.reads_depth(key);
+                    }
+                }
+            }
+        }
+        draws.then(|| PassDraws { bundle: encoder.finish(&wgpu::RenderBundleDescriptor { label: Some(pass) }), reads_depth })
+    }
+
+    /// Which pipelines the material `key`, placed like `placement`, draws a
+    /// mesh of the list `list` with in the pass `pass` - single-sided,
+    /// double-sided, and a double-sided see-through shell's far side - or
+    /// None when it doesn't draw it here.
+    fn mesh_pipelines(&self, key: &str, placement: &Placement, pass: &str, list: &str) -> Option<(PipelineKey, Option<PipelineKey>, Option<PipelineKey>)> {
+        let pipeline = |cull, depth_write, blend| PipelineKey { cull, depth_write, blend };
+        match (placement, pass, list) {
+            (Placement::ByMesh, "opaque", "opaque") => Some((pipeline(Cull::Back, true, Blend::Alpha), Some(pipeline(Cull::None, true, Blend::Alpha)), None)),
+            (Placement::ByMesh, "transparent", "transparent") => Some((pipeline(Cull::Back, false, Blend::Alpha), None, Some(pipeline(Cull::Front, false, Blend::Alpha)))),
+            (Placement::Pass(own), _, _) if own == pass => {
+                let settings = self.renderer.shaders.settings(key)?;
+                Some((pipeline(settings.cull, settings.depth_write, settings.blend()), Some(pipeline(Cull::None, settings.depth_write, settings.blend())), None))
+            }
+            (Placement::Error, "opaque", _) => Some((pipeline(Cull::Back, true, Blend::None), Some(pipeline(Cull::None, true, Blend::None)), None)),
+            _ => None,
+        }
+    }
+}

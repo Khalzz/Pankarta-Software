@@ -107,6 +107,8 @@ pub(crate) struct FrameLog {
     /// were written.
     pub setups: u32,
     pub values: u32,
+    /// Times the scene passes' draws were recorded again.
+    pub draw_lists: u32,
     /// Frames not drawn because the window's surface was out of date.
     pub outdated: u32,
     frames: u32,
@@ -137,8 +139,8 @@ impl FrameLog {
         let since = now.duration_since(*self.last_line.get_or_insert(now)).as_secs_f32();
         if since >= 1.0 {
             log::debug!(
-                "{:.0} fps | shadow maps: {} still ones redrawn, {} restored | materials: {} full setups, {} value writes | frames: {} slow, {} skipped (surface out of date)",
-                self.frames as f32 / since, self.still_maps, self.restored_maps, self.setups, self.values, self.slow, self.outdated,
+                "{:.0} fps | shadow maps: {} still ones redrawn, {} restored | materials: {} full setups, {} value writes | draw lists: {} recorded | frames: {} slow, {} skipped (surface out of date)",
+                self.frames as f32 / since, self.still_maps, self.restored_maps, self.setups, self.values, self.draw_lists, self.slow, self.outdated,
             );
             *self = Self { last_frame: self.last_frame, last_line: Some(now), usual: self.usual, measured: self.measured, ..Self::default() };
         }

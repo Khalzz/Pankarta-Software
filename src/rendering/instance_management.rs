@@ -42,6 +42,9 @@ pub struct ModelDataInstance {
     /// with a model already drawn) reads as a change (see
     /// App::place_materials).
     pub stamp: u64,
+    /// Which of its meshes are shown, as one number - set every frame (see
+    /// App::write_instance_buffers).
+    pub shown_meshes: u64,
 }
 
 impl ModelDataInstance {

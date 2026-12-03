@@ -13,27 +13,23 @@ use crate::rendering::render_pipeline::shadow_renderer::Cascade;
 use crate::rendering::render_sets::RenderSets;
 use crate::rendering::gizmos::renderer::GIZMO_TEXT;
 use crate::rendering::node_visuals::{NODE_LINES, NODE_TEXT};
-use crate::rendering::shader_library::{Blend, Cull, Kind, Overlay, PipelineKey, Placement, BLIT, SDF_TEXT, STANDARD, THICK_LINES};
+use crate::rendering::shader_library::{Kind, Overlay, Placement, BLIT, SDF_TEXT, STANDARD, THICK_LINES};
+use crate::scene_manager::manager::SceneManager;
 use crate::scene_manager::node::properties::Material;
-use crate::scene_manager::render_bridge;
+use crate::scene_manager::render_bridge::{self, Draw};
+use crate::rendering::ui::ui::Ui;
+use crate::world_origin::WorldOrigin;
 
 /// A mesh's name without the `#primN` an object with several materials
 /// loads its later ones with (see Model::meshes_named_mut).
-fn mesh_base_name(key: &str) -> &str {
+pub(super) fn mesh_base_name(key: &str) -> &str {
     key.split("#prim").next().unwrap_or(key)
-}
-
-/// What a scene pass has to do this frame - see App::pass_work.
-#[derive(Default, Clone, Copy)]
-struct PassWork {
-    draws: bool,
-    reads_depth: bool,
 }
 
 /// A model's instances, as runs of one material each (see
 /// ModelDataInstance::material_ranges) - or, before the first frame's are
 /// worked out, all of them with engine/standard.
-fn material_runs(model: &ModelDataInstance) -> impl Iterator<Item = (&str, std::ops::Range<u32>)> {
+pub(super) fn material_runs(model: &ModelDataInstance) -> impl Iterator<Item = (&str, std::ops::Range<u32>)> {
     let before_first_frame = model.material_ranges.is_empty().then(|| (STANDARD, 0..model.instance_count));
     model.material_ranges.iter().map(|(material, instances)| (material.as_str(), instances.clone())).chain(before_first_frame)
 }
@@ -62,7 +58,7 @@ fn hash_step(step: &FrameStep, hasher: &mut DefaultHasher) {
 /// What `material` is set up from - its shader, its texture, whether it has
 /// values of its own (see `Material::key`) and its meshes' materials - into
 /// `hasher`. Not the values: those can change every frame, and are written on
-/// their own (see `App::update_material_values`).
+/// their own (see `update_material_values`).
 fn hash_material(material: &Material, hasher: &mut DefaultHasher) {
     material.shader.hash(hasher);
     material.texture.hash(hasher);
@@ -71,6 +67,53 @@ fn hash_material(material: &Material, hasher: &mut DefaultHasher) {
         mesh.hash(hasher);
         hash_material(mesh_material, hasher);
     }
+}
+
+/// Everything the active scene's nodes draw with a material of their own.
+fn node_materials(scenes: &SceneManager) -> Vec<Draw<'_>> {
+    scenes.content().into_iter()
+        .flat_map(|content| content.nodes.iter())
+        .flat_map(render_bridge::draws)
+        .filter(|draw| draw.material.is_some())
+        .collect()
+}
+
+/// Writes the values (params) that changed since they were last written, of
+/// every material set up - for a frame where nothing else about them did.
+/// `draws`: what the nodes draw (see `node_materials`); `fullscreen`:
+/// the Fullscreen steps' materials that are ready.
+fn update_material_values(renderer: &mut Renderer, ui: &Ui, origin: &WorldOrigin, draws: &[Draw], fullscreen: &HashSet<String>) {
+    let shaders = &mut renderer.shaders;
+    let mut written = 0;
+    // A material with no values is its shader's, shared - nothing to write.
+    let has_values = |material: &Material| !material.params.is_empty() || material.world_period.is_some();
+    for draw in draws {
+        let Some(material) = draw.material.as_deref() else { continue };
+        let mut update = |key: String, material: &Material| {
+            let params = origin_params(material, origin);
+            written += shaders.update_params(&key, params.as_ref().unwrap_or(&material.params)) as u32;
+        };
+        if has_values(material) {
+            update(material.key(&draw.id), material);
+        }
+        for (mesh, mesh_material) in material.meshes.iter().filter(|(_, material)| has_values(material)) {
+            update(mesh_material.mesh_key(&draw.id, mesh), mesh_material);
+        }
+    }
+    for (key, material) in &ui.ui_rendering.materials {
+        written += shaders.update_params(key, &material.params) as u32;
+    }
+    for (name, lines) in renderer.render_sets.all_lines().filter(|(_, lines)| has_values(&lines.material)) {
+        written += shaders.update_params(&RenderSets::lines_key(name, lines), &lines.material.params) as u32;
+    }
+    for (name, text) in renderer.render_sets.all_text().filter(|(_, text)| has_values(&text.material)) {
+        written += shaders.update_params(&RenderSets::text_key(name, text), &text.material.params) as u32;
+    }
+    // The game sets these itself (ShaderLibrary::set_instance), any time.
+    for key in fullscreen {
+        shaders.prepare_fullscreen(key);
+    }
+    renderer.frame_log.values += written;
 }
 
 pub(crate) fn color_attachment(view: &wgpu::TextureView, load: wgpu::LoadOp<wgpu::Color>) -> Option<wgpu::RenderPassColorAttachment<'_>> {
@@ -91,7 +134,7 @@ pub(crate) fn depth_attachment(view: &wgpu::TextureView, load: wgpu::LoadOp<f32>
 
 impl App {
     // Every model with an instance to draw, by its key.
-    fn drawn_models(&self) -> impl Iterator<Item = (&String, &ModelDataInstance)> {
+    pub(super) fn drawn_models(&self) -> impl Iterator<Item = (&String, &ModelDataInstance)> {
         self.assets.models.drawn.iter().filter(|(_, model)| model.instance_count > 0)
     }
 
@@ -188,66 +231,28 @@ impl App {
     /// (see `materials_fingerprint`) - otherwise what it set up then is still
     /// right, and kept, with just the values that changed written.
     fn place_materials(&mut self, plan: &FramePlan) -> HashSet<String> {
-        let fingerprint = self.materials_fingerprint(plan);
-        if let Some((last, ready)) = &self.renderer.placed {
-            if *last == fingerprint {
-                let ready = ready.clone();
-                self.update_material_values(&ready);
-                return ready;
-            }
+        // Walked once for both - a node's draws take some working out.
+        let draws = node_materials(&self.scene_manager);
+        let fingerprint = self.materials_fingerprint(plan, &draws);
+        if let Some((_, ready)) = self.renderer.placed.as_ref().filter(|(last, _)| *last == fingerprint) {
+            let ready = ready.clone();
+            update_material_values(&mut self.renderer, &self.ui, &self.origin, &draws, &ready);
+            return ready;
         }
+        drop(draws);
         self.renderer.frame_log.setups += 1;
+        self.renderer.material_setup += 1;
         let ready = self.set_up_materials(plan);
         // Building shaders just now counted as a change: what's built after
         // it, not before, is what the next frame compares against.
-        let fingerprint = self.materials_fingerprint(plan);
+        let fingerprint = self.materials_fingerprint(plan, &node_materials(&self.scene_manager));
         self.renderer.placed = Some((fingerprint, ready.clone()));
         ready
     }
 
-    /// Writes the values (params) that changed since they were last written,
-    /// of every material set up - for a frame where nothing else about them
-    /// did. `fullscreen`: the Fullscreen steps' materials that are ready.
-    fn update_material_values(&mut self, fullscreen: &HashSet<String>) {
-        let shaders = &mut self.renderer.shaders;
-        let mut written = 0;
-        // A material with no values is its shader's, shared - nothing to write.
-        let has_values = |material: &Material| !material.params.is_empty() || material.world_period.is_some();
-        if let Some(content) = self.scene_manager.content() {
-            for draw in content.nodes.iter().flat_map(render_bridge::draws) {
-                let Some(material) = &draw.material else { continue };
-                let material: &Material = material;
-                let mut update = |key: String, material: &Material| {
-                    let params = origin_params(material, &self.origin);
-                    written += shaders.update_params(&key, params.as_ref().unwrap_or(&material.params)) as u32;
-                };
-                if has_values(material) {
-                    update(material.key(&draw.id), material);
-                }
-                for (mesh, mesh_material) in material.meshes.iter().filter(|(_, material)| has_values(material)) {
-                    update(mesh_material.mesh_key(&draw.id, mesh), mesh_material);
-                }
-            }
-        }
-        for (key, material) in &self.ui.ui_rendering.materials {
-            written += shaders.update_params(key, &material.params) as u32;
-        }
-        for (name, lines) in self.renderer.render_sets.all_lines().filter(|(_, lines)| has_values(&lines.material)) {
-            written += shaders.update_params(&RenderSets::lines_key(name, lines), &lines.material.params) as u32;
-        }
-        for (name, text) in self.renderer.render_sets.all_text().filter(|(_, text)| has_values(&text.material)) {
-            written += shaders.update_params(&RenderSets::text_key(name, text), &text.material.params) as u32;
-        }
-        // The game sets these itself (ShaderLibrary::set_instance), any time.
-        for key in fullscreen {
-            shaders.prepare_fullscreen(key);
-        }
-        self.renderer.frame_log.values += written;
-    }
-
     /// Everything `place_materials` reads, as one number: the frame plan's
     /// steps, every node's material (and the model it's drawn with), every
-    /// drawn model's materials and meshes, the UI's and the line and text
+    /// drawn model and its materials, the UI's and the line and text
     /// sets' materials, and the shader library's changes - all but the
     /// materials' values. Anything added to
     /// what `set_up_materials` reads has to be added here too - or a change
@@ -255,7 +260,7 @@ impl App {
     ///
     /// The same whatever order maps hand their entries out in: each entry is
     /// hashed on its own, and the hashes added up.
-    fn materials_fingerprint(&self, plan: &FramePlan) -> u64 {
+    fn materials_fingerprint(&self, plan: &FramePlan, draws: &[Draw]) -> u64 {
         let mut total = hash_of(|hasher| {
             for step in &plan.steps {
                 hash_step(step, hasher);
@@ -263,23 +268,20 @@ impl App {
             self.renderer.shaders.changes().hash(hasher);
         });
         if let Some(content) = self.scene_manager.content() {
-            for node in content.nodes.iter() {
-                for draw in render_bridge::draws(node) {
-                    let Some(material) = &draw.material else { continue };
-                    total = total.wrapping_add(hash_of(|hasher| {
-                        draw.id.hash(hasher);
-                        hash_material(material, hasher);
-                        content.renderizable_instances.get(&draw.id).map(|instance| &instance.model_ref).hash(hasher);
-                    }));
-                }
+            for draw in draws {
+                let Some(material) = &draw.material else { continue };
+                total = total.wrapping_add(hash_of(|hasher| {
+                    draw.id.hash(hasher);
+                    hash_material(material, hasher);
+                    content.renderizable_instances.get(&draw.id).map(|instance| &instance.model_ref).hash(hasher);
+                }));
             }
         }
         for (model_ref, model) in &self.assets.models.drawn {
-            let meshes = model.model.mesh_lists.iter()
-                .flat_map(|(list, meshes)| meshes.iter().map(move |(key, mesh)| hash_of(|hasher| (list, key, mesh.material).hash(hasher))))
-                .fold(0u64, u64::wrapping_add);
+            // Its stamp stands for its meshes: they're never others in the
+            // same entry.
             total = total.wrapping_add(hash_of(|hasher| {
-                (model_ref, model.stamp, meshes).hash(hasher);
+                (model_ref, model.stamp).hash(hasher);
                 for (material, _) in &model.material_ranges {
                     material.hash(hasher);
                 }
@@ -456,79 +458,10 @@ impl App {
         render_pass.draw(0..3, 0..1);
     }
 
-    /// Draws, into `render_pass`, every model's meshes whose material is
-    /// placed in the scene pass `pass` (see `place_materials`): like
-    /// engine/standard - solid meshes in "opaque", see-through ones in
-    /// "transparent" -, all of them in the pass its shader names, or (with
-    /// engine/error) in "opaque". A mesh's material is its model's own for it
-    /// (`mesh_materials`), else its instances'.
-    fn draw_materials<'a>(&'a self, render_pass: &mut wgpu::RenderPass<'a>, pass: &str) {
-        // The same for every mesh this pass - set once. (wgpu keeps them bound
-        // across pipeline changes, rebinding them itself where a pipeline's
-        // layout needs it.)
-        render_pass.set_bind_group(1, &self.renderer.camera_resources.bind_group, &[]);
-        // See-through meshes unshadowed, unless shadows fall on them
-        // (Shadows::on_transparent).
-        let light = &self.renderer.light.rendering_data;
-        let light_group = if pass == "transparent" && !self.renderer.shadows().on_transparent { &light.no_shadows_bind_group } else { &light.bind_group };
-        render_pass.set_bind_group(3, light_group, &[]);
-        // What's bound now - set again only when a mesh needs another.
-        let mut bound_pipeline: Option<&wgpu::RenderPipeline> = None;
-        let mut bound_group0: Option<&wgpu::BindGroup> = None;
-        for (model_ref, model_data) in self.drawn_models() {
-            render_pass.set_vertex_buffer(1, model_data.instance_buffer.slice(..));
-            // Every mesh of the model draws from these - once per model.
-            render_pass.set_vertex_buffer(0, model_data.model.vertex_buffer.slice(..));
-            render_pass.set_index_buffer(model_data.model.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-            for (material, instances) in material_runs(model_data) {
-                for list in ["opaque", "transparent"] {
-                    let Some(meshes) = model_data.model.mesh_lists.get(list) else { continue };
-                    for (mesh_key, mesh) in meshes {
-                        if !mesh.visible {
-                            continue;
-                        }
-                        let key = model_data.mesh_materials.get(mesh_base_name(mesh_key)).map_or(material, String::as_str);
-                        let Some(placement) = self.renderer.material_placements.get(key) else { continue };
-                        let Some((single, double, shell)) = self.mesh_pipelines(key, placement, pass, list) else { continue };
-                        let Some(single) = self.renderer.shaders.pipeline(key, placement, single) else { continue };
-                        let double = double.and_then(|pipeline| self.renderer.shaders.pipeline(key, placement, pipeline));
-                        let shell = shell.and_then(|pipeline| self.renderer.shaders.pipeline(key, placement, pipeline));
-                        // Its own bind group 0 (params, textures), or the
-                        // mesh's (just its texture).
-                        let own_texture = self.renderer.shaders.instance_texture(key).and_then(|path| self.assets.textures.get(path));
-                        let group0 = if *placement != Placement::Error && self.renderer.shaders.has_group0(key) {
-                            let Some(group0) = self.renderer.shaders.group0(key, model_ref, mesh.material) else { continue };
-                            group0
-                        } else if let (false, Some(texture)) = (*placement == Placement::Error, own_texture) {
-                            &texture.bind_group
-                        } else {
-                            &model_data.model.materials[mesh.material].bind_group
-                        };
-                        if !bound_group0.is_some_and(|bound| std::ptr::eq(bound, group0)) {
-                            render_pass.set_bind_group(0, group0, &[]);
-                            bound_group0 = Some(group0);
-                        }
-                        render_pass.set_bind_group(2, &mesh.transform_bind_group, &[]);
-                        let mut draw = |pipeline: &'a wgpu::RenderPipeline| {
-                            if !bound_pipeline.is_some_and(|bound| std::ptr::eq(bound, pipeline)) {
-                                render_pass.set_pipeline(pipeline);
-                                bound_pipeline = Some(pipeline);
-                            }
-                            render_pass.draw_indexed(mesh.first_index..mesh.first_index + mesh.num_elements, mesh.base_vertex, instances.clone());
-                        };
-                        match (mesh.double_sided, shell, double) {
-                            // A see-through shell: its far side, then its near.
-                            (true, Some(shell), _) => {
-                                draw(shell);
-                                draw(single);
-                            }
-                            (true, None, Some(double)) => draw(double),
-                            _ => draw(single),
-                        }
-                    }
-                }
-            }
-        }
+    /// Draws, into `render_pass`, everything in the scene pass `pass` (see
+    /// render_pipeline::draw_list).
+    fn draw_materials(&self, render_pass: &mut wgpu::RenderPass<'_>, pass: &str) {
+        render_pass.execute_bundles(self.renderer.draw_list.as_ref().and_then(|list| list.bundle(pass)));
     }
 
     /// The sun's shadow maps (see render_pipeline::shadow_renderer) - when
@@ -679,60 +612,6 @@ impl App {
                     }
                 }
             }
-        }
-    }
-
-    /// What the scene pass `pass` has this frame: whether `draw_materials`
-    /// would draw anything in it, and whether anything it draws reads the
-    /// depth so far (see ShaderLibrary::reads_depth) - the same walk, stopping
-    /// once both are known. A pass with nothing in it is skipped (see
-    /// run_frame_plan): starting and ending a render pass costs something on
-    /// every backend even when empty. And the depth is only copied for a pass
-    /// that reads it.
-    fn pass_work(&self, pass: &str) -> PassWork {
-        let mut work = PassWork::default();
-        if !self.scene_manager.cameras().is_some_and(|c| c.has_active_camera()) {
-            return work;
-        }
-        for (_, model_data) in self.drawn_models() {
-            for (material, instances) in material_runs(model_data) {
-                if instances.is_empty() {
-                    continue;
-                }
-                for list in ["opaque", "transparent"] {
-                    let Some(meshes) = model_data.model.mesh_lists.get(list) else { continue };
-                    for (mesh_key, _) in meshes.iter().filter(|(_, mesh)| mesh.visible) {
-                        let key = model_data.mesh_materials.get(mesh_base_name(mesh_key)).map_or(material, String::as_str);
-                        let Some(placement) = self.renderer.material_placements.get(key) else { continue };
-                        if self.mesh_pipelines(key, placement, pass, list).is_some() {
-                            work.draws = true;
-                            work.reads_depth |= *placement != Placement::Error && self.renderer.shaders.reads_depth(key);
-                            if work.reads_depth {
-                                return work;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        work
-    }
-
-    /// Which pipelines the material `key`, placed like `placement`, draws a
-    /// mesh of the list `list` with in the pass `pass` - single-sided,
-    /// double-sided, and a double-sided see-through shell's far side - or
-    /// None when it doesn't draw it here.
-    fn mesh_pipelines(&self, key: &str, placement: &Placement, pass: &str, list: &str) -> Option<(PipelineKey, Option<PipelineKey>, Option<PipelineKey>)> {
-        let pipeline = |cull, depth_write, blend| PipelineKey { cull, depth_write, blend };
-        match (placement, pass, list) {
-            (Placement::ByMesh, "opaque", "opaque") => Some((pipeline(Cull::Back, true, Blend::Alpha), Some(pipeline(Cull::None, true, Blend::Alpha)), None)),
-            (Placement::ByMesh, "transparent", "transparent") => Some((pipeline(Cull::Back, false, Blend::Alpha), None, Some(pipeline(Cull::Front, false, Blend::Alpha)))),
-            (Placement::Pass(own), _, _) if own == pass => {
-                let settings = self.renderer.shaders.settings(key)?;
-                Some((pipeline(settings.cull, settings.depth_write, settings.blend()), Some(pipeline(Cull::None, settings.depth_write, settings.blend())), None))
-            }
-            (Placement::Error, "opaque", _) => Some((pipeline(Cull::Back, true, Blend::None), Some(pipeline(Cull::None, true, Blend::None)), None)),
-            _ => None,
         }
     }
 
@@ -901,6 +780,7 @@ impl App {
         let mut target: Option<wgpu::TextureView> = None;
         let mut missing = Vec::new();
         let fullscreen_ready = self.place_materials(plan);
+        self.update_draw_list(plan);
         // The sun's shadow map, before anything reads it - once the
         // materials are placed, which says which meshes cast.
         self.render_shadow_pass(encoder);
@@ -911,13 +791,15 @@ impl App {
         let fullscreen_reads_blur = plan.steps.iter().any(|step| matches!(step, FrameStep::Fullscreen { shader }
             if fullscreen_ready.contains(shader) && self.renderer.shaders.settings(shader).is_some_and(|settings| settings.inputs.iter().any(|input| input == "blurred"))));
         let mut blurred = false;
-        // Which scene passes have something to draw this frame - the others
-        // are skipped, and so is a depth copy no pass after it needs. "opaque"
-        // always runs: it clears the frame and draws the sky.
-        let busy: Vec<PassWork> = plan.steps.iter().map(|step| match step {
-            FrameStep::Scene { pass } if pass != "opaque" => self.pass_work(pass),
-            _ => PassWork::default(),
-        }).collect();
+        // Whether a scene pass has something to draw this frame - one that
+        // doesn't is skipped (starting and ending a render pass costs
+        // something on every backend even when empty), and so is a depth copy
+        // no pass after it needs. "opaque" always runs: it clears the frame
+        // and draws the sky.
+        let has_camera = self.scene_manager.cameras().is_some_and(|c| c.has_active_camera());
+        let list = self.renderer.draw_list.as_ref().filter(|_| has_camera);
+        let draws: Vec<bool> = plan.steps.iter().map(|step| matches!(step, FrameStep::Scene { pass } if list.is_some_and(|list| list.bundle(pass).is_some()))).collect();
+        let last_depth_reader = plan.steps.iter().rposition(|step| matches!(step, FrameStep::Scene { pass } if pass != "opaque" && list.is_some_and(|list| list.reads_depth(pass))));
         // The debug views go over the world once it's all drawn - after its
         // last scene pass.
         let last_scene = plan.steps.iter().rposition(|step| matches!(step, FrameStep::Scene { .. }));
@@ -929,7 +811,7 @@ impl App {
             match step {
                 FrameStep::Scene { pass } => match pass.as_str() {
                     "opaque" => self.render_opaque_pass(encoder),
-                    _ if !busy[index].draws => {}
+                    _ if !draws[index] => {}
                     "transparent" => self.render_transparent_pass(encoder),
                     _ => self.render_scene_pass(encoder, pass),
                 },
@@ -938,7 +820,7 @@ impl App {
                 // something that reads it (`reads: [Depth]`) - a full-screen
                 // copy isn't free.
                 FrameStep::CopyDepth => {
-                    if busy[index + 1..].iter().any(|work| work.draws && work.reads_depth) {
+                    if last_depth_reader.is_some_and(|reader| reader > index) {
                         self.renderer.depth_render.snapshot_depth(encoder);
                     }
                 }

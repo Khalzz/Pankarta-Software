@@ -69,7 +69,7 @@ pub struct Renderer {
   /// drawn with this frame - itself, or its flashing magenta stand-in (see
   /// ShaderLibrary::prepare_overlay).
   pub overlay_materials: HashMap<String, String>,
-  /// The fingerprint of what the last material setup read, and the
+  /// The fingerprint of what the last full material setup read, and the
   /// Fullscreen steps it got ready - see App::place_materials.
   pub(crate) placed: Option<(u64, std::collections::HashSet<String>)>,
   /// 2D nodes' shapes, refilled each frame (see App::prepare_node_visuals).
@@ -109,6 +109,8 @@ pub struct Renderer {
   backend: GraphicsBackend,
   /// The game's own images to draw into - see `add_target`.
   pub(crate) targets: HashMap<String, Texture>,
+  /// What the engine log says about the frames - see tooling::engine_log.
+  pub(crate) frame_log: crate::tooling::engine_log::FrameLog,
 }
 
 impl Renderer {
@@ -137,7 +139,9 @@ impl Renderer {
         compatible_surface: Some(&surface),
         ..Default::default()
     }).await.map_err(|error| format!("no GPU can draw with {backend} here: {error}"))?;
-    let backend = GraphicsBackend::from_wgpu(adapter.get_info().backend);
+    let info = adapter.get_info();
+    let backend = GraphicsBackend::from_wgpu(info.backend);
+    log::info!("drawing with {backend} on {} (driver: {} {})", info.name, info.driver, info.driver_info);
 
     let (device, queue) = adapter.request_device(
         &DeviceDescriptor {
@@ -191,6 +195,7 @@ impl Renderer {
     };
 
     surface.configure(&device, &config);
+    log::info!("surface: {}x{}, {:?}, {:?} of {:?}", config.width, config.height, config.format, config.present_mode, surface_caps.present_modes);
 
     // G L Y P H O N
     let cache = Cache::new(&device);
@@ -275,6 +280,7 @@ impl Renderer {
       material_placements: HashMap::new(),
       overlay_materials: HashMap::new(),
       placed: None,
+      frame_log: Default::default(),
       shapes_2d,
       frame_plan: FramePlan::engine_default(),
       default_frame_plan: FramePlan::engine_default(),
@@ -303,6 +309,7 @@ impl Renderer {
   pub fn set_vsync(&mut self, vsync: bool) {
     let present_mode = Self::present_mode(vsync);
     if self.config.present_mode != present_mode {
+      log::info!("present mode: {present_mode:?}");
       self.config.present_mode = present_mode;
       self.surface.configure(&self.device, &self.config);
     }

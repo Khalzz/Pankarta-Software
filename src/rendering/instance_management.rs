@@ -30,7 +30,7 @@ pub struct ModelDataInstance {
     /// run (see App::run). Empty until the first frame's written.
     pub material_ranges: Vec<(String, std::ops::Range<u32>)>,
     /// The runs of them that cast shadows - each run one material, either
-    /// all held still since the last frame or all moving (see
+    /// all holding still or all moving (see
     /// App::write_instance_buffers).
     pub shadow_runs: Vec<ShadowRun>,
     /// Some of its meshes drawn with another material (by mesh name, the

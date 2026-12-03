@@ -59,17 +59,14 @@ fn hash_step(step: &FrameStep, hasher: &mut DefaultHasher) {
     }
 }
 
-/// `material`'s shader, its values (by name, in order - each number exactly)
-/// and its meshes' materials, into `hasher`.
+/// What `material` is set up from - its shader, its texture, whether it has
+/// values of its own (see `Material::key`) and its meshes' materials - into
+/// `hasher`. Not the values: those can change every frame, and are written on
+/// their own (see `App::update_material_values`).
 fn hash_material(material: &Material, hasher: &mut DefaultHasher) {
     material.shader.hash(hasher);
     material.texture.hash(hasher);
-    for (name, value) in &material.params {
-        name.hash(hasher);
-        for number in &value.0 {
-            number.to_bits().hash(hasher);
-        }
-    }
+    (material.params.is_empty(), material.world_period.is_none()).hash(hasher);
     for (mesh, mesh_material) in &material.meshes {
         mesh.hash(hasher);
         hash_material(mesh_material, hasher);
@@ -189,14 +186,17 @@ impl App {
     ///
     /// Done again only when something it reads changed since the last time
     /// (see `materials_fingerprint`) - otherwise what it set up then is still
-    /// right, and kept.
+    /// right, and kept, with just the values that changed written.
     fn place_materials(&mut self, plan: &FramePlan) -> HashSet<String> {
         let fingerprint = self.materials_fingerprint(plan);
         if let Some((last, ready)) = &self.renderer.placed {
             if *last == fingerprint {
-                return ready.clone();
+                let ready = ready.clone();
+                self.update_material_values(&ready);
+                return ready;
             }
         }
+        self.renderer.frame_log.setups += 1;
         let ready = self.set_up_materials(plan);
         // Building shaders just now counted as a change: what's built after
         // it, not before, is what the next frame compares against.
@@ -205,10 +205,51 @@ impl App {
         ready
     }
 
+    /// Writes the values (params) that changed since they were last written,
+    /// of every material set up - for a frame where nothing else about them
+    /// did. `fullscreen`: the Fullscreen steps' materials that are ready.
+    fn update_material_values(&mut self, fullscreen: &HashSet<String>) {
+        let shaders = &mut self.renderer.shaders;
+        let mut written = 0;
+        // A material with no values is its shader's, shared - nothing to write.
+        let has_values = |material: &Material| !material.params.is_empty() || material.world_period.is_some();
+        if let Some(content) = self.scene_manager.content() {
+            for draw in content.nodes.iter().flat_map(render_bridge::draws) {
+                let Some(material) = &draw.material else { continue };
+                let material: &Material = material;
+                let mut update = |key: String, material: &Material| {
+                    let params = origin_params(material, &self.origin);
+                    written += shaders.update_params(&key, params.as_ref().unwrap_or(&material.params)) as u32;
+                };
+                if has_values(material) {
+                    update(material.key(&draw.id), material);
+                }
+                for (mesh, mesh_material) in material.meshes.iter().filter(|(_, material)| has_values(material)) {
+                    update(mesh_material.mesh_key(&draw.id, mesh), mesh_material);
+                }
+            }
+        }
+        for (key, material) in &self.ui.ui_rendering.materials {
+            written += shaders.update_params(key, &material.params) as u32;
+        }
+        for (name, lines) in self.renderer.render_sets.all_lines().filter(|(_, lines)| has_values(&lines.material)) {
+            written += shaders.update_params(&RenderSets::lines_key(name, lines), &lines.material.params) as u32;
+        }
+        for (name, text) in self.renderer.render_sets.all_text().filter(|(_, text)| has_values(&text.material)) {
+            written += shaders.update_params(&RenderSets::text_key(name, text), &text.material.params) as u32;
+        }
+        // The game sets these itself (ShaderLibrary::set_instance), any time.
+        for key in fullscreen {
+            shaders.prepare_fullscreen(key);
+        }
+        self.renderer.frame_log.values += written;
+    }
+
     /// Everything `place_materials` reads, as one number: the frame plan's
     /// steps, every node's material (and the model it's drawn with), every
     /// drawn model's materials and meshes, the UI's and the line and text
-    /// sets' materials, and the shader library's changes. Anything added to
+    /// sets' materials, and the shader library's changes - all but the
+    /// materials' values. Anything added to
     /// what `set_up_materials` reads has to be added here too - or a change
     /// to it won't show until something else changes.
     ///
@@ -263,7 +304,7 @@ impl App {
             }));
         }
         let visuals = &self.renderer.node_visuals;
-        total = total.wrapping_add(hash_of(|hasher| ("node_visuals", visuals.uses_lines(), visuals.uses_text()).hash(hasher)));
+        total = total.wrapping_add(hash_of(|hasher| ("node_visuals", visuals.uses_lines(), visuals.uses_text(), self.renderer.gizmo_renderer.uses_text()).hash(hasher)));
         total
     }
 
@@ -499,21 +540,22 @@ impl App {
         if !self.renderer.shadows.active {
             return;
         }
-        // What the still casters' maps show - which casters, and the
-        // materials they're drawn with (a shader saved, a material set up
-        // again) - besides where each cascade is.
-        let mut hasher = DefaultHasher::new();
-        self.renderer.shadows.still_casters.hash(&mut hasher);
-        self.renderer.shaders.changes().hash(&mut hasher);
-        self.renderer.placed.as_ref().map(|(fingerprint, _)| *fingerprint).hash(&mut hasher);
-        let still = hasher.finish();
+        // What the still casters' maps show - which casters, and what they're
+        // drawn with - besides where each cascade is.
+        let still = hash_of(|hasher| {
+            self.renderer.shadows.still_casters.hash(hasher);
+            self.renderer.shaders.changes().hash(hasher);
+            self.still_caster_materials().hash(hasher);
+        });
         let keys: Vec<u64> = self.renderer.shadows.cascades.iter().map(|cascade| cascade.placed ^ still).collect();
         let mut moved = Vec::with_capacity(keys.len());
+        let (mut still_maps, mut restored_maps) = (0, 0);
 
         let shadows = &self.renderer.shadows;
         for (index, cascade) in shadows.cascades.iter().enumerate() {
             let key = Some(keys[index]);
             if cascade.still_drawn != key {
+                still_maps += 1;
                 let mut render_pass = Self::begin_shadow_pass(encoder, &cascade.still_view, wgpu::LoadOp::Clear(1.0));
                 self.draw_shadow_casters(&mut render_pass, cascade, true);
             }
@@ -522,6 +564,7 @@ impl App {
             // nothing moving was drawn over it, and they haven't changed:
             // a cleared pass, the still map put back, what moves over it.
             if moving || cascade.copied != key {
+                restored_maps += 1;
                 let mut render_pass = Self::begin_shadow_pass(encoder, &cascade.view, wgpu::LoadOp::Clear(1.0));
                 render_pass.set_pipeline(&shadows.restore_pipeline);
                 render_pass.set_bind_group(0, &shadows.restore_bind_group, &[]);
@@ -536,6 +579,31 @@ impl App {
             cascade.still_drawn = Some(key);
             cascade.copied = (!moving).then_some(key);
         }
+        self.renderer.frame_log.still_maps += still_maps;
+        self.renderer.frame_log.restored_maps += restored_maps;
+    }
+
+    /// What the still casters' materials change about their shadows, as one
+    /// number: which each is drawn with, whether it can be, and the textures
+    /// cutting shapes out. Not its values - see
+    /// render_pipeline::shadow_renderer.
+    fn still_caster_materials(&self) -> u64 {
+        let mut total = 0u64;
+        for (model_ref, model) in self.drawn_models().filter(|(_, model)| model.shadow_runs.iter().any(|run| run.still)) {
+            let runs = model.shadow_runs.iter().filter(|run| run.still).map(|run| ("", &run.material));
+            let meshes = model.mesh_materials.iter().map(|(mesh, material)| (mesh.as_str(), material));
+            for (mesh, material) in runs.chain(meshes) {
+                total = total.wrapping_add(hash_of(|hasher| {
+                    let error = self.renderer.material_placements.get(material).map(|placement| *placement == Placement::Error);
+                    (model_ref, model.stamp, mesh, material, error, self.renderer.shaders.instance_texture(material)).hash(hasher);
+                }));
+            }
+            // Which of the model's own textures a cut-out mesh is drawn with.
+            for (mesh_key, mesh) in model.model.mesh_lists.values().flatten().filter(|(_, mesh)| mesh.alpha_mode == AlphaMode::Mask) {
+                total = total.wrapping_add(hash_of(|hasher| (model_ref, mesh_key, mesh.material).hash(hasher)));
+            }
+        }
+        total
     }
 
     fn begin_shadow_pass<'e>(encoder: &'e mut wgpu::CommandEncoder, view: &wgpu::TextureView, load: wgpu::LoadOp<f32>) -> wgpu::RenderPass<'e> {
@@ -1041,11 +1109,13 @@ mod tests {
     }
 
     #[test]
-    fn a_material_hashes_differently_once_anything_in_it_changes() {
+    fn a_material_hashes_differently_once_its_setup_changes() {
         let base = Material::shader("hologram").param("tint", [1.0, 0.2, 0.2, 0.8]);
         assert_eq!(material_hash(&base), material_hash(&base.clone()));
-        assert_ne!(material_hash(&base), material_hash(&base.clone().param("tint", [1.0, 0.2, 0.2, 0.9])), "a value");
-        assert_ne!(material_hash(&base), material_hash(&base.clone().param("speed", 2.0)), "a value added");
+        assert_eq!(material_hash(&base), material_hash(&base.clone().param("tint", [1.0, 0.2, 0.2, 0.9])), "a value is written on its own");
+        assert_ne!(material_hash(&base), material_hash(&Material::shader("hologram")), "no values: the shader's shared material");
+        assert_ne!(material_hash(&base), material_hash(&base.clone().texture("a.png")), "its texture");
+        assert_ne!(material_hash(&Material::shader("hologram")), material_hash(&Material::shader("hologram").world_period(8.0)), "a period alone makes it the node's own");
         assert_ne!(material_hash(&base), material_hash(&Material::shader("glow").param("tint", [1.0, 0.2, 0.2, 0.8])), "the shader");
         assert_ne!(material_hash(&base), material_hash(&base.clone().mesh("Canopy", Material::shader("glass"))), "a mesh's material");
     }

@@ -513,6 +513,9 @@ impl PhysicsWorld {
     fn render_pose(&self, handle: RigidBodyHandle, body: &RigidBody) -> Isometry3<f32> {
         let current = *body.position();
         match self.previous.get(&handle) {
+            // At rest: exactly there - blending a pose with itself rounds a
+            // little differently each frame, and it'd read as moving.
+            Some(previous) if *previous == current => current,
             Some(previous) => previous.lerp_slerp(&current, (self.accumulator / self.integration.dt).clamp(0.0, 1.0)),
             None => current,
         }

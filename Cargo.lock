@@ -1607,6 +1607,7 @@ dependencies = [
  "gltf",
  "glyphon",
  "image",
+ "log",
  "nalgebra",
  "rand",
  "rapier3d",

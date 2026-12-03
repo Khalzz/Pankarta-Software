@@ -552,3 +552,4 @@ In-depth docs, in [docs/](docs/):
 - [gizmos.md](docs/gizmos.md): debug lines, icons and text drawn from any behavior (`app.gizmos`), channels, your own SVG icons
 - [sign_glass.md](docs/sign_glass.md): a custom shader drawing a sign seen only through a glass
 - [animation_tracks.md](docs/animation_tracks.md): animation
+- [engine_log.md](docs/engine_log.md): the engine's log (`PANKARTA_LOG`), and what its shadow and material counts mean

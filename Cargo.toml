@@ -23,6 +23,7 @@ anyhow = "1.0"
 rand = "0.8"
 glyphon = "0.9"
 rodio = "0.20"
+log = "0.4"
 
 # Physics
 rapier3d = { version = "0.26", features = [ "simd-stable", "serde-serialize", "parallel" ] }

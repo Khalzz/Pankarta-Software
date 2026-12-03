@@ -38,7 +38,7 @@ The messages go through the [`log`](https://docs.rs/log) crate. A game that inst
 ## 2. The `debug` line
 
 ```
-622 fps | shadow maps: 0 still ones redrawn, 1246 restored | materials: 0 full setups, 623 value writes | frames: 0 slow, 0 skipped (surface out of date)
+622 fps | shadow maps: 0 still ones redrawn, 1246 restored | materials: 0 full setups, 623 value writes | draw lists: 0 recorded | frames: 0 slow, 0 skipped (surface out of date)
 ```
 
 | Count | Meaning | When it's too high |
@@ -47,6 +47,7 @@ The messages go through the [`log`](https://docs.rs/log) crate. A game that inst
 | restored | Shadow maps put back together because something moving is in them | Normal: one per map with something moving in it, per frame |
 | full setups | Times every material was set up | Should be 0 except when nodes, materials or shaders come and go |
 | value writes | Materials whose params changed | Normal: one per material animated from code, per frame |
+| draw lists recorded | Times the list of what to draw was made again | Should be 0 except when something in section 3 changes |
 
 ## 3. What makes the engine redo work
 
@@ -62,3 +63,11 @@ A caster counts as still once it, and the meshes on it, have held for 0.2 s. The
 - anything whose shader moves vertices.
 
 **Materials.** Changing a param's value (`material.set("speed", 2.0)`) only writes that material's values, so doing it every frame is fine. Changing the shader, the texture, or going from no params to some sets every material up again.
+
+**Draw lists.** What each scene pass draws is recorded once (a wgpu render bundle) and run again every frame. Moving, turning or animating things doesn't record it again. These do:
+
+- a node, model or part appearing, going or being shown or hidden (`ModelMesh::visible`);
+- a full material setup (above), or the frame plan changing;
+- a window resize, or new shadow settings.
+
+A blinking light made by hiding and showing a mesh records everything twice a blink. Animate one of its material's params instead.

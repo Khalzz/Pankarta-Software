@@ -1067,6 +1067,11 @@ impl App {
                     start = index;
                 }
             }
+            let mut shown = DefaultHasher::new();
+            for mesh in model.model.mesh_lists.values().flat_map(|meshes| meshes.values()) {
+                mesh.visible.hash(&mut shown);
+            }
+            model.shown_meshes = shown.finish();
             // The shadow runs, each in the sphere around its instances.
             let radius = model.model.radius();
             let mut start = 0;

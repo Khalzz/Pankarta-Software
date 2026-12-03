@@ -232,6 +232,7 @@ pub mod rendering {
     pub mod render_pipeline {
         pub mod blur_renderer;
         pub mod depth_renderer;
+        pub(crate) mod draw_list;
         pub mod render_pass;
         pub mod shadow_renderer;
     }

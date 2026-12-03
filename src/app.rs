@@ -18,7 +18,7 @@ use crate::rendering::gizmos::Gizmos;
 use crate::rendering::graphics_backend::GraphicsBackend;
 use crate::rendering::enviroment::environment::PreparedEnvironment;
 use crate::rendering::instance_management::{InstanceRaw, ShadowRun};
-use crate::rendering::render_pipeline::shadow_renderer::hash_floats;
+use crate::rendering::render_pipeline::shadow_renderer::{hash_floats, Held};
 use crate::rendering::renderer::Renderer;
 use crate::rendering::ui::ui::Ui;
 use crate::scene_manager::node::properties::{Light, LightKind, UiLayer};
@@ -105,6 +105,7 @@ impl App {
 
     // Creates a window with a backend allowing the user to define the backend in particular it wants to use
     pub async fn new_with_backend(backend: GraphicsBackend) -> Result<App, String> {
+        crate::tooling::engine_log::start();
         env::set_var("SDL_VIDEO_MINIMIZE_ON_FOCUS_LOSS", "0");
         let sdl = sdl2::init()?;
         let window = Window::new(sdl.video()?)?;
@@ -169,6 +170,7 @@ impl App {
         if width == 0 || height == 0 {
             return;
         }
+        log::info!("drawing at {width}x{height}, {:?}", self.window.window_mode());
 
         self.renderer.resize(width, height);
         // The depth copy particles fade against was just rebuilt.
@@ -728,6 +730,7 @@ impl App {
         self.window.show();
         // Whatever was set on the window before run, the renderer follows.
         self.sync_window_size();
+        log::info!("running: {}x{}, {:?}", self.renderer.config.width, self.renderer.config.height, self.window.window_mode());
 
         loop {
             self.time.update();
@@ -840,6 +843,8 @@ impl App {
             match rendered {
                 Ok(_) => {},
                 Err(wgpu::SurfaceError::Outdated) => {
+                    self.renderer.frame_log.outdated += 1;
+                    log::warn!("the window's surface is out of date - this frame isn't drawn, and the surface is made again");
                     self.resize()
                 }
                 Err(wgpu::SurfaceError::Lost) => {
@@ -848,6 +853,7 @@ impl App {
                 }
                 Err(e) => eprintln!("Error: {}", e),
             }
+            self.renderer.frame_log.end_frame();
         }
     }
 
@@ -954,10 +960,18 @@ impl App {
         }
     }
 
+    /// Whether `material`'s shader, or one of the materials of `model_ref`'s
+    /// meshes, moves vertices in the shadow pass.
+    fn moves_vertices(&self, model_ref: &str, material: &str) -> bool {
+        let shaders = &self.renderer.shaders;
+        shaders.shadow_pipeline(material).is_some()
+            || self.assets.models.drawn.get(model_ref).is_some_and(|model| model.mesh_materials.values().any(|key| shaders.shadow_pipeline(key).is_some()))
+    }
+
     /// Every model's instance buffer from its nodes' poses - grouped by
     /// model, each model's sorted by material, so every material draws one
     /// run of them (ModelDataInstance::material_ranges). Within a material,
-    /// the shadow casters that held still since the last frame come first,
+    /// the shadow casters holding still (see `Held`) come first,
     /// then the moving ones, then the ones that don't cast - the runs the
     /// shadow pass draws (ModelDataInstance::shadow_runs; see
     /// render_pipeline::shadow_renderer for why the still ones are kept
@@ -976,6 +990,26 @@ impl App {
         let mut model_instances: HashMap<&str, Vec<Placed>> = HashMap::new();
         let last_poses = std::mem::take(&mut self.renderer.shadows.poses);
         let mut poses = HashMap::new();
+        let now = std::time::Instant::now();
+        // Every drawn model's meshes' places on it, which an animation moves
+        // while its nodes stay where they are.
+        let last_meshes = std::mem::take(&mut self.renderer.shadows.meshes);
+        let meshes: HashMap<String, Held<u64>> = self.assets.models.drawn.iter()
+            .filter(|(_, model)| model.instance_count > 0)
+            .map(|(model_ref, model)| {
+                let mut hasher = DefaultHasher::new();
+                model.stamp.hash(&mut hasher);
+                for mesh in model.model.mesh_lists.values().flat_map(|meshes| meshes.values()) {
+                    mesh.visible.hash(&mut hasher);
+                    for transform in std::iter::once(&mesh.transform).chain(mesh.parent_transform.as_ref()) {
+                        hash_floats(transform.position.as_slice(), &mut hasher);
+                        hash_floats(transform.rotation.coords.as_slice(), &mut hasher);
+                        hash_floats(transform.scale.as_slice(), &mut hasher);
+                    }
+                }
+                (model_ref.clone(), Held::next(last_meshes.get(model_ref), hasher.finish(), now))
+            })
+            .collect();
         // Which still casters there are, where, drawn with what - summed, so
         // it doesn't matter which order they come in.
         let mut still_casters = 0u64;
@@ -988,7 +1022,13 @@ impl App {
                     rotation.x, rotation.y, rotation.z, rotation.w,
                     transform.scale.x, transform.scale.y, transform.scale.z,
                 ];
-                let still = last_poses.get(id) == Some(&pose);
+                // One whose shader moves its vertices is never still: what it
+                // moves them by (the time, its params) can change any frame.
+                let held = Held::next(last_poses.get(id), pose, now);
+                let model_meshes = meshes.get(&renderizable.model_ref);
+                let still = held.is_still(now)
+                    && model_meshes.is_none_or(|meshes| meshes.is_still(now))
+                    && !self.moves_vertices(&renderizable.model_ref, &renderizable.material);
                 let shadows = match (renderizable.casts_shadows, still) {
                     (false, _) => 2,
                     (true, true) => 0,
@@ -996,11 +1036,11 @@ impl App {
                 };
                 if shadows == 0 {
                     let mut hasher = DefaultHasher::new();
-                    (id, &renderizable.model_ref, &renderizable.material).hash(&mut hasher);
+                    (id, &renderizable.model_ref, &renderizable.material, model_meshes.map(|meshes| meshes.value)).hash(&mut hasher);
                     hash_floats(&pose, &mut hasher);
                     still_casters = still_casters.wrapping_add(hasher.finish());
                 }
-                poses.insert(id.clone(), pose);
+                poses.insert(id.clone(), held);
                 let mut raw = InstanceRaw::from_transform(transform, camera_position);
                 raw.receives_shadows = if renderizable.receives_shadows { 1.0 } else { 0.0 };
                 model_instances.entry(renderizable.model_ref.as_str()).or_default().push(Placed {
@@ -1013,6 +1053,7 @@ impl App {
             }
         }
         self.renderer.shadows.poses = poses;
+        self.renderer.shadows.meshes = meshes;
 
         for (model_ref, model) in self.assets.models.drawn.iter_mut() {
             model.material_ranges.clear();
@@ -1048,21 +1089,6 @@ impl App {
                     });
                 }
                 start = index;
-            }
-            // A still caster's meshes can still move on it (animation) - its
-            // shadow with them.
-            if model.shadow_runs.iter().any(|run| run.still) {
-                let mut hasher = DefaultHasher::new();
-                model_ref.hash(&mut hasher);
-                for mesh in model.model.mesh_lists.values().flat_map(|meshes| meshes.values()) {
-                    mesh.visible.hash(&mut hasher);
-                    for transform in std::iter::once(&mesh.transform).chain(mesh.parent_transform.as_ref()) {
-                        hash_floats(transform.position.as_slice(), &mut hasher);
-                        hash_floats(transform.rotation.coords.as_slice(), &mut hasher);
-                        hash_floats(transform.scale.as_slice(), &mut hasher);
-                    }
-                }
-                still_casters = still_casters.wrapping_add(hasher.finish());
             }
             let raws: Vec<InstanceRaw> = instances.iter().map(|placed| placed.raw).collect();
             if !raws.is_empty() {

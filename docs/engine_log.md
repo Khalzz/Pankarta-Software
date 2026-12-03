@@ -1,0 +1,64 @@
+# Engine log
+
+What the engine says in the console about itself: the GPU it draws with, frames it had to skip, slow frames, and how much shadow and material work it does. It's off until the `PANKARTA_LOG` environment variable asks for it, and it works in any game made with the engine, with no code in the game.
+
+```powershell
+# PowerShell - stays set until the terminal closes, or: Remove-Item Env:PANKARTA_LOG
+$env:PANKARTA_LOG = "warn"; cargo run
+```
+
+```sh
+# macOS, Linux, Git Bash
+PANKARTA_LOG=warn cargo run
+```
+
+It's a variable and not an argument because a game's arguments are its own.
+
+---
+
+## 1. Levels
+
+Each level also shows the ones above it.
+
+| Level | Shows |
+|---|---|
+| `error` | Errors from the libraries (wgpu and the graphics driver) |
+| `warn` | Frames skipped because the window's surface was out of date, slow frames, and the libraries' warnings |
+| `info` | The GPU, driver and graphics API, the surface, the present mode, the window mode and every resize |
+| `debug` | One line a second with what the engine did (see below) |
+
+- Each line starts with the seconds since the app was made, to match it with something seen on screen.
+- A frame is **slow** when it takes over 3 times the usual and over 25 ms. Loading a scene shows up as one.
+- A warning from the same place is shown at most once a second. The next one says how many were held back.
+- Libraries only show from `warn` up, whatever the level.
+- The engine's other messages (a shader that doesn't build, a missing file) are always shown, log or not.
+
+The messages go through the [`log`](https://docs.rs/log) crate. A game that installs its own logger before `App::new` gets them there, and `PANKARTA_LOG` does nothing.
+
+## 2. The `debug` line
+
+```
+622 fps | shadow maps: 0 still ones redrawn, 1246 restored | materials: 0 full setups, 623 value writes | frames: 0 slow, 0 skipped (surface out of date)
+```
+
+| Count | Meaning | When it's too high |
+|---|---|---|
+| still ones redrawn | Maps of the still shadow casters drawn again | Should be near 0 while the camera and the sun hold still. Each one draws every still caster in it |
+| restored | Shadow maps put back together because something moving is in them | Normal: one per map with something moving in it, per frame |
+| full setups | Times every material was set up | Should be 0 except when nodes, materials or shaders come and go |
+| value writes | Materials whose params changed | Normal: one per material animated from code, per frame |
+
+## 3. What makes the engine redo work
+
+**Shadow maps.** Casters holding still are drawn into maps that are kept between frames, and only what moves is drawn each frame over them. The still maps are drawn again when:
+
+- a caster starts or stops moving, appears or goes, or gets another material or texture;
+- the sun turns;
+- the camera goes far enough for a map's box to move, so a fast plane does redraw them.
+
+A caster counts as still once it, and the meshes on it, have held for 0.2 s. These always count as moving:
+
+- a model with a mesh being animated (all of that model, not the rest of the scene);
+- anything whose shader moves vertices.
+
+**Materials.** Changing a param's value (`material.set("speed", 2.0)`) only writes that material's values, so doing it every frame is fine. Changing the shader, the texture, or going from no params to some sets every material up again.

@@ -809,6 +809,18 @@ impl ShaderLibrary {
         }
     }
 
+    /// The material `key`, set up before, now with the values `params` -
+    /// written right away if they're different. Whether they were.
+    pub(crate) fn update_params(&mut self, key: &str, params: &BTreeMap<String, ParamValue>) -> bool {
+        let Some(instance) = self.instances.get_mut(key) else { return false };
+        if instance.params == *params {
+            return false;
+        }
+        instance.params = params.clone();
+        self.write_params(key);
+        true
+    }
+
     /// The material `key`'s texture, drawn in place of its models' own (see
     /// `Material::texture`) - after `set_instance`. Its bind groups made
     /// with another go.

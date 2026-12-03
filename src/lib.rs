@@ -182,6 +182,7 @@ pub mod scene_manager {
 
 pub mod tooling {
     pub mod debug_console;
+    pub mod engine_log;
 }
 
 pub mod rendering {

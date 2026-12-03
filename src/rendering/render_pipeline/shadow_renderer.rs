@@ -14,10 +14,13 @@
 //! looks and the sun shines - blending into the next toward its edge. Each
 //! map is a box around its sphere, as the sun sees it.
 //!
-//! Casters that held still since the last frame are drawn into a map of their
+//! Casters holding still - they and their meshes, for a moment (STILL_AFTER) -
+//! are drawn into a map of their
 //! own per cascade, kept from frame to frame - drawn again only when what's in
-//! it would change: one of them moves, stops or goes, the sun turns, a
-//! material changes, or the box moves. That's put back into the map read (when
+//! it would change: one of them moves, stops or goes, the sun turns, one gets
+//! another material or texture, or the box moves - not when a material's
+//! values change, which don't change a shadow's shape. (A shader that moves
+//! vertices could: what it's on always counts as moving.) That's put back into the map read (when
 //! it changed, or something moving was drawn over it last frame) as the
 //! first draw of a pass that starts cleared (see shadow_restore.wgsl - far
 //! cheaper on a tile-based GPU than copying it and drawing over the copy),
@@ -28,6 +31,7 @@
 
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::time::{Duration, Instant};
 
 use nalgebra::{Matrix4, Orthographic3, Point3, Vector3, Vector4};
 use wgpu::util::DeviceExt;
@@ -216,9 +220,34 @@ pub struct ShadowRender {
     /// drawn with) - their maps are drawn again when it changes (see
     /// App::write_instance_buffers).
     pub(crate) still_casters: u64,
-    /// Every drawn node's pose last frame (position, rotation, scale) - what
-    /// tells a still one from a moving one.
-    pub(crate) poses: HashMap<String, [f32; 10]>,
+    /// Every drawn node's pose (position, rotation, scale), and every drawn
+    /// model's meshes' places on it as one number, last frame - what tells a
+    /// still caster from a moving one.
+    pub(crate) poses: HashMap<String, Held<[f32; 10]>>,
+    pub(crate) meshes: HashMap<String, Held<u64>>,
+}
+
+/// How long something has to hold still to be drawn with the still casters.
+/// More than a frame: what's moved by a fixed step holds still for the frames
+/// between two steps, and every change of sides draws the still maps again.
+const STILL_AFTER: Duration = Duration::from_millis(200);
+
+/// A value, and since when it's been the same.
+pub(crate) struct Held<T> {
+    pub value: T,
+    since: Instant,
+}
+
+impl<T: PartialEq> Held<T> {
+    /// `value` this frame, after `last` the frame before.
+    pub fn next(last: Option<&Self>, value: T, now: Instant) -> Self {
+        let since = last.filter(|last| last.value == value).map_or(now, |last| last.since);
+        Self { value, since }
+    }
+
+    pub fn is_still(&self, now: Instant) -> bool {
+        now.duration_since(self.since) >= STILL_AFTER
+    }
 }
 
 /// The most the slope bias pushes a face back - see create_shadow_pipeline.
@@ -355,6 +384,7 @@ impl ShadowRender {
             debug_bind_group,
             active: false,
             still_casters: 0,
+            meshes: HashMap::new(),
             poses: HashMap::new(),
         }
     }
@@ -525,5 +555,26 @@ impl ShadowRender {
             render_pass.set_viewport(index as f32 * side, size[1] as f32 - side, side, side, 0.0, 1.0);
             render_pass.draw(0..3, index..index + 1);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_caster_moved_by_a_fixed_step_is_never_still_between_steps() {
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let mut held = Held::next(None, 0, start);
+        for ms in (0..1000).step_by(3) {
+            held = Held::next(Some(&held), ms / 16, at(ms));
+            assert!(!held.is_still(at(ms)));
+        }
+        held = Held::next(Some(&held), 999, at(1000));
+        held = Held::next(Some(&held), 999, at(1100));
+        assert!(!held.is_still(at(1100)));
+        held = Held::next(Some(&held), 999, at(1200));
+        assert!(held.is_still(at(1200)));
     }
 }

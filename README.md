@@ -553,3 +553,4 @@ In-depth docs, in [docs/](docs/):
 - [sign_glass.md](docs/sign_glass.md): a custom shader drawing a sign seen only through a glass
 - [animation_tracks.md](docs/animation_tracks.md): animation
 - [engine_log.md](docs/engine_log.md): the engine's log (`PANKARTA_LOG`), and what its shadow and material counts mean
+- [shadow_quality.md](docs/shadow_quality.md): why shadow edges look stepped, and how to set `Shadows` (texel size, `softness`, `blur`)

@@ -84,6 +84,23 @@ pub struct Shadows {
     /// glass, flames), drawn in the "transparent" pass. They never cast any;
     /// off, they don't get darkened by others' either.
     pub on_transparent: bool,
+    /// How the edges are faded - see `ShadowFilter`.
+    pub filter: ShadowFilter,
+}
+
+/// How a shadow's edge fades (`Shadows::filter`) - over the same width
+/// (`softness`, `blur`) and about as many reads either way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ShadowFilter {
+    /// The same weighted grid of reads at every pixel: smooth, no noise -
+    /// but where a map's texels are bigger than the screen's pixels, the
+    /// texels' steps show along an edge, smoothed.
+    #[default]
+    Grid,
+    /// Reads scattered over a disk, turned a different way at each pixel:
+    /// the steps turn into fine grain instead - which TAA would smooth
+    /// away, where there is one.
+    Scattered,
 }
 
 impl Default for Shadows {
@@ -96,7 +113,7 @@ impl Default for Shadows {
         // and the 5x5 filter took about 4 ms and looked nearly the same -
         // 1536 texels is the step up in sharpness (~2.2 ms). Each map
         // 4 MB, 32 MB in all. Nothing past 40 m casts.
-        Self { enabled: true, distance: 40.0, cascades: 4, near: 1.5, resolution: 1024, softness: 1.0, blur: 0.0, on_transparent: true }
+        Self { enabled: true, distance: 40.0, cascades: 4, near: 1.5, resolution: 1024, softness: 1.0, blur: 0.0, on_transparent: true, filter: ShadowFilter::Grid }
     }
 }
 

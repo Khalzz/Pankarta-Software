@@ -13,21 +13,59 @@ use crate::player::Player;
 use crate::sensor_gallery::{sensor_gallery, SENSORS};
 use crate::sign::sign_glass;
 
-/// What F8 steps through - how shadow edges are filtered, to compare (see
-/// Shadows): (name, resolution, softness in texels, blur in meters).
-const SHADOW_PRESETS: [(&str, u32, f32, f32); 7] = [
-    ("engine default: 1024, softness 1, no blur", 1024, 1.0, 0.0),
-    ("2048, softness 2, no blur", 2048, 2.0, 0.0),
-    ("old default: 2048, softness 1, blur 1.5 cm", 2048, 1.0, 0.015),
-    ("Skies sandbox: 4096, softness 1.5, no blur", 4096, 1.5, 0.0),
-    ("2048, softness 1.5, no blur", 2048, 1.5, 0.0),
-    ("2048, softness 3 (widest), no blur", 2048, 3.0, 0.0),
-    ("hard: 2048, softness 0, no blur", 2048, 0.0, 0.0),
-];
+/// The shadow settings 1-7 each step through on their own (see Shadows),
+/// to compare - the engine's default first. The example starts on
+/// BEST_SHADOWS.
+const SHADOW_RESOLUTIONS: [u32; 3] = [1024, 2048, 4096];
+const SHADOW_SOFTNESS: [f32; 3] = [1.0, 2.0, 3.0];
+/// Meters.
+const SHADOW_BLUR: [f32; 3] = [0.0, 0.015, 0.05];
+/// Meters.
+const SHADOW_DISTANCE: [f32; 3] = [40.0, 100.0, 300.0];
+const SHADOW_CASCADES: [u32; 3] = [4, 2, 6];
+/// Meters.
+const SHADOW_NEAR: [f32; 3] = [1.5, 0.5, 5.0];
+
+const SHADOW_FILTERS: [ShadowFilter; 2] = [ShadowFilter::Grid, ShadowFilter::Scattered];
+
+/// Which value of each shadow setting is in use - in the order of the keys
+/// 1 to 7 (see the SHADOW_ lists).
+struct ShadowChoice([usize; 7]);
+
+/// The best-looking shadows of these: 4096 texels, a 1.5 cm blur, softness 2
+/// and the nearest map 0.5 m. A texel is under 6 mm out to about 9 m and
+/// about 24 mm past it, always faded over at least 2 texels, so the steps
+/// stay hidden. See docs/shadow_quality.md.
+const BEST_SHADOWS: ShadowChoice = ShadowChoice([2, 1, 1, 0, 0, 1, 0]);
+
+impl ShadowChoice {
+    fn shadows(&self, base: Shadows) -> Shadows {
+        let [resolution, softness, blur, distance, cascades, near, filter] = self.0;
+        Shadows {
+            resolution: SHADOW_RESOLUTIONS[resolution],
+            softness: SHADOW_SOFTNESS[softness],
+            blur: SHADOW_BLUR[blur],
+            distance: SHADOW_DISTANCE[distance],
+            cascades: SHADOW_CASCADES[cascades],
+            near: SHADOW_NEAR[near],
+            filter: SHADOW_FILTERS[filter],
+            ..base
+        }
+    }
+
+    fn text(&self) -> String {
+        let [resolution, softness, blur, distance, cascades, near, filter] = self.0;
+        format!(
+            "shadows - 1: resolution {}   2: softness {}   3: blur {} m   4: distance {} m   5: maps {}   6: nearest map {} m   7: filter {:?}",
+            SHADOW_RESOLUTIONS[resolution], SHADOW_SOFTNESS[softness], SHADOW_BLUR[blur],
+            SHADOW_DISTANCE[distance], SHADOW_CASCADES[cascades], SHADOW_NEAR[near], SHADOW_FILTERS[filter],
+        )
+    }
+}
 
 pub struct WalkingScene {
-    /// Which of SHADOW_PRESETS is in use - F8 cycles them.
-    shadow_preset: usize,
+    /// Which shadow settings are in use - the keys 1 to 7 step them.
+    shadows: ShadowChoice,
     /// Which of AMBIENT_GROUND_LEVELS is in use - H cycles them.
     ambient_ground: usize,
 }
@@ -58,10 +96,6 @@ fn shadow_debug_text(app: &App) -> String {
         on_off(app.renderer.debug.shadow_cascades),
         on_off(app.renderer.shadows().enabled),
     )
-}
-
-fn shadow_filter_text(preset: usize) -> String {
-    format!("F8: shadow filter ({})", SHADOW_PRESETS[preset].0)
 }
 
 fn ambient_ground_text(level: usize) -> String {
@@ -334,10 +368,10 @@ impl WalkingScene {
                         .set_size(SizeValue::Pixels(900.0), SizeValue::Fit),
                 )
                 .set_child(
-                    "shadow_filter",
-                    text(&shadow_filter_text(0), &TextStyle::default())
+                    "shadow_settings",
+                    text(&BEST_SHADOWS.text(), &TextStyle::default())
                         .set_padding((10.0, 4.0))
-                        .set_size(SizeValue::Pixels(900.0), SizeValue::Fit),
+                        .set_size(SizeValue::Pixels(1700.0), SizeValue::Fit),
                 )
                 .set_child(
                     "free_camera",
@@ -370,8 +404,9 @@ impl WalkingScene {
         app.window.set_cursor_locked(true);
         app.renderer
             .set_ambient_ground(AMBIENT_GROUND_LEVELS[DEFAULT_AMBIENT_GROUND].0);
+        app.renderer.set_shadows(BEST_SHADOWS.shadows(app.renderer.shadows()));
         Self {
-            shadow_preset: 0,
+            shadows: BEST_SHADOWS,
             ambient_ground: DEFAULT_AMBIENT_GROUND,
         }
     }
@@ -399,10 +434,13 @@ impl SceneBehaviour for WalkingScene {
             shadows.enabled = !shadows.enabled;
             app.renderer.set_shadows(shadows);
         }
-        if app.input.is_just_pressed(InputSource::key(Key::F8)) {
-            self.shadow_preset = (self.shadow_preset + 1) % SHADOW_PRESETS.len();
-            let (_, resolution, softness, blur) = SHADOW_PRESETS[self.shadow_preset];
-            app.renderer.set_shadows(Shadows { resolution, softness, blur, ..app.renderer.shadows() });
+        let keys = [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7];
+        for (setting, key) in keys.into_iter().enumerate() {
+            if app.input.is_just_pressed(InputSource::key(key)) {
+                let values = if setting == 6 { SHADOW_FILTERS.len() } else { 3 };
+                self.shadows.0[setting] = (self.shadows.0[setting] + 1) % values;
+                app.renderer.set_shadows(self.shadows.shadows(app.renderer.shadows()));
+            }
         }
         if let Some(ui) = scene
             .get_node_mut("hud")
@@ -421,8 +459,8 @@ impl SceneBehaviour for WalkingScene {
             if let Some(label) = ui.label_mut("shadow_debug") {
                 label.set_text(shadow_debug_text(app));
             }
-            if let Some(label) = ui.label_mut("shadow_filter") {
-                label.set_text(shadow_filter_text(self.shadow_preset));
+            if let Some(label) = ui.label_mut("shadow_settings") {
+                label.set_text(self.shadows.text());
             }
             if let Some(label) = ui.label_mut("zone") {
                 let inside: Vec<&str> = SENSORS

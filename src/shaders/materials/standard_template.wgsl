@@ -45,7 +45,8 @@ struct Light {
     // texels, (w) the least they fade over, in meters (Shadows::blur).
     shadow_view_proj: array<mat4x4<f32>, 6>,
     shadow_params: vec4<f32>,
-    // (x) 1: tint by cascade (DebugViews::shadow_cascades).
+    // (x) 1: tint by cascade (DebugViews::shadow_cascades), (y) 1: the
+    // scattered filter (ShadowFilter::Scattered).
     shadow_debug: vec4<f32>,
     // Each cascade's (x) texel in the world (m), and (y) how far from the
     // camera (m) it's read - a sphere around it, so where one hands over to
@@ -277,6 +278,32 @@ fn shadow_filter(uv: vec2<f32>, depth: f32, tilt: vec2<f32>, max_tilt: f32, casc
     return lit / 2704.0;
 }
 
+// A number in 0..1 that changes from pixel to pixel at `pixel` (screen
+// pixels) with no pattern the eye picks up - Jimenez's interleaved gradient
+// noise. The same at a pixel every frame: without TAA to average them, noise
+// that changes every frame shows as flicker.
+fn pixel_noise(pixel: vec2<f32>) -> f32 {
+    return fract(52.9829189 * fract(dot(pixel, vec2<f32>(0.06711056, 0.00583715))));
+}
+
+// Cascade `cascade`'s map filtered around `uv` (see shadow_read for the
+// rest) with reads scattered over a disk `radius` texels across: a Vogel
+// spiral turned a different way at each pixel (`pixel`, see pixel_noise).
+// Where a grid's reads give every pixel along an edge the same steps (the
+// texels' staircase, smoothed), these give each pixel its own, so the steps
+// turn into fine grain. `count` reads.
+fn shadow_scattered(uv: vec2<f32>, depth: f32, tilt: vec2<f32>, max_tilt: f32, cascade: i32, radius: f32, count: i32, pixel: vec2<f32>) -> f32 {
+    let turn = pixel_noise(pixel) * 6.2831853;
+    let reach = radius * light.shadow_params.y;
+    var lit = 0.0;
+    for (var i = 0; i < count; i++) {
+        let angle = f32(i) * 2.3999632 + turn;
+        let out = sqrt((f32(i) + 0.5) / f32(count)) * reach;
+        lit += shadow_read(uv, vec2<f32>(cos(angle), sin(angle)) * out, depth, tilt, max_tilt, cascade);
+    }
+    return lit / f32(count);
+}
+
 // How much of the sun reaches `position` (camera-relative) on a surface
 // facing `normal` in cascade `cascade`'s map - 1 lit, 0 shadowed: what the
 // sun sees there is compared with how far the point is from it, at a few
@@ -284,7 +311,8 @@ fn shadow_filter(uv: vec2<f32>, depth: f32, tilt: vec2<f32>, max_tilt: f32, casc
 // `normal` is the triangle's own (flat) one, not the smoothed normal it's
 // lit with: the depth compared follows the actual surface, and on low-poly
 // geometry a smoothed normal strays from it enough to shade itself.
-fn cascade_shadow(position: vec3<f32>, normal: vec3<f32>, cascade: i32) -> f32 {
+// `pixel`: the screen pixel, for the scattered filter.
+fn cascade_shadow(position: vec3<f32>, normal: vec3<f32>, cascade: i32, pixel: vec2<f32>) -> f32 {
     let view_proj = light.shadow_view_proj[cascade];
     let texel_world = light.shadow_cascades[cascade].x;
     let texel_uv = light.shadow_params.y;
@@ -349,6 +377,10 @@ fn cascade_shadow(position: vec3<f32>, normal: vec3<f32>, cascade: i32) -> f32 {
     if (clip.z + max_tilt >= 1.0) {
         return -1.0;
     }
+    if (light.shadow_debug.y > 0.5 && size > 1) {
+        // About as many reads, and as wide a fade, as the grid of that size.
+        return shadow_scattered(uv, clip.z, tilt, max_tilt, cascade, f32(size) * 0.5, 4 + size * 2 - 2, pixel);
+    }
     return shadow_filter(uv, clip.z, tilt, max_tilt, cascade, size);
 }
 
@@ -381,12 +413,13 @@ fn first_cascade(distance: f32, cascades: i32) -> i32 {
 // falls in - one map, so one filter - and, toward that sphere's edge, the
 // next one too, blended so where one hands over is a soft circle, not a
 // line. The last one fades into full sun at its edge (`Shadows::distance`).
-// `normal`: the triangle's own (flat) normal - see cascade_shadow.
-fn sun_shadow(position: vec3<f32>, normal: vec3<f32>) -> f32 {
+// `normal`: the triangle's own (flat) normal - see cascade_shadow; `pixel`
+// the screen pixel.
+fn sun_shadow(position: vec3<f32>, normal: vec3<f32>, pixel: vec2<f32>) -> f32 {
     let cascades = i32(light.shadow_params.x);
     let distance = length(position);
     for (var cascade = first_cascade(distance, cascades); cascade < cascades; cascade++) {
-        let here = cascade_shadow(position, normal, cascade);
+        let here = cascade_shadow(position, normal, cascade, pixel);
         // Not in its map after all (far along the sun): the next one.
         if (here < 0.0) {
             continue;
@@ -398,7 +431,7 @@ fn sun_shadow(position: vec3<f32>, normal: vec3<f32>) -> f32 {
         // The next one out - or, after the last, full sun.
         var next = 1.0;
         if (cascade + 1 < cascades) {
-            let out = cascade_shadow(position, normal, cascade + 1);
+            let out = cascade_shadow(position, normal, cascade + 1, pixel);
             next = select(out, 1.0, out < 0.0);
         }
         return mix(here, next, blend);
@@ -545,7 +578,7 @@ fn fs_main(in: VertexOutput, @builtin(front_facing) front_facing: bool) -> @loca
         // Facing away from the sun it doesn't reach - no map to read.
         shadow = 0.0;
         if (diffuse_strength > 0.0) {
-            shadow = sun_shadow(in.world_position, face_normal);
+            shadow = sun_shadow(in.world_position, face_normal, in.clip_position.xy);
             // A face the sun barely grazes fades into shadow: there the map
             // can't tell the face from what's over it (a zigzag of light and
             // shadow - acne), and it gets little sun anyway.

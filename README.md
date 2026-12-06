@@ -554,3 +554,4 @@ In-depth docs, in [docs/](docs/):
 - [animation_tracks.md](docs/animation_tracks.md): animation
 - [engine_log.md](docs/engine_log.md): the engine's log (`PANKARTA_LOG`), and what its shadow and material counts mean
 - [shadow_quality.md](docs/shadow_quality.md): why shadow edges look stepped, and how to set `Shadows` (texel size, `softness`, `blur`)
+- [graphics_backend.md](docs/graphics_backend.md): why `Auto` picks DirectX 12 on Windows (Vulkan shows old frames there)

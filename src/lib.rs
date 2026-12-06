@@ -59,7 +59,7 @@ pub mod prelude {
     };
     pub use crate::rendering::enviroment::environment::Environment;
     pub use crate::rendering::gizmos::{GizmoColor, Icon};
-    pub use crate::rendering::render_pipeline::shadow_renderer::Shadows;
+    pub use crate::rendering::render_pipeline::shadow_renderer::{ShadowFilter, Shadows};
     pub use crate::asset_manager::DoubleSidedMeshes;
     pub use crate::scene_manager::scene::{FrameContext, Scene, SceneBehaviour};
     pub use crate::scene_manager::scene_access::SceneAccess;

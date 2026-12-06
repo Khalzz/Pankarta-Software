@@ -127,6 +127,14 @@ impl Renderer {
   /// The renderer on `backend` (see GraphicsBackend) - an error, not a
   /// crash, when this machine can't draw with it.
   pub async fn new(window: &Window, backend: GraphicsBackend) -> Result<Renderer, String> {
+    // Auto on Windows: DirectX 12 first, the rest only if it fails
+    // (docs/graphics_backend.md).
+    if cfg!(windows) && backend == GraphicsBackend::Auto {
+      match Box::pin(Self::new(window, GraphicsBackend::Dx12)).await {
+        Ok(renderer) => return Ok(renderer),
+        Err(error) => log::warn!("DirectX 12 failed, letting wgpu pick: {error}"),
+      }
+    }
     // wgpu validates every call in debug builds (release builds never do);
     // the WGPU_VALIDATION / WGPU_DEBUG environment variables ("0" or "1")
     // override that either way. Measure speed in release: debug builds of

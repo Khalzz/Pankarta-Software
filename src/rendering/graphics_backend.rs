@@ -6,7 +6,8 @@
 //!     app.renderer.backend()          // what it ended up with
 //!     GraphicsBackend::available()    // what this machine can use
 //!
-//! `Auto` lets wgpu pick the best one this machine has.
+//! `Auto` lets wgpu pick the best one this machine has - except on Windows,
+//! where it's DirectX 12 first (see docs/graphics_backend.md).
 
 use std::fmt;
 use std::sync::OnceLock;
@@ -14,7 +15,7 @@ use std::sync::OnceLock;
 /// A graphics API wgpu can draw with - see the module doc.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum GraphicsBackend {
-    /// Whichever wgpu thinks best here.
+    /// Whichever wgpu thinks best here; DirectX 12 first on Windows.
     #[default]
     Auto,
     Vulkan,

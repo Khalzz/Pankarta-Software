@@ -151,7 +151,11 @@ fn vs_main(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance
         let along_length = length(along);
         up = select(frame.camera_up.xyz, along / max(along_length, 1e-5), along_length > 1e-4);
         right = normalize(cross(up, to_camera));
-        half_length = half_size + length(motion) * e.look.z * 0.5;
+        // Only the part of the motion across the view stretches it: the quad lies
+        // across the line of sight, so moving toward or away from the camera
+        // (a tracer seen from behind the gun) is a short streak, not a full-length
+        // one pointing whichever way the leftover motion (or the fallback, up) goes.
+        half_length = half_size + along_length * e.look.z * 0.5;
     } else {
         // Flat on the horizontal.
         let c = cos(p.rotation);

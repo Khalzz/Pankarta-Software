@@ -231,7 +231,8 @@ pub enum Facing {
     /// Plain billboard.
     Camera,
     /// Streaked along its motion (sparks, spray): `stretch` seconds of
-    /// travel added to its length. The motion RELATIVE to what threw it -
+    /// travel across the view added to its length (moving straight at or
+    /// away from the camera it's short). The motion RELATIVE to what threw it -
     /// minus the emitter's velocity when it spawned, whether or not it kept
     /// any of it - so spray off a fast plane streaks the way it moves as
     /// seen from the plane (for a still emitter that's just its motion).

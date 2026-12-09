@@ -133,6 +133,8 @@ fn vs_main(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance
     var right: vec3<f32>;
     var up: vec3<f32>;
     var half_length = half_size;
+    // Where the quad's middle is, off the particle (a streak trails behind it).
+    var center = p.position;
     let facing = e.look.y;
     if (facing < 0.5) {
         // Billboard, spun by its own rotation.
@@ -151,11 +153,16 @@ fn vs_main(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance
         let along_length = length(along);
         up = select(frame.camera_up.xyz, along / max(along_length, 1e-5), along_length > 1e-4);
         right = normalize(cross(up, to_camera));
-        // Only the part of the motion across the view stretches it: the quad lies
-        // across the line of sight, so moving toward or away from the camera
-        // (a tracer seen from behind the gun) is a short streak, not a full-length
-        // one pointing whichever way the leftover motion (or the fallback, up) goes.
-        half_length = half_size + along_length * e.look.z * 0.5;
+        // The streak is the way it's just come: from the particle back along
+        // its motion - `stretch` seconds of it, but never more than it has
+        // flown since it spawned (a tracer leaving the gun is a dot at the
+        // muzzle that grows into a streak, not one reaching back past where it
+        // came from). Only the part of the motion across the view counts: the
+        // quad lies across the line of sight, so moving toward or away from
+        // the camera (a tracer seen from behind the gun) is a short streak.
+        let tail = along_length * min(e.look.z, max(p.age, 0.0));
+        half_length = half_size + tail * 0.5;
+        center = p.position - up * (tail * 0.5);
     } else {
         // Flat on the horizontal.
         let c = cos(p.rotation);
@@ -164,7 +171,7 @@ fn vs_main(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance
         up = vec3<f32>(-s, 0.0, c);
     }
 
-    let world = p.position + right * (corner.x * half_size) + up * (corner.y * half_length);
+    let world = center + right * (corner.x * half_size) + up * (corner.y * half_length);
     out.clip_position = camera.view_proj * vec4<f32>(world, 1.0);
     out.corner = corner;
     out.color = vec4<f32>(color.rgb * e.look.x, color.a);

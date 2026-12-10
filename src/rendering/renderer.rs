@@ -76,6 +76,10 @@ pub struct Renderer {
   pub(crate) material_setup: u64,
   /// What the scene passes draw - see render_pipeline::draw_list.
   pub(crate) draw_list: Option<crate::rendering::render_pipeline::draw_list::DrawList>,
+  /// Frustum culling for the scene passes - see render_pipeline::culling.
+  pub(crate) culling: crate::rendering::render_pipeline::culling::Culling,
+  /// Some passes' GPU times, for the engine log - see tooling::gpu_timer.
+  pub(crate) gpu_timer: crate::tooling::gpu_timer::GpuTimer,
   /// 2D nodes' shapes, refilled each frame (see App::prepare_node_visuals).
   pub shapes_2d: crate::rendering::shapes_2d::Shapes2D,
   /// Nodes' text and lines, refilled each frame (see rendering::node_visuals).
@@ -158,7 +162,9 @@ impl Renderer {
     let (device, queue) = adapter.request_device(
         &DeviceDescriptor {
             label: None,
-            required_features: wgpu::Features::empty(),
+            // Timestamps where there are, for the engine log's GPU times
+            // (see tooling::gpu_timer).
+            required_features: adapter.features() & wgpu::Features::TIMESTAMP_QUERY,
             required_limits: Limits::default(),
             memory_hints: wgpu::MemoryHints::Performance,
             trace: wgpu::Trace::Off,
@@ -272,6 +278,9 @@ impl Renderer {
     let environment = Environment::default();
     let prepared_environment = crate::rendering::enviroment::environment::prepare_environment(&device, &queue, &camera_resources.bind_group_layout, &config, environment.clone());
 
+    let culling = crate::rendering::render_pipeline::culling::Culling::new(&device);
+    let gpu_timer = crate::tooling::gpu_timer::GpuTimer::new(&device, &queue);
+
     Ok(Renderer {
       surface,
       device,
@@ -294,6 +303,8 @@ impl Renderer {
       placed: None,
       material_setup: 0,
       draw_list: None,
+      culling,
+      gpu_timer,
       frame_log: Default::default(),
       shapes_2d,
       frame_plan: FramePlan::engine_default(),
@@ -327,6 +338,17 @@ impl Renderer {
       self.config.present_mode = present_mode;
       self.surface.configure(&self.device, &self.config);
     }
+  }
+
+  /// Frustum culling on: the scene passes skip what the camera can't see
+  /// (shadows still come from everything). On by default; off is for
+  /// measuring what it saves.
+  pub fn set_frustum_culling(&mut self, on: bool) {
+    self.culling.enabled = on;
+  }
+
+  pub fn frustum_culling(&self) -> bool {
+    self.culling.enabled
   }
 
   pub fn vsync(&self) -> bool {

@@ -2,7 +2,9 @@
 //! has to draw, recorded into a render bundle that's run again each frame
 //! until something about it changes (see `App::update_draw_list`). Where
 //! things are isn't part of it - that's in the instance buffers, written
-//! every frame.
+//! every frame - and neither is which of them the camera sees: the draws are
+//! indirect, their instance counts filled in by the frustum culling each
+//! frame (see render_pipeline::culling).
 
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -10,13 +12,16 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use crate::app::App;
 use crate::rendering::frame::{FramePlan, FrameStep};
 use crate::rendering::models::textures::Texture;
-use crate::rendering::render_pipeline::render_pass::{material_runs, mesh_base_name};
+use crate::rendering::render_pipeline::culling::{ArgList, ModelCull};
+use crate::rendering::render_pipeline::render_pass::mesh_base_name;
 use crate::rendering::shader_library::{Blend, Cull, PipelineKey, Placement};
 
 /// Every scene pass's draws - `Renderer::draw_list`.
 pub(crate) struct DrawList {
     made_from: MadeFrom,
     passes: HashMap<String, PassDraws>,
+    /// Each drawn model's culling, by its key - what its draws read.
+    pub(crate) culls: HashMap<String, ModelCull>,
 }
 
 /// What a draw list is recorded from - the same, and it's still right.
@@ -71,16 +76,23 @@ impl App {
         if self.renderer.draw_list.as_ref().is_some_and(|list| list.made_from == made_from) {
             return;
         }
+        let device = &self.renderer.device;
+        let mut culls: HashMap<String, ModelCull> = self.drawn_models().map(|(model_ref, model)| (model_ref.clone(), ModelCull::new(device, model))).collect();
+        let mut args: HashMap<String, ArgList> = HashMap::new();
         let mut passes = HashMap::new();
         for step in &plan.steps {
             let FrameStep::Scene { pass } = step else { continue };
             if !passes.contains_key(pass) {
-                if let Some(draws) = self.record_pass(pass, &made_from) {
+                if let Some(draws) = self.record_pass(pass, &made_from, &culls, &mut args) {
                     passes.insert(pass.clone(), draws);
                 }
             }
         }
-        self.renderer.draw_list = Some(DrawList { made_from, passes });
+        for (model_ref, cull) in culls.iter_mut() {
+            let Some(model) = self.assets.models.drawn.get(model_ref) else { continue };
+            cull.finish(&self.renderer.device, &self.renderer.queue, &self.renderer.culling, &model.instance_buffer, args.remove(model_ref).unwrap_or_default());
+        }
+        self.renderer.draw_list = Some(DrawList { made_from, passes, culls });
         self.renderer.frame_log.draw_lists += 1;
     }
 
@@ -102,7 +114,10 @@ impl App {
     /// in the pass its shader names, or (with engine/error) in "opaque". A
     /// mesh's material is its model's own for it (`mesh_materials`), else its
     /// instances'.
-    fn record_pass(&self, pass: &str, made_from: &MadeFrom) -> Option<PassDraws> {
+    ///
+    /// Each draws its material run's seen instances (`culls`), with its
+    /// arguments added to the model's list in `args`.
+    fn record_pass(&self, pass: &str, made_from: &MadeFrom, culls: &HashMap<String, ModelCull>, args: &mut HashMap<String, ArgList>) -> Option<PassDraws> {
         let mut encoder = self.renderer.device.create_render_bundle_encoder(&wgpu::RenderBundleEncoderDescriptor {
             label: Some(pass),
             color_formats: &[Some(self.renderer.config.format)],
@@ -120,10 +135,14 @@ impl App {
         let mut bound_group0: Option<&wgpu::BindGroup> = None;
         let (mut draws, mut reads_depth) = (false, false);
         for (model_ref, model_data) in self.drawn_models() {
+            let Some(cull) = culls.get(model_ref) else { continue };
+            let model_args = args.entry(model_ref.clone()).or_default();
             // Every mesh of the model draws from these - once per model, if
-            // any does.
+            // any does - and each run from its own seen instances.
             let mut buffers_set = false;
-            for (material, instances) in material_runs(model_data).filter(|(_, instances)| !instances.is_empty()) {
+            let mut bound_run = None;
+            for (run, (material, _)) in cull.runs.iter().enumerate() {
+                let material = material.as_str();
                 for list in ["opaque", "transparent"] {
                     let Some(meshes) = model_data.model.mesh_lists.get(list) else { continue };
                     for (mesh_key, mesh) in meshes.iter().filter(|(_, mesh)| mesh.visible) {
@@ -147,9 +166,12 @@ impl App {
                         };
                         if !buffers_set {
                             encoder.set_vertex_buffer(0, model_data.model.vertex_buffer.slice(..));
-                            encoder.set_vertex_buffer(1, model_data.instance_buffer.slice(..));
                             encoder.set_index_buffer(model_data.model.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
                             buffers_set = true;
+                        }
+                        if bound_run != Some(run) {
+                            encoder.set_vertex_buffer(1, cull.run_instances(run));
+                            bound_run = Some(run);
                         }
                         if bound_group0 != Some(group0) {
                             encoder.set_bind_group(0, group0, &[]);
@@ -161,7 +183,9 @@ impl App {
                                 encoder.set_pipeline(pipeline);
                                 bound_pipeline = Some(pipeline);
                             }
-                            encoder.draw_indexed(mesh.first_index..mesh.first_index + mesh.num_elements, mesh.base_vertex, instances.clone());
+                            if let Some(offset) = cull.add_draw(model_args, run, mesh.first_index..mesh.first_index + mesh.num_elements, mesh.base_vertex) {
+                                encoder.draw_indexed_indirect(&cull.args, offset);
+                            }
                         };
                         match (mesh.double_sided, shell, double) {
                             // A see-through shell: its far side, then its near.

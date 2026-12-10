@@ -1,4 +1,5 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::sync::Mutex;
 
 use crate::app::App;
 use crate::rendering::camera::handler::SceneCameras;
@@ -7,6 +8,7 @@ use nalgebra::{UnitQuaternion, Vector3};
 
 
 use super::node::Node;
+use super::node::node::parent_generation;
 use super::scene_access::{SceneAccess, SceneChanges};
 use super::node::properties::{LookAt, Parent, Space, Transform3D};
 
@@ -30,11 +32,67 @@ const MAX_DEPTH: usize = 64;
 #[derive(Default)]
 pub struct SceneNodes {
     nodes: HashMap<String, Node>,
+    /// Each node's children by its id, so finding them isn't a look at every
+    /// node - see `ChildIndex`.
+    children: Mutex<Option<ChildIndex>>,
+}
+
+/// Who's whose child: made when first asked for, kept in step as nodes come
+/// and go, and made again once any node's `Parent` may have changed (see
+/// node::parent_generation).
+struct ChildIndex {
+    generation: u64,
+    by_parent: HashMap<String, HashSet<String>>,
 }
 
 impl SceneNodes {
     pub fn new() -> Self {
-        SceneNodes { nodes: HashMap::new() }
+        SceneNodes::default()
+    }
+
+    /// `look` given the child index, made again first if it's out of date.
+    fn with_children<R>(&self, look: impl FnOnce(&HashMap<String, HashSet<String>>) -> R) -> R {
+        let mut index = self.children.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let generation = parent_generation();
+        if index.as_ref().is_none_or(|index| index.generation != generation) {
+            let mut by_parent: HashMap<String, HashSet<String>> = HashMap::new();
+            for node in self.nodes.values() {
+                if let Some(parent) = node.get_property::<Parent>() {
+                    by_parent.entry(parent.id.clone()).or_default().insert(node.id.clone());
+                }
+            }
+            *index = Some(ChildIndex { generation, by_parent });
+        }
+        look(&index.as_ref().expect("just made").by_parent)
+    }
+
+    /// `node` (just put in) into the child index, if there's one up to date -
+    /// listed once even if it was already (a node taken out a moment to run
+    /// its behaviors isn't taken out of the index for it).
+    fn index_added(&mut self, id: &str) {
+        let index = self.children.get_mut().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let Some(current) = index.as_mut().filter(|index| index.generation == parent_generation()) else {
+            *index = None;
+            return;
+        };
+        if let Some(parent) = self.nodes.get(id).and_then(|node| node.get_property::<Parent>()) {
+            current.by_parent.entry(parent.id.clone()).or_default().insert(id.to_owned());
+        }
+    }
+
+    /// `node` (just taken out) out of the child index. Its own children
+    /// stay listed under it: they still name it as their parent.
+    fn index_removed(&mut self, node: &Node) {
+        let index = self.children.get_mut().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let Some(current) = index.as_mut().filter(|index| index.generation == parent_generation()) else {
+            *index = None;
+            return;
+        };
+        if let Some(parent) = node.get_property::<Parent>() {
+            if let Some(siblings) = current.by_parent.get_mut(&parent.id) {
+                siblings.remove(&node.id);
+            }
+        }
     }
 
     /// Inserts `node`, refusing to silently overwrite an existing id - a
@@ -52,7 +110,9 @@ impl SceneNodes {
         }
 
         node.run_on_spawn(&mut SceneAccess::new(self, cameras, changes), app);
-        self.nodes.insert(node.id.clone(), node);
+        let id = node.id.clone();
+        self.nodes.insert(id.clone(), node);
+        self.index_added(&id);
         Ok(())
     }
 
@@ -64,7 +124,9 @@ impl SceneNodes {
             eprintln!("{message}");
             return Err(message);
         }
-        self.nodes.insert(node.id.clone(), node);
+        let id = node.id.clone();
+        self.nodes.insert(id.clone(), node);
+        self.index_added(&id);
         Ok(())
     }
 
@@ -77,14 +139,18 @@ impl SceneNodes {
     }
 
     pub fn remove(&mut self, id: &str) -> Option<Node> {
-        self.nodes.remove(id)
+        let node = self.nodes.remove(id)?;
+        self.index_removed(&node);
+        Some(node)
     }
 
     /// Puts back a node taken out with `remove` to be worked on (see
     /// `App::with_layer_node`) - unlike `spawn`, its behaviors' `on_spawn`
     /// doesn't run again.
     pub(crate) fn put_back(&mut self, node: Node) {
-        self.nodes.insert(node.id.clone(), node);
+        let id = node.id.clone();
+        self.nodes.insert(id.clone(), node);
+        self.index_added(&id);
     }
 
     /// Drops every spawned node - a scene-reset step (see `App::run`), so a
@@ -96,6 +162,7 @@ impl SceneNodes {
     /// automatically undone here - only the node/behavior itself goes away.
     pub fn clear(&mut self) {
         self.nodes.clear();
+        *self.children.get_mut().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &Node> {
@@ -104,25 +171,26 @@ impl SceneNodes {
 
     /// The ids of `id`'s direct children (nodes whose `Parent` is it).
     pub fn children_of(&self, id: &str) -> Vec<String> {
-        self.nodes.values()
-            .filter(|node| node.get_property::<Parent>().is_some_and(|parent| parent.id == id))
-            .map(|node| node.id.clone())
-            .collect()
+        self.with_children(|children| children.get(id).map(|children| children.iter().cloned().collect()).unwrap_or_default())
     }
 
     /// `id`'s children, their children and so on - deepest last.
     pub fn descendants_of(&self, id: &str) -> Vec<String> {
-        let mut found = Vec::new();
-        let mut next = vec![id.to_owned()];
-        while let Some(current) = next.pop() {
-            for child in self.children_of(&current) {
-                if found.len() < self.nodes.len() && !found.contains(&child) {
-                    next.push(child.clone());
-                    found.push(child);
+        self.with_children(|children| {
+            let mut found = Vec::new();
+            // Each once, even in a loop of parents.
+            let mut seen = HashSet::new();
+            let mut next = vec![id.to_owned()];
+            while let Some(current) = next.pop() {
+                for child in children.get(&current).into_iter().flatten() {
+                    if seen.insert(child.clone()) {
+                        next.push(child.clone());
+                        found.push(child.clone());
+                    }
                 }
             }
-        }
-        found
+            found
+        })
     }
 
     /// Where `id` is in the world - its `Transform3D` (identity for a node
@@ -224,7 +292,9 @@ impl SceneNodes {
         for id in ids {
             let Some(mut node) = self.nodes.remove(&id) else { continue };
             run(&mut node, &mut SceneAccess::new(self, cameras, changes), app);
-            self.nodes.insert(id, node);
+            self.nodes.insert(id.clone(), node);
+            // Back in the index, if it was made again while it was out.
+            self.index_added(&id);
         }
     }
 
@@ -245,6 +315,7 @@ impl SceneNodes {
             let Some(mut node) = self.nodes.remove(&event.sensor) else { continue };
             node.run_sensor_event(event, &mut SceneAccess::new(self, cameras, changes), app);
             self.nodes.insert(event.sensor.clone(), node);
+            self.index_added(&event.sensor);
         }
     }
 
@@ -298,4 +369,58 @@ pub fn model_facing(direction: Vector3<f32>) -> Option<UnitQuaternion<f32>> {
     let direction = direction.try_normalize(1e-6)?;
     let up = if direction.y.abs() > 0.999 { Vector3::z() } else { Vector3::y() };
     Some(UnitQuaternion::face_towards(&direction, &up))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scene_manager::node::properties::Transform2D;
+
+    fn child_of(id: &str, parent: &str) -> Node {
+        Node::new(id).with_property(Parent {
+            id: parent.to_owned(),
+            space: Space::Local,
+            local: Transform3D::default(),
+            local_2d: Transform2D::default(),
+            inherit_rotation: true,
+        })
+    }
+
+    fn sorted(mut ids: Vec<String>) -> Vec<String> {
+        ids.sort();
+        ids
+    }
+
+    #[test]
+    fn the_child_index_follows_nodes_and_parents() {
+        let mut nodes = SceneNodes::new();
+        nodes.insert(Node::new("root")).unwrap();
+        nodes.insert(child_of("a", "root")).unwrap();
+        nodes.insert(child_of("b", "root")).unwrap();
+        nodes.insert(child_of("a1", "a")).unwrap();
+        assert_eq!(sorted(nodes.descendants_of("root")), ["a", "a1", "b"]);
+
+        // Kept in step as nodes come and go, the index already made.
+        nodes.insert(child_of("b1", "b")).unwrap();
+        nodes.remove("a");
+        assert_eq!(sorted(nodes.children_of("root")), ["b"]);
+        assert_eq!(sorted(nodes.descendants_of("root")), ["b", "b1"]);
+        // A removed node's children still name it.
+        assert_eq!(nodes.children_of("a"), ["a1"]);
+
+        // A parent changed on a node already in: made again.
+        nodes.get_mut("b1").unwrap().get_property_mut::<Parent>().unwrap().id = "root".to_owned();
+        assert_eq!(sorted(nodes.children_of("root")), ["b", "b1"]);
+        assert!(nodes.children_of("b").is_empty());
+        nodes.get_mut("b").unwrap().remove_property::<Parent>();
+        assert_eq!(nodes.children_of("root"), ["b1"]);
+    }
+
+    #[test]
+    fn a_loop_of_parents_lists_each_once() {
+        let mut nodes = SceneNodes::new();
+        nodes.insert(child_of("x", "y")).unwrap();
+        nodes.insert(child_of("y", "x")).unwrap();
+        assert_eq!(sorted(nodes.descendants_of("x")), ["x", "y"]);
+    }
 }

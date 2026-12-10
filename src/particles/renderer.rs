@@ -92,24 +92,62 @@ struct GpuFrame {
     ambient: [f32; 4],
 }
 
+/// One point along a trail - the trail shader builds the ribbon from them
+/// (see trails.wgsl).
 #[repr(C)]
-#[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
-struct TrailVertex {
+#[derive(Copy, Clone, Default, bytemuck::Pod, bytemuck::Zeroable)]
+struct GpuTrailPoint {
+    /// Camera-relative.
     position: [f32; 3],
-    uv: [f32; 2],
-    color: [f32; 4],
-    params: [f32; 4],
+    age: f32,
+    intensity: f32,
+    serial: f32,
+    /// 1 if joined to the next (older) point - a segment between them.
+    joined: u32,
+    _padding: u32,
 }
 
-impl TrailVertex {
-    const ATTRIBUTES: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x2, 2 => Float32x4, 3 => Float32x4];
+/// One trail's look and where its points are (see trails.wgsl's Trail).
+#[repr(C)]
+#[derive(Copy, Clone, Default, bytemuck::Pod, bytemuck::Zeroable)]
+struct GpuTrail {
+    /// Width over life, 8 samples.
+    width: [[f32; 4]; 2],
+    /// Color over life, 8 samples.
+    color: [[f32; 4]; 8],
+    /// lifetime, brightness, uv offset (time x uv scroll), soft fade (m)
+    look: [f32; 4],
+    /// lit, intensity scales size, intensity scales alpha (0/1), unused
+    flags: [f32; 4],
+    /// first point, point count, facing (0 camera, 1 upright, 2 ridge), unused
+    range: [u32; 4],
+}
 
-    fn layout() -> wgpu::VertexBufferLayout<'static> {
-        wgpu::VertexBufferLayout {
-            array_stride: std::mem::size_of::<TrailVertex>() as wgpu::BufferAddress,
-            step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &Self::ATTRIBUTES,
+impl GpuTrail {
+    fn from_effect(effect: &TrailEffect, time: f32, first: u32, count: u32) -> Self {
+        let flag = |on: bool| if on { 1.0 } else { 0.0 };
+        let mut width = [[0.0; 4]; 2];
+        let mut color = [[0.0; 4]; 8];
+        for i in 0..8 {
+            let t = i as f32 / 7.0;
+            width[i / 4][i % 4] = effect.width.sample(t);
+            color[i] = effect.color.sample(t);
         }
+        Self {
+            width,
+            color,
+            look: [effect.lifetime, effect.brightness, time * effect.uv_scroll, effect.soft_fade_distance.max(0.0)],
+            flags: [flag(effect.lit), flag(effect.intensity_scales.size), flag(effect.intensity_scales.alpha), 0.0],
+            range: [first, count, trail_facing(effect.facing), 0],
+        }
+    }
+}
+
+fn trail_facing(facing: TrailFacing) -> u32 {
+    match facing {
+        TrailFacing::Camera => 0,
+        TrailFacing::Upright => 1,
+        TrailFacing::Ridge => 2,
     }
 }
 
@@ -279,8 +317,8 @@ struct Draw {
 enum DrawKind {
     /// Its ring of particle slots.
     Particles { first: u32, count: u32 },
-    /// Its ribbon, in the trail index buffer.
-    Trail { indices: std::ops::Range<u32> },
+    /// Its ribbon: `vertices` drawn with trail `trail` (see trails.wgsl).
+    Trail { vertices: std::ops::Range<u32>, trail: u32 },
 }
 
 pub struct ParticleRenderer {
@@ -302,10 +340,13 @@ pub struct ParticleRenderer {
     particle_pipelines: [wgpu::RenderPipeline; 2],
     trail_pipelines: [wgpu::RenderPipeline; 2],
 
-    trail_vertex_buffer: wgpu::Buffer,
-    trail_index_buffer: wgpu::Buffer,
-    trail_vertex_capacity: usize,
-    trail_index_capacity: usize,
+    trail_frame_layout: wgpu::BindGroupLayout,
+    /// This frame's trail points and trails - grown when outgrown (and the
+    /// bind group made again with them).
+    trail_point_buffer: wgpu::Buffer,
+    trail_buffer: wgpu::Buffer,
+    trail_point_capacity: usize,
+    trail_capacity: usize,
 
     free_ranges: Vec<(u32, u32)>,
     free_slots: Vec<u32>,
@@ -438,13 +479,16 @@ impl ParticleRenderer {
         });
         let trail_frame_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("trail_frame_layout"),
-            entries: &[uniform_entry(0, vertex_fragment)],
+            entries: &[
+                uniform_entry(0, vertex_fragment),
+                storage_entry(1, wgpu::ShaderStages::VERTEX, true),
+                storage_entry(2, wgpu::ShaderStages::VERTEX, true),
+            ],
         });
-        let trail_frame_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("trail_frame_bind_group"),
-            layout: &trail_frame_layout,
-            entries: &[wgpu::BindGroupEntry { binding: 0, resource: frame_buffer.as_entire_binding() }],
-        });
+        let trail_point_capacity = 4096;
+        let trail_capacity = 16;
+        let (trail_point_buffer, trail_buffer) = Self::make_trail_buffers(device, trail_point_capacity, trail_capacity);
+        let trail_frame_bind_group = Self::make_trail_bind_group(device, &trail_frame_layout, &frame_buffer, &trail_point_buffer, &trail_buffer);
         let depth_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("particle_depth_layout"),
             entries: &[wgpu::BindGroupLayoutEntry {
@@ -540,11 +584,7 @@ impl ParticleRenderer {
             bind_group_layouts: &[&trail_frame_layout, camera_layout, &depth_layout, &sprite_layout],
             push_constant_ranges: &[],
         });
-        let trail_pipelines = [Blend::Alpha, Blend::Additive].map(|blend| make_pipeline("trail_pipeline", &trail_shader, &trail_pipeline_layout, &[TrailVertex::layout()], blend));
-
-        let trail_vertex_capacity = 4096;
-        let trail_index_capacity = 4096 * 3;
-        let (trail_vertex_buffer, trail_index_buffer) = Self::make_trail_buffers(device, trail_vertex_capacity, trail_index_capacity);
+        let trail_pipelines = [Blend::Alpha, Blend::Additive].map(|blend| make_pipeline("trail_pipeline", &trail_shader, &trail_pipeline_layout, &[], blend));
 
         Self {
             particle_buffer,
@@ -563,10 +603,11 @@ impl ParticleRenderer {
             failed_sprites: HashSet::new(),
             particle_pipelines,
             trail_pipelines,
-            trail_vertex_buffer,
-            trail_index_buffer,
-            trail_vertex_capacity,
-            trail_index_capacity,
+            trail_frame_layout,
+            trail_point_buffer,
+            trail_buffer,
+            trail_point_capacity,
+            trail_capacity,
             free_ranges: vec![(0, PARTICLE_CAPACITY)],
             free_slots: (0..MAX_EMITTERS).rev().collect(),
             runtimes: HashMap::new(),
@@ -652,20 +693,32 @@ impl ParticleRenderer {
         })
     }
 
-    fn make_trail_buffers(device: &wgpu::Device, vertices: usize, indices: usize) -> (wgpu::Buffer, wgpu::Buffer) {
-        let vertex_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("trail_vertices"),
-            size: (vertices * std::mem::size_of::<TrailVertex>()) as u64,
-            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+    fn make_trail_buffers(device: &wgpu::Device, points: usize, trails: usize) -> (wgpu::Buffer, wgpu::Buffer) {
+        let point_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("trail_points"),
+            size: (points * std::mem::size_of::<GpuTrailPoint>()) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let index_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("trail_indices"),
-            size: (indices * std::mem::size_of::<u32>()) as u64,
-            usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
+        let trail_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("trails"),
+            size: (trails * std::mem::size_of::<GpuTrail>()) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        (vertex_buffer, index_buffer)
+        (point_buffer, trail_buffer)
+    }
+
+    fn make_trail_bind_group(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, frame: &wgpu::Buffer, points: &wgpu::Buffer, trails: &wgpu::Buffer) -> wgpu::BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("trail_frame_bind_group"),
+            layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: frame.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: points.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 2, resource: trails.as_entire_binding() },
+            ],
+        })
     }
 
     /// The scene-depth snapshot is rebuilt on resize - rebind it.
@@ -1059,130 +1112,57 @@ impl ParticleRenderer {
         runtime.alive_until = self.time + effect.lifetime;
     }
 
-    /// Every trail as a camera-facing ribbon, into the trail buffers - and
-    /// their draws.
+    /// Every trail's points and look, into the trail buffers - and their
+    /// draws. The ribbons themselves are built from them by the trail
+    /// shader (see trails.wgsl).
     fn build_trails(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, frame: &ParticleFrameInfo) -> Vec<Draw> {
         let camera = frame.camera_position.cast::<f64>();
-        let view = frame.camera_view;
-        let camera_right = Vector3::new(view[(0, 0)], view[(0, 1)], view[(0, 2)]);
-        let mut vertices: Vec<TrailVertex> = Vec::new();
-        let mut indices: Vec<u32> = Vec::new();
+        let mut points: Vec<GpuTrailPoint> = Vec::new();
+        let mut trails: Vec<GpuTrail> = Vec::new();
         let mut draws = Vec::new();
-        let time = self.time;
 
         for runtime in self.runtimes.values().filter(|runtime| runtime.is_trail) {
             let (Some(effect), trail) = (&runtime.trail.effect, &runtime.trail) else { continue };
-            let first_index = indices.len() as u32;
-
-            // Split into connected runs: (camera-relative position, age,
-            // intensity, serial).
-            let mut runs: Vec<Vec<(Vector3<f32>, f32, f32, f32)>> = Vec::new();
-            let mut run: Vec<(Vector3<f32>, f32, f32, f32)> = Vec::new();
+            let first = points.len();
+            let mut push = |position: Vector3<f64>, age: f32, intensity: f32, serial: f32, joined: bool| {
+                points.push(GpuTrailPoint { position: (position - camera).cast::<f32>().into(), age, intensity, serial, joined: joined as u32, _padding: 0 });
+            };
+            // Newest first: where the emitter is now, joined to the newest
+            // point laid; then the points, each joined to the next older
+            // one unless the trail was interrupted there.
             if let Some((head, intensity)) = trail.head {
-                run.push(((head - camera).cast::<f32>(), 0.0, intensity, trail.next_serial));
+                push(head, 0.0, intensity, trail.next_serial, true);
             }
             for point in &trail.points {
-                run.push(((point.position - camera).cast::<f32>(), point.age, point.intensity, point.serial));
-                if !point.joined {
-                    runs.push(std::mem::take(&mut run));
-                }
+                push(point.position, point.age, point.intensity, point.serial, point.joined);
             }
-            runs.push(run);
-
-            for run in runs.iter().filter(|run| run.len() >= 2) {
-                let base = vertices.len() as u32;
-                for (i, (position, age, intensity, serial)) in run.iter().enumerate() {
-                    let t = (age / effect.lifetime.max(1e-3)).clamp(0.0, 1.0);
-                    let newer = run[i.saturating_sub(1)].0;
-                    let older = run[(i + 1).min(run.len() - 1)].0;
-                    let tangent = (newer - older).try_normalize(1e-6).unwrap_or(camera_right);
-                    let to_camera = (-position).try_normalize(1e-6).unwrap_or(Vector3::y());
-                    let side = tangent.cross(&to_camera).try_normalize(1e-6).unwrap_or(camera_right);
-                    let mut width = effect.width.sample(t);
-                    if effect.intensity_scales.size {
-                        width *= intensity;
-                    }
-                    let mut color = effect.color.sample(t);
-                    if effect.intensity_scales.alpha {
-                        color[3] *= intensity;
-                    }
-                    let rgba = [color[0] * effect.brightness, color[1] * effect.brightness, color[2] * effect.brightness, color[3]];
-                    let u = t + time * effect.uv_scroll;
-                    match effect.facing {
-                        TrailFacing::Camera => {
-                            let params = [if effect.lit { 1.0 } else { 0.0 }, effect.soft_fade_distance.max(0.0), 0.0, *serial];
-                            for (sign, v) in [(-1.0f32, 0.0f32), (1.0, 1.0)] {
-                                let corner = position + side * (width * 0.5 * sign);
-                                vertices.push(TrailVertex { position: corner.into(), uv: [u, v], color: rgba, params });
-                            }
-                        }
-                        TrailFacing::Upright => {
-                            // Standing on the point, `width` tall.
-                            let params = [if effect.lit { 1.0 } else { 0.0 }, effect.soft_fade_distance.max(0.0), 1.0, *serial];
-                            for v in [0.0f32, 1.0] {
-                                let corner = position + Vector3::y() * (width * v);
-                                vertices.push(TrailVertex { position: corner.into(), uv: [u, v], color: rgba, params });
-                            }
-                        }
-                        TrailFacing::Ridge => {
-                            // A triangular cross-section across the trail:
-                            // two base corners on the ground either side,
-                            // `width` apart times RIDGE_BASE, and a peak
-                            // `width` up - its height and sideways lean
-                            // jittered per point (stuck to the point via its
-                            // serial), so the ridge line zig-zags and the
-                            // faces break into irregular triangles.
-                            let across = Vector3::y().cross(&tangent).try_normalize(1e-6).unwrap_or(camera_right);
-                            let half_base = width * RIDGE_BASE * 0.5;
-                            let height = width * (0.75 + 0.5 * hash(*serial));
-                            let lean = (hash(*serial + 91.0) - 0.5) * half_base;
-                            let params = [if effect.lit { 1.0 } else { 0.0 }, effect.soft_fade_distance.max(0.0), 2.0, *serial];
-                            for (corner, v) in [
-                                (position - across * half_base, 0.0f32),
-                                (position + Vector3::y() * height + across * lean, 1.0),
-                                (position + across * half_base, 0.0),
-                            ] {
-                                vertices.push(TrailVertex { position: corner.into(), uv: [u, v], color: rgba, params });
-                            }
-                        }
-                    }
-                }
-                match effect.facing {
-                    TrailFacing::Ridge => {
-                        // Per segment: the inner slope (base-in, peak) and
-                        // the outer one (peak, base-out), two triangles each.
-                        for i in 0..(run.len() as u32 - 1) {
-                            let a = base + i * 3;
-                            let b = a + 3;
-                            indices.extend_from_slice(&[a, a + 1, b, a + 1, b + 1, b]);
-                            indices.extend_from_slice(&[a + 1, a + 2, b + 1, a + 2, b + 2, b + 1]);
-                        }
-                    }
-                    _ => {
-                        for i in 0..(run.len() as u32 - 1) {
-                            let a = base + i * 2;
-                            indices.extend_from_slice(&[a, a + 1, a + 2, a + 1, a + 3, a + 2]);
-                        }
-                    }
-                }
+            // The oldest has nothing older to join.
+            if let Some(oldest) = points.get_mut(first..).and_then(|own| own.last_mut()) {
+                oldest.joined = 0;
             }
-            let last_index = indices.len() as u32;
-            if last_index > first_index {
-                // Measured from its newest end - where its emitter is.
-                let newest = trail.head.map(|(head, _)| head).or_else(|| trail.points.front().map(|point| point.position));
-                let distance = newest.map_or(0.0, |newest| (newest - camera).magnitude() as f32) + runtime.sort_offset;
-                draws.push(Draw { blend: runtime.blend, sprite: runtime.sprite.clone(), kind: DrawKind::Trail { indices: first_index..last_index }, distance });
+            let count = points.len() - first;
+            if !points[first..].iter().any(|point| point.joined != 0) {
+                points.truncate(first);
+                continue;
             }
+            let index = trails.len() as u32;
+            trails.push(GpuTrail::from_effect(effect, self.time, first as u32, count as u32));
+            let per_segment = if effect.facing == TrailFacing::Ridge { 12 } else { 6 };
+            // Measured from its newest end - where its emitter is.
+            let newest = trail.head.map(|(head, _)| head).or_else(|| trail.points.front().map(|point| point.position));
+            let distance = newest.map_or(0.0, |newest| (newest - camera).magnitude() as f32) + runtime.sort_offset;
+            draws.push(Draw { blend: runtime.blend, sprite: runtime.sprite.clone(), kind: DrawKind::Trail { vertices: 0..(count as u32 - 1) * per_segment, trail: index }, distance });
         }
 
-        if vertices.len() > self.trail_vertex_capacity || indices.len() > self.trail_index_capacity {
-            self.trail_vertex_capacity = self.trail_vertex_capacity.max(vertices.len().next_power_of_two());
-            self.trail_index_capacity = self.trail_index_capacity.max(indices.len().next_power_of_two());
-            (self.trail_vertex_buffer, self.trail_index_buffer) = Self::make_trail_buffers(device, self.trail_vertex_capacity, self.trail_index_capacity);
+        if points.len() > self.trail_point_capacity || trails.len() > self.trail_capacity {
+            self.trail_point_capacity = self.trail_point_capacity.max(points.len().next_power_of_two());
+            self.trail_capacity = self.trail_capacity.max(trails.len().next_power_of_two());
+            (self.trail_point_buffer, self.trail_buffer) = Self::make_trail_buffers(device, self.trail_point_capacity, self.trail_capacity);
+            self.trail_frame_bind_group = Self::make_trail_bind_group(device, &self.trail_frame_layout, &self.frame_buffer, &self.trail_point_buffer, &self.trail_buffer);
         }
-        if !vertices.is_empty() {
-            queue.write_buffer(&self.trail_vertex_buffer, 0, bytemuck::cast_slice(&vertices));
-            queue.write_buffer(&self.trail_index_buffer, 0, bytemuck::cast_slice(&indices));
+        if !trails.is_empty() {
+            queue.write_buffer(&self.trail_point_buffer, 0, bytemuck::cast_slice(&points));
+            queue.write_buffer(&self.trail_buffer, 0, bytemuck::cast_slice(&trails));
         }
         draws
     }
@@ -1198,10 +1178,23 @@ impl ParticleRenderer {
         if !std::mem::take(&mut self.simulation_pending) || !has_particles {
             return;
         }
+        let extent = self.used_extent();
+        if extent == 0 {
+            return;
+        }
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("Particle Update Pass"), timestamp_writes: None });
         pass.set_pipeline(&self.compute_pipeline);
         pass.set_bind_group(0, &self.compute_bind_group, &[]);
-        pass.dispatch_workgroups(PARTICLE_CAPACITY.div_ceil(WORKGROUP_SIZE), 1, 1);
+        pass.dispatch_workgroups(extent.div_ceil(WORKGROUP_SIZE), 1, 1);
+    }
+
+    /// How far into the pool any emitter's slots reach - past it every slot
+    /// is free (and cleared), so the update pass stops there.
+    fn used_extent(&self) -> u32 {
+        match self.free_ranges.last() {
+            Some(&(start, length)) if start + length == PARTICLE_CAPACITY => start,
+            _ => PARTICLE_CAPACITY,
+        }
     }
 
     /// Draws every trail and particle into `pass` (which must have the
@@ -1224,8 +1217,6 @@ impl ParticleRenderer {
                 if is_trail {
                     pass.set_pipeline(&self.trail_pipelines[blend_index(draw.blend)]);
                     pass.set_bind_group(0, &self.trail_frame_bind_group, &[]);
-                    pass.set_vertex_buffer(0, self.trail_vertex_buffer.slice(..));
-                    pass.set_index_buffer(self.trail_index_buffer.slice(..), wgpu::IndexFormat::Uint32);
                 } else {
                     pass.set_pipeline(&self.particle_pipelines[blend_index(draw.blend)]);
                     pass.set_bind_group(0, &self.particle_bind_group, &[]);
@@ -1234,18 +1225,10 @@ impl ParticleRenderer {
             pass.set_bind_group(3, self.sprite(&draw.sprite), &[]);
             match &draw.kind {
                 DrawKind::Particles { first, count } => pass.draw(0..6, *first..*first + *count),
-                DrawKind::Trail { indices } => pass.draw_indexed(indices.clone(), 0, 0..1),
+                DrawKind::Trail { vertices, trail } => pass.draw(vertices.clone(), *trail..*trail + 1),
             }
         }
     }
-}
-
-/// A ridge trail's base, as a fraction of its `width` (see TrailFacing::Ridge).
-const RIDGE_BASE: f32 = 0.7;
-
-/// Random 0..1 from a number - the same number always gives the same value.
-fn hash(x: f32) -> f32 {
-    ((x * 127.1).sin() * 43758.547).fract().abs()
 }
 
 // ── Emission helpers ───────────────────────────────────────────────────────

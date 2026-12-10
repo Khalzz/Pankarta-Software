@@ -183,6 +183,7 @@ pub mod scene_manager {
 pub mod tooling {
     pub mod debug_console;
     pub mod engine_log;
+    pub(crate) mod gpu_timer;
 }
 
 pub mod rendering {
@@ -231,6 +232,7 @@ pub mod rendering {
     }
     pub mod render_pipeline {
         pub mod blur_renderer;
+        pub mod culling;
         pub mod depth_renderer;
         pub(crate) mod draw_list;
         pub mod render_pass;

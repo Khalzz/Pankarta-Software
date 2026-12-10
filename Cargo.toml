@@ -24,6 +24,8 @@ rand = "0.8"
 glyphon = "0.9"
 rodio = "0.20"
 log = "0.4"
+# A fast hasher for the engine's per-frame maps (already built for wgpu).
+rustc-hash = "2.1"
 
 # Physics
 rapier3d = { version = "0.26", features = [ "simd-stable", "serde-serialize", "parallel" ] }
@@ -94,6 +96,10 @@ path = "examples/3D/walking/main.rs"
 [[example]]
 name = "particles"
 path = "examples/3D/particles.rs"
+
+[[example]]
+name = "perf_bench"
+path = "examples/3D/perf_bench.rs"
 
 [[example]]
 name = "text_and_lines"

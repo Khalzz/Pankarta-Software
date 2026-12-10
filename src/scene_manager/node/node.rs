@@ -6,7 +6,24 @@ use crate::app::App;
 
 use crate::scene_manager::behavior::Behavior;
 use crate::scene_manager::scene_access::SceneAccess;
-use super::properties::{Space, Transform2D, Transform3D};
+use super::properties::{Parent, Space, Transform2D, Transform3D};
+
+/// Counts every time any node's `Parent` may have changed - put on, taken
+/// off or handed out to change. SceneNodes keeps an index of who's whose
+/// child, and builds it again when this has moved on.
+static PARENT_GENERATION: AtomicU64 = AtomicU64::new(0);
+
+/// See `PARENT_GENERATION`.
+pub(crate) fn parent_generation() -> u64 {
+    PARENT_GENERATION.load(Ordering::Relaxed)
+}
+
+/// Marks the parents changed, if `T` is `Parent`.
+fn touch<T: 'static>() {
+    if TypeId::of::<T>() == TypeId::of::<Parent>() {
+        PARENT_GENERATION.fetch_add(1, Ordering::Relaxed);
+    }
+}
 
 /// `get_property` straight on a node that may not be there - what
 /// `get_node` hands back - so one `if let` covers both:
@@ -134,6 +151,7 @@ impl Node {
         } else if TypeId::of::<T>() == TypeId::of::<Transform2D>() {
             self.remove_property::<Transform3D>();
         }
+        touch::<T>();
         self.property_order.entry(TypeId::of::<T>()).or_insert_with(|| NEXT_PROPERTY_ORDER.fetch_add(1, Ordering::Relaxed));
         self.properties.insert(TypeId::of::<T>(), Box::new(property));
     }
@@ -167,6 +185,7 @@ impl Node {
 
     /// Takes the property of type `T` off, if it has one.
     pub fn remove_property<T: 'static>(&mut self) -> Option<T> {
+        touch::<T>();
         self.property_order.remove(&TypeId::of::<T>());
         self.properties.remove(&TypeId::of::<T>())?.downcast::<T>().ok().map(|boxed| *boxed)
     }
@@ -180,6 +199,7 @@ impl Node {
     }
 
     pub fn get_property_mut<T: 'static>(&mut self) -> Option<&mut T> {
+        touch::<T>();
         self.properties.get_mut(&TypeId::of::<T>())?.downcast_mut::<T>()
     }
 

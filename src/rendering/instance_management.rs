@@ -1,5 +1,4 @@
 use nalgebra::{Matrix3, Vector3};
-use wgpu::util::DeviceExt;
 use wgpu::{Buffer, Device};
 
 use crate::{rendering::models::model::Model, scene_manager::node::properties::Transform3D};
@@ -146,18 +145,30 @@ impl InstanceRaw {
     }
 }
 
-/// One instance buffer holding `instances`, drawn from `camera_position`
-/// (see `InstanceRaw::from_transform`).
-pub fn create_instance_buffer(instances: &[&Transform3D], device: &Device, camera_position: Vector3<f32>) -> Buffer {
+/// One instance buffer with room for `capacity` instances (at least one, and
+/// at least `instances`), starting with `instances` drawn from
+/// `camera_position` (see `InstanceRaw::from_transform`).
+pub fn create_instance_buffer(instances: &[&Transform3D], capacity: usize, device: &Device, camera_position: Vector3<f32>) -> Buffer {
     let raw_instances: Vec<InstanceRaw> = instances.iter()
     .map(|transform| InstanceRaw::from_transform(transform, camera_position))
     .collect();
+    let capacity = capacity.max(raw_instances.len()).max(1);
 
-    device.create_buffer_init(
-        &wgpu::util::BufferInitDescriptor {
-            label: Some("Instance Buffer"),
-            contents: bytemuck::cast_slice(&raw_instances),
-            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-        }
-    )
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("Instance Buffer"),
+        size: (capacity * std::mem::size_of::<InstanceRaw>()) as u64,
+        // Storage too: the frustum culling reads it (see
+        // render_pipeline::culling).
+        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::STORAGE,
+        mapped_at_creation: true,
+    });
+    let bytes: &[u8] = bytemuck::cast_slice(&raw_instances);
+    buffer.slice(..).get_mapped_range_mut()[..bytes.len()].copy_from_slice(bytes);
+    buffer.unmap();
+    buffer
+}
+
+/// How many instances `buffer` has room for.
+pub fn instance_capacity(buffer: &Buffer) -> u32 {
+    (buffer.size() / std::mem::size_of::<InstanceRaw>() as u64) as u32
 }

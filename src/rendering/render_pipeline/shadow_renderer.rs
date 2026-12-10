@@ -240,7 +240,7 @@ pub struct ShadowRender {
     /// Every drawn node's pose (position, rotation, scale), and every drawn
     /// model's meshes' places on it as one number, last frame - what tells a
     /// still caster from a moving one.
-    pub(crate) poses: HashMap<String, Held<[f32; 10]>>,
+    pub(crate) poses: rustc_hash::FxHashMap<String, Held<[f32; 10]>>,
     pub(crate) meshes: HashMap<String, Held<u64>>,
 }
 
@@ -260,6 +260,14 @@ impl<T: PartialEq> Held<T> {
     pub fn next(last: Option<&Self>, value: T, now: Instant) -> Self {
         let since = last.filter(|last| last.value == value).map_or(now, |last| last.since);
         Self { value, since }
+    }
+
+    /// `next`, in place.
+    pub fn update(&mut self, value: T, now: Instant) {
+        if self.value != value {
+            self.value = value;
+            self.since = now;
+        }
     }
 
     pub fn is_still(&self, now: Instant) -> bool {
@@ -305,7 +313,7 @@ pub(crate) fn create_shadow_pipeline(device: &wgpu::Device, label: &str, layout:
 
 /// Feeds `values`' exact bits to `hasher` - for telling whether a pose or a
 /// direction changed at all. -0 as 0 (the same number, other bits).
-pub(crate) fn hash_floats(values: &[f32], hasher: &mut DefaultHasher) {
+pub(crate) fn hash_floats(values: &[f32], hasher: &mut impl Hasher) {
     for value in values {
         (value + 0.0).to_bits().hash(hasher);
     }
@@ -402,7 +410,7 @@ impl ShadowRender {
             active: false,
             still_casters: 0,
             meshes: HashMap::new(),
-            poses: HashMap::new(),
+            poses: Default::default(),
         }
     }
 

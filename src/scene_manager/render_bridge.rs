@@ -3,11 +3,12 @@
 //! of its parts another (under "node#part"). See docs/meshes_and_models.md.
 
 use std::borrow::Cow;
+use std::collections::HashSet;
 
 
 use crate::app::App;
 use crate::asset_manager::models::{self, DoubleSidedMeshes, ModelSource};
-use crate::rendering::instance_management::{create_instance_buffer, InstanceData, ModelDataInstance};
+use crate::rendering::instance_management::{create_instance_buffer, instance_capacity, InstanceData, InstanceRaw, ModelDataInstance};
 use crate::rendering::models::model::object_name as loaded_object_name;
 use crate::rendering::shader_library::STANDARD;
 
@@ -112,10 +113,7 @@ pub(crate) fn place(outer: &Transform3D, local: &Transform3D) -> Transform3D {
 /// Takes all of node `id`'s instances off the renderer. Their models stay
 /// loaded; the shared instance buffers keep their size, only the counts drop.
 pub fn unregister_model(scene: &mut Scene, app: &mut App, id: &str) {
-    let ids: Vec<String> = scene.content.renderizable_instances.iter()
-        .filter(|(_, instance)| instance.node == id)
-        .map(|(instance_id, _)| instance_id.clone())
-        .collect();
+    let ids = scene.content.instances_of.get(id).cloned().unwrap_or_default();
     for instance_id in ids {
         unregister_instance(scene, app, &instance_id);
     }
@@ -123,11 +121,19 @@ pub fn unregister_model(scene: &mut Scene, app: &mut App, id: &str) {
 
 fn unregister_instance(scene: &mut Scene, app: &mut App, instance_id: &str) {
     let Some(removed) = scene.content.renderizable_instances.remove(instance_id) else { return };
-    let remaining = scene.content.renderizable_instances.values()
-        .filter(|instance| instance.model_ref == removed.model_ref)
-        .count() as u32;
+    forget_instance(scene, &removed.node, instance_id);
     if let Some(model) = app.assets.models.drawn.get_mut(&removed.model_ref) {
-        model.instance_count = remaining;
+        model.instance_count = model.instance_count.saturating_sub(1);
+    }
+}
+
+/// `instance` out of `node`'s list in `SceneContent::instances_of`.
+fn forget_instance(scene: &mut Scene, node: &str, instance: &str) {
+    if let Some(instances) = scene.content.instances_of.get_mut(node) {
+        instances.retain(|id| id != instance);
+        if instances.is_empty() {
+            scene.content.instances_of.remove(node);
+        }
     }
 }
 
@@ -194,11 +200,17 @@ pub(crate) fn sync_instances(scene: &mut Scene, app: &mut App) {
     let mut gone = Vec::new();
     {
         let content = &mut scene.content;
+        // The nodes looked at, and everything they draw now - an instance of
+        // one of them that isn't drawn any more goes (one pass at the end,
+        // not a pass over every instance for every node).
+        let mut checked: HashSet<&str> = HashSet::new();
+        let mut drawn_now: HashSet<String> = HashSet::new();
         for node in content.nodes.iter() {
             let Some(transform) = node.transform_3d() else { continue };
             if !has_drawable(node) {
                 continue;
             }
+            checked.insert(node.id.as_str());
             let draws = draws(node);
             for draw in &draws {
                 match content.renderizable_instances.get_mut(&draw.id) {
@@ -219,10 +231,11 @@ pub(crate) fn sync_instances(scene: &mut Scene, app: &mut App) {
                     None => added.push(Pending::of(draw, transform, &node.id, app)),
                 }
             }
-            for (instance_id, instance) in content.renderizable_instances.iter() {
-                if instance.node == node.id && !draws.iter().any(|draw| draw.id == *instance_id) {
-                    gone.push(instance_id.clone());
-                }
+            drawn_now.extend(draws.into_iter().map(|draw| draw.id));
+        }
+        for (instance_id, instance) in content.renderizable_instances.iter() {
+            if checked.contains(instance.node.as_str()) && !drawn_now.contains(instance_id) {
+                gone.push(instance_id.clone());
             }
         }
     }
@@ -270,43 +283,64 @@ impl Pending {
 /// loaded yet is loaded here, on the spot (`Scene::will_use` has it loaded
 /// with the scene instead).
 ///
-/// The model's instance buffer is one fixed-size GPU buffer for all its
-/// instances, so it's rebuilt from all of them each time one is added.
+/// The model's instance buffer has spare room: a new instance is written
+/// into the next slot. Only when it's full is it made again - twice as big,
+/// from all its instances - so adding N costs about N, not N².
 fn register_instance(scene: &mut Scene, app: &mut App, pending: Pending) -> Result<(), String> {
     let Pending { node, instance, data, variant, load } = pending;
     let model_ref = data.model_ref.clone();
-    let loaded_model = match app.assets.models.drawn.remove(&model_ref) {
-        Some(existing) => existing.model,
-        None => {
-            let mut model = models::load_scene_model(app, &load.map_err(|error| format!("node '{node}': {error}"))?, variant.as_deref())?;
-            // A copy of its own: the meshes its Model hides off it.
-            if variant.is_some() {
-                hide_meshes(scene, &node, &mut model);
-            }
-            model
-        }
-    };
-
-    scene.content.renderizable_instances.insert(instance, data);
-
-    let instances: Vec<&Transform3D> = scene.content.renderizable_instances.values()
-        .filter(|instance| instance.model_ref == model_ref)
-        .map(|instance| &instance.transform)
-        .collect();
-    let instance_count = instances.len() as u32;
+    let transform = data.transform;
     let camera_position = scene.cameras.active().camera.position().coords;
-    let instance_buffer = create_instance_buffer(&instances, &app.renderer.device, camera_position);
+    if !app.assets.models.drawn.contains_key(&model_ref) {
+        let mut model = models::load_scene_model(app, &load.map_err(|error| format!("node '{node}': {error}"))?, variant.as_deref())?;
+        // A copy of its own: the meshes its Model hides off it.
+        if variant.is_some() {
+            hide_meshes(scene, &node, &mut model);
+        }
+        app.assets.models.drawn.insert(model_ref.clone(), ModelDataInstance {
+            model,
+            instance_buffer: create_instance_buffer(&[], 1, &app.renderer.device, camera_position),
+            instance_count: 0,
+            material_ranges: Vec::new(),
+            shadow_runs: Vec::new(),
+            mesh_materials: Default::default(),
+            stamp: ModelDataInstance::new_stamp(),
+            shown_meshes: 0,
+        });
+    }
 
-    app.assets.models.drawn.insert(model_ref, ModelDataInstance {
-        model: loaded_model,
-        instance_buffer,
-        instance_count,
-        material_ranges: Vec::new(),
-        shadow_runs: Vec::new(),
-        mesh_materials: Default::default(),
-        stamp: ModelDataInstance::new_stamp(),
-        shown_meshes: 0,
-    });
+    // Put again in its own place (its node registered twice): not another one.
+    let node_id = data.node.clone();
+    if let Some(replaced) = scene.content.renderizable_instances.insert(instance.clone(), data) {
+        forget_instance(scene, &replaced.node, &instance);
+        if let Some(model) = app.assets.models.drawn.get_mut(&replaced.model_ref) {
+            model.instance_count = model.instance_count.saturating_sub(1);
+        }
+    }
+    scene.content.instances_of.entry(node_id).or_default().push(instance);
+
+    let Some(model) = app.assets.models.drawn.get_mut(&model_ref) else { return Ok(()) };
+    model.instance_count += 1;
+    // Read as a new entry, as when it was rebuilt for every instance (see
+    // ModelDataInstance::stamp) - the next frame works its runs out again.
+    model.material_ranges.clear();
+    model.shadow_runs.clear();
+    model.mesh_materials.clear();
+    model.shown_meshes = 0;
+    model.stamp = ModelDataInstance::new_stamp();
+
+    if model.instance_count > instance_capacity(&model.instance_buffer) {
+        let instances: Vec<&Transform3D> = scene.content.renderizable_instances.values()
+            .filter(|instance| instance.model_ref == model_ref)
+            .map(|instance| &instance.transform)
+            .collect();
+        let capacity = (model.instance_count as usize).next_power_of_two();
+        model.instance_buffer = create_instance_buffer(&instances, capacity, &app.renderer.device, camera_position);
+    } else {
+        let raw = InstanceRaw::from_transform(&transform, camera_position);
+        let offset = (model.instance_count - 1) as u64 * std::mem::size_of::<InstanceRaw>() as u64;
+        app.renderer.queue.write_buffer(&model.instance_buffer, offset, bytemuck::bytes_of(&raw));
+    }
     Ok(())
 }
 

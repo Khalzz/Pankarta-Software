@@ -161,7 +161,7 @@ impl App {
             // Reversed-Z: clear to 0.0 ("infinitely far") instead of 1.0.
             depth_stencil_attachment: depth_attachment(&self.renderer.depth_render.texture.view, wgpu::LoadOp::Clear(0.0)),
             occlusion_query_set: None,
-            timestamp_writes: None,
+            timestamp_writes: self.renderer.gpu_timer.render_pass(crate::tooling::gpu_timer::Span::Opaque),
         });
 
         if !has_camera {
@@ -781,6 +781,16 @@ impl App {
         let mut missing = Vec::new();
         let fullscreen_ready = self.place_materials(plan);
         self.update_draw_list(plan);
+        // What the camera sees of every model, for the scene passes' draws
+        // (see render_pipeline::culling).
+        if let (Some(list), true) = (&self.renderer.draw_list, self.scene_manager.cameras().is_some_and(|c| c.has_active_camera())) {
+            let view_proj = nalgebra::Matrix4::from(self.renderer.camera_resources.uniform.view_proj);
+            let drawn = &self.assets.models.drawn;
+            let timestamps = self.renderer.gpu_timer.compute_passes(crate::tooling::gpu_timer::Span::Cull);
+            if !self.renderer.culling.run(&self.renderer.queue, encoder, view_proj, &list.culls, |model_ref| drawn.get(model_ref).map(|model| model.model.radius()), timestamps) {
+                self.renderer.gpu_timer.unmark(crate::tooling::gpu_timer::Span::Cull);
+            }
+        }
         // The sun's shadow map, before anything reads it - once the
         // materials are placed, which says which meshes cast.
         self.render_shadow_pass(encoder);

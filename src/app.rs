@@ -1,4 +1,6 @@
 use std::collections::HashMap;
+
+use rustc_hash::{FxHashMap, FxHasher};
 use std::env;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
@@ -339,7 +341,9 @@ impl App {
         self.sync_no_camera_message();
         let ui_height = self.ui.size().1;
         crate::ui::widgets::toast::update_toasts(&mut self.ui, self.time.unscaled_delta_time, ui_height);
+        let started = std::time::Instant::now();
         self.prepare_ui_content();
+        self.renderer.frame_log.cpu.ui += started.elapsed();
         self.prepare_node_visuals();
         self.prepare_gizmos();
         self.apply_cursor();
@@ -352,6 +356,9 @@ impl App {
         let mut encoder = self.renderer.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("Render Encoder"),
         });
+        if let Some(times) = self.renderer.gpu_timer.begin_frame(&self.renderer.device) {
+            self.renderer.frame_log.add_gpu(times);
+        }
 
         self.render_scene_passes(&mut encoder, &output.texture, &view);
         // The game's debug windows, over everything (see DebugUi) - only
@@ -359,7 +366,11 @@ impl App {
         let screen_size_px = [self.renderer.config.width, self.renderer.config.height];
         self.debug_ui.paint(&self.renderer.device, &self.renderer.queue, &mut encoder, &view, screen_size_px);
 
+        let timed = self.renderer.gpu_timer.resolve(&mut encoder);
         self.renderer.queue.submit(std::iter::once(encoder.finish()));
+        if timed {
+            self.renderer.gpu_timer.after_submit();
+        }
         // Drawn - the game fills it again for the next frame.
         self.renderer.lines.clear();
         output.present();
@@ -799,7 +810,9 @@ impl App {
                     // camera node's camera.
                     scene.run_late_update(&mut self, &mut ctx);
                     scene.content.nodes.resolve_hierarchy();
+                    let started = std::time::Instant::now();
                     scene.sync_render_instances(&mut self);
+                    self.renderer.frame_log.cpu.sync_instances += started.elapsed();
                     scene.sync_cameras();
                     scene.run_after_cameras(&mut self);
 
@@ -813,13 +826,17 @@ impl App {
 
 
                 let camera_position = self.scene_manager.cameras().map(|c| c.active().camera.position().coords).unwrap_or_else(Vector3::zeros);
+                let started = std::time::Instant::now();
                 self.write_instance_buffers(camera_position);
+                self.renderer.frame_log.cpu.instance_buffers += started.elapsed();
                 self.update_lighting(camera_position);
 
                 if let Some(cameras) = self.scene_manager.cameras() {
                     self.renderer.camera_resources.update_buffer(&self.renderer.queue, cameras.active());
                 }
+                let started = std::time::Instant::now();
                 self.update_particles();
+                self.renderer.frame_log.cpu.particles += started.elapsed();
                 // A game shader's file saved: built again (see ShaderLibrary::watch).
                 // (The depth's near/far buffer isn't written here: it's made
                 // with those values, and they never change.)
@@ -961,14 +978,6 @@ impl App {
         }
     }
 
-    /// Whether `material`'s shader, or one of the materials of `model_ref`'s
-    /// meshes, moves vertices in the shadow pass.
-    fn moves_vertices(&self, model_ref: &str, material: &str) -> bool {
-        let shaders = &self.renderer.shaders;
-        shaders.shadow_pipeline(material).is_some()
-            || self.assets.models.drawn.get(model_ref).is_some_and(|model| model.mesh_materials.values().any(|key| shaders.shadow_pipeline(key).is_some()))
-    }
-
     /// Every model's instance buffer from its nodes' poses - grouped by
     /// model, each model's sorted by material, so every material draws one
     /// run of them (ModelDataInstance::material_ranges). Within a material,
@@ -988,9 +997,15 @@ impl App {
             position: Vector3<f32>,
             size: f32,
         }
-        let mut model_instances: HashMap<&str, Vec<Placed>> = HashMap::new();
-        let last_poses = std::mem::take(&mut self.renderer.shadows.poses);
-        let mut poses = HashMap::new();
+        let mut model_instances: FxHashMap<&str, Vec<Placed>> = FxHashMap::default();
+        // Updated in place - every instance has its entry, so one left over
+        // (its instance gone) makes there more entries than instances.
+        let mut poses = std::mem::take(&mut self.renderer.shadows.poses);
+        // Whether a material's shader, or one of a model's meshes', moves
+        // vertices in the shadow pass - asked once a frame each, not per
+        // instance.
+        let mut model_moves: FxHashMap<&str, bool> = FxHashMap::default();
+        let mut material_moves: FxHashMap<&str, bool> = FxHashMap::default();
         let now = std::time::Instant::now();
         // Every drawn model's meshes' places on it, which an animation moves
         // while its nodes stay where they are.
@@ -1025,23 +1040,37 @@ impl App {
                 ];
                 // One whose shader moves its vertices is never still: what it
                 // moves them by (the time, its params) can change any frame.
-                let held = Held::next(last_poses.get(id), pose, now);
+                let pose_still = match poses.get_mut(id) {
+                    Some(held) => {
+                        held.update(pose, now);
+                        held.is_still(now)
+                    }
+                    None => {
+                        poses.insert(id.clone(), Held::next(None, pose, now));
+                        false
+                    }
+                };
                 let model_meshes = meshes.get(&renderizable.model_ref);
-                let still = held.is_still(now)
+                let shaders = &self.renderer.shaders;
+                let drawn = &self.assets.models.drawn;
+                let moves = *material_moves.entry(renderizable.material.as_str())
+                    .or_insert_with(|| shaders.shadow_pipeline(&renderizable.material).is_some())
+                    || *model_moves.entry(renderizable.model_ref.as_str())
+                        .or_insert_with(|| drawn.get(&renderizable.model_ref).is_some_and(|model| model.mesh_materials.values().any(|key| shaders.shadow_pipeline(key).is_some())));
+                let still = pose_still
                     && model_meshes.is_none_or(|meshes| meshes.is_still(now))
-                    && !self.moves_vertices(&renderizable.model_ref, &renderizable.material);
+                    && !moves;
                 let shadows = match (renderizable.casts_shadows, still) {
                     (false, _) => 2,
                     (true, true) => 0,
                     (true, false) => 1,
                 };
                 if shadows == 0 {
-                    let mut hasher = DefaultHasher::new();
+                    let mut hasher = FxHasher::default();
                     (id, &renderizable.model_ref, &renderizable.material, model_meshes.map(|meshes| meshes.value)).hash(&mut hasher);
                     hash_floats(&pose, &mut hasher);
                     still_casters = still_casters.wrapping_add(hasher.finish());
                 }
-                poses.insert(id.clone(), held);
                 let mut raw = InstanceRaw::from_transform(transform, camera_position);
                 raw.receives_shadows = if renderizable.receives_shadows { 1.0 } else { 0.0 };
                 model_instances.entry(renderizable.model_ref.as_str()).or_default().push(Placed {
@@ -1052,6 +1081,13 @@ impl App {
                     size: transform.scale.abs().max(),
                 });
             }
+        }
+        if let Some(content) = self.scene_manager.content() {
+            if poses.len() != content.renderizable_instances.len() {
+                poses.retain(|id, _| content.renderizable_instances.contains_key(id));
+            }
+        } else {
+            poses.clear();
         }
         self.renderer.shadows.poses = poses;
         self.renderer.shadows.meshes = meshes;

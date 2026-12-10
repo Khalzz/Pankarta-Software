@@ -40,6 +40,10 @@ pub struct FrameContext<'a> {
 pub struct SceneContent {
     pub nodes: SceneNodes,
     pub(crate) renderizable_instances: HashMap<String, InstanceData>,
+    /// Each node's keys in `renderizable_instances` - kept by
+    /// render_bridge's register/unregister, so taking a node's instances off
+    /// doesn't look at every instance.
+    pub(crate) instances_of: HashMap<String, Vec<String>>,
     // Every node spawned with a body - a RigidBodyBuilder or Colliders (see
     // engine::scene_manager::physics_bridge) while the scene is built - made
     // into bodies when its physics starts (see Scene::start_physics). One
@@ -56,6 +60,7 @@ impl SceneContent {
     pub fn clear(&mut self) {
         self.nodes.clear();
         self.renderizable_instances.clear();
+        self.instances_of.clear();
         self.physics_bodies.clear();
         self.kinematic.clear();
     }

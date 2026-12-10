@@ -49,6 +49,35 @@ The messages go through the [`log`](https://docs.rs/log) crate. A game that inst
 | value writes | Materials whose params changed | Normal: one per material animated from code, per frame |
 | draw lists recorded | Times the list of what to draw was made again | Should be 0 except when something in section 3 changes |
 
+A second `debug` line says how long the heavier per-frame systems take on the CPU, averaged per frame:
+
+```
+cpu ms/frame: frame 3.713 | sync instances 1.516 | instance buffers 1.218 | particles 0.076 | ui 0.144
+```
+
+| Time | What it covers |
+|---|---|
+| frame | The whole frame, CPU and waiting included (1000 / fps) |
+| sync instances | Nodes onto their renderer instances, and parts added or removed |
+| instance buffers | Every model's instances written to the GPU, and the shadow runs worked out |
+| particles | Spawning, trails and the particle frame (the simulation itself is on the GPU) |
+| ui | The UI's boxes and text laid out and written |
+
+A third line, when the GPU has timestamp queries, says how long some passes take on the GPU:
+
+```
+gpu ms/frame (sampled): cull 0.016 | opaque 0.181
+```
+
+| Time | What it covers |
+|---|---|
+| cull | The frustum culling's two compute passes |
+| opaque | The scene's opaque pass: the sky and every solid mesh |
+
+It's a sample: while one frame's times are read back, the next frames aren't measured. Nothing waits for them, so measuring doesn't slow the frame.
+
+See [performance.md](performance.md) for the benchmark that uses it.
+
 ## 3. What makes the engine redo work
 
 **Shadow maps.** Casters holding still are drawn into maps that are kept between frames, and only what moves is drawn each frame over them. The still maps are drawn again when:

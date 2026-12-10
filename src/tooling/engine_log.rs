@@ -111,6 +111,12 @@ pub(crate) struct FrameLog {
     pub draw_lists: u32,
     /// Frames not drawn because the window's surface was out of date.
     pub outdated: u32,
+    /// CPU time spent in the engine's heavier per-frame systems.
+    pub cpu: CpuTimes,
+    /// GPU time of the timed passes (see tooling::gpu_timer), summed over
+    /// the frames measured, and how many those were - per pass.
+    gpu: [f64; crate::tooling::gpu_timer::SPANS],
+    gpu_frames: [u32; crate::tooling::gpu_timer::SPANS],
     frames: u32,
     slow: u32,
     last_frame: Option<Instant>,
@@ -120,7 +126,31 @@ pub(crate) struct FrameLog {
     measured: u32,
 }
 
+/// CPU time summed over the frames since the log's last line - see
+/// `FrameLog::cpu`.
+#[derive(Default)]
+pub(crate) struct CpuTimes {
+    /// Nodes onto their renderer instances (render_bridge::sync_instances).
+    pub sync_instances: Duration,
+    /// Every model's instance buffer written (App::write_instance_buffers).
+    pub instance_buffers: Duration,
+    /// Spawning, trails and the particle frame (App::update_particles).
+    pub particles: Duration,
+    /// The UI's boxes and text laid out and written (App::prepare_ui_content).
+    pub ui: Duration,
+}
+
 impl FrameLog {
+    /// A measured frame's GPU times, per pass (see tooling::gpu_timer).
+    pub fn add_gpu(&mut self, times: [Option<f64>; crate::tooling::gpu_timer::SPANS]) {
+        for (span, time) in times.iter().enumerate() {
+            if let Some(time) = time {
+                self.gpu[span] += time;
+                self.gpu_frames[span] += 1;
+            }
+        }
+    }
+
     /// Counts the frame that just ended - says so if it was slow, and every
     /// second what the engine did.
     pub fn end_frame(&mut self) {
@@ -142,6 +172,18 @@ impl FrameLog {
                 "{:.0} fps | shadow maps: {} still ones redrawn, {} restored | materials: {} full setups, {} value writes | draw lists: {} recorded | frames: {} slow, {} skipped (surface out of date)",
                 self.frames as f32 / since, self.still_maps, self.restored_maps, self.setups, self.values, self.draw_lists, self.slow, self.outdated,
             );
+            let per_frame = |time: Duration| time.as_secs_f64() * 1000.0 / self.frames as f64;
+            log::debug!(
+                "cpu ms/frame: frame {:.3} | sync instances {:.3} | instance buffers {:.3} | particles {:.3} | ui {:.3}",
+                since as f64 * 1000.0 / self.frames as f64, per_frame(self.cpu.sync_instances), per_frame(self.cpu.instance_buffers), per_frame(self.cpu.particles), per_frame(self.cpu.ui),
+            );
+            let gpu: Vec<String> = crate::tooling::gpu_timer::SPAN_NAMES.iter().enumerate()
+                .filter(|(span, _)| self.gpu_frames[*span] > 0)
+                .map(|(span, name)| format!("{name} {:.3}", self.gpu[span] / self.gpu_frames[span] as f64))
+                .collect();
+            if !gpu.is_empty() {
+                log::debug!("gpu ms/frame (sampled): {}", gpu.join(" | "));
+            }
             *self = Self { last_frame: self.last_frame, last_line: Some(now), usual: self.usual, measured: self.measured, ..Self::default() };
         }
     }

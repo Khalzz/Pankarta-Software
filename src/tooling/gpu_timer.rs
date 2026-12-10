@@ -24,8 +24,26 @@ const IDLE: u8 = 0;
 const PENDING: u8 = 1;
 const READY: u8 = 2;
 
+/// The most marks a frame takes.
+const MARKS: u32 = 64;
+
 pub(crate) struct GpuTimer {
     queries: Option<Queries>,
+    marks: Option<Marks>,
+}
+
+/// Timestamps written between the frame's steps, straight onto the encoder -
+/// needs TIMESTAMP_QUERY_INSIDE_ENCODERS.
+struct Marks {
+    set: wgpu::QuerySet,
+    resolve: wgpu::Buffer,
+    readback: wgpu::Buffer,
+    period: f32,
+    state: Arc<AtomicU8>,
+    active: bool,
+    /// This frame's marks' names, and those of the frame being read back.
+    names: Vec<String>,
+    reading: Vec<String>,
 }
 
 struct Queries {
@@ -59,7 +77,70 @@ impl GpuTimer {
                 reading: 0,
             }
         });
-        Self { queries }
+        let both = wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS;
+        let marks = device.features().contains(both).then(|| {
+            let size = MARKS as u64 * std::mem::size_of::<u64>() as u64;
+            Marks {
+                set: device.create_query_set(&wgpu::QuerySetDescriptor { label: Some("gpu_marks"), ty: wgpu::QueryType::Timestamp, count: MARKS }),
+                resolve: device.create_buffer(&wgpu::BufferDescriptor { label: Some("gpu_marks_resolve"), size, usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false }),
+                readback: device.create_buffer(&wgpu::BufferDescriptor { label: Some("gpu_marks_readback"), size, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }),
+                period: queue.get_timestamp_period(),
+                state: Arc::new(AtomicU8::new(IDLE)),
+                active: false,
+                names: Vec::new(),
+                reading: Vec::new(),
+            }
+        });
+        Self { queries, marks }
+    }
+
+    /// Starts a frame's marks: an earlier frame's steps, in ms each, if
+    /// they've come back - empty otherwise.
+    pub(crate) fn begin_marks(&mut self) -> Vec<(String, f64)> {
+        let Some(marks) = self.marks.as_mut() else { return Vec::new() };
+        let mut steps = Vec::new();
+        if marks.state.load(Ordering::Acquire) == READY {
+            {
+                let data = marks.readback.slice(..).get_mapped_range();
+                let ticks: &[u64] = bytemuck::cast_slice(&data);
+                // Each step runs from the mark before it to its own.
+                for (index, name) in marks.reading.iter().enumerate().skip(1) {
+                    let took = ticks[index].saturating_sub(ticks[index - 1]) as f64 * marks.period as f64 / 1.0e6;
+                    steps.push((name.clone(), took));
+                }
+            }
+            marks.readback.unmap();
+            marks.state.store(IDLE, Ordering::Release);
+        }
+        marks.active = log::log_enabled!(log::Level::Debug) && marks.state.load(Ordering::Acquire) == IDLE;
+        marks.names.clear();
+        steps
+    }
+
+    /// The end of the step `name` (the first mark of a frame only starts the
+    /// clock).
+    pub(crate) fn mark(&mut self, encoder: &mut wgpu::CommandEncoder, name: impl FnOnce() -> String) {
+        let Some(marks) = self.marks.as_mut().filter(|marks| marks.active && marks.names.len() < MARKS as usize) else { return };
+        encoder.write_timestamp(&marks.set, marks.names.len() as u32);
+        marks.names.push(name());
+    }
+
+    /// Like `resolve`, for the marks.
+    pub(crate) fn resolve_marks(&mut self, encoder: &mut wgpu::CommandEncoder) -> bool {
+        let Some(marks) = self.marks.as_mut().filter(|marks| marks.active && marks.names.len() > 1) else { return false };
+        encoder.resolve_query_set(&marks.set, 0..marks.names.len() as u32, &marks.resolve, 0);
+        encoder.copy_buffer_to_buffer(&marks.resolve, 0, &marks.readback, 0, marks.resolve.size());
+        marks.reading = std::mem::take(&mut marks.names);
+        true
+    }
+
+    pub(crate) fn after_submit_marks(&mut self) {
+        let Some(marks) = self.marks.as_mut() else { return };
+        marks.state.store(PENDING, Ordering::Release);
+        let state = marks.state.clone();
+        marks.readback.slice(..).map_async(wgpu::MapMode::Read, move |result| {
+            state.store(if result.is_ok() { READY } else { IDLE }, Ordering::Release);
+        });
     }
 
     /// Starts a frame: the times of an earlier one, in ms per span (None for

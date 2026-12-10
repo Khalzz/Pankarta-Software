@@ -11,16 +11,21 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 use crate::app::App;
 use crate::rendering::frame::{FramePlan, FrameStep};
+use crate::rendering::instance_management::InstanceRaw;
 use crate::rendering::models::textures::Texture;
-use crate::rendering::render_pipeline::culling::{ArgList, ModelCull};
-use crate::rendering::render_pipeline::render_pass::mesh_base_name;
+use crate::rendering::render_pipeline::culling::{ArgList, ModelCull, CULL_FROM};
+use crate::rendering::render_pipeline::render_pass::{material_runs, mesh_base_name};
 use crate::rendering::shader_library::{Blend, Cull, PipelineKey, Placement};
+
+const INSTANCE_SIZE: u64 = std::mem::size_of::<InstanceRaw>() as u64;
 
 /// Every scene pass's draws - `Renderer::draw_list`.
 pub(crate) struct DrawList {
     made_from: MadeFrom,
     passes: HashMap<String, PassDraws>,
-    /// Each drawn model's culling, by its key - what its draws read.
+    /// The culling of each model with enough instances for it (see
+    /// CULL_FROM), by its key - what its draws read. The others are drawn
+    /// straight from their instance buffers.
     pub(crate) culls: HashMap<String, ModelCull>,
 }
 
@@ -77,7 +82,10 @@ impl App {
             return;
         }
         let device = &self.renderer.device;
-        let mut culls: HashMap<String, ModelCull> = self.drawn_models().map(|(model_ref, model)| (model_ref.clone(), ModelCull::new(device, model))).collect();
+        let mut culls: HashMap<String, ModelCull> = self.drawn_models()
+            .filter(|(_, model)| model.instance_count >= CULL_FROM)
+            .map(|(model_ref, model)| (model_ref.clone(), ModelCull::new(device, model)))
+            .collect();
         let mut args: HashMap<String, ArgList> = HashMap::new();
         let mut passes = HashMap::new();
         for step in &plan.steps {
@@ -115,8 +123,9 @@ impl App {
     /// mesh's material is its model's own for it (`mesh_materials`), else its
     /// instances'.
     ///
-    /// Each draws its material run's seen instances (`culls`), with its
-    /// arguments added to the model's list in `args`.
+    /// A model in `culls` draws each material run's seen instances, with the
+    /// arguments added to the model's list in `args`; any other draws every
+    /// instance of the run.
     fn record_pass(&self, pass: &str, made_from: &MadeFrom, culls: &HashMap<String, ModelCull>, args: &mut HashMap<String, ArgList>) -> Option<PassDraws> {
         let mut encoder = self.renderer.device.create_render_bundle_encoder(&wgpu::RenderBundleEncoderDescriptor {
             label: Some(pass),
@@ -135,14 +144,14 @@ impl App {
         let mut bound_group0: Option<&wgpu::BindGroup> = None;
         let (mut draws, mut reads_depth) = (false, false);
         for (model_ref, model_data) in self.drawn_models() {
-            let Some(cull) = culls.get(model_ref) else { continue };
-            let model_args = args.entry(model_ref.clone()).or_default();
+            let cull = culls.get(model_ref);
+            let mut model_args = cull.map(|_| args.entry(model_ref.clone()).or_default());
             // Every mesh of the model draws from these - once per model, if
             // any does - and each run from its own seen instances.
             let mut buffers_set = false;
             let mut bound_run = None;
-            for (run, (material, _)) in cull.runs.iter().enumerate() {
-                let material = material.as_str();
+            let runs = material_runs(model_data).filter(|(_, instances)| !instances.is_empty());
+            for (run, (material, instances)) in runs.enumerate() {
                 for list in ["opaque", "transparent"] {
                     let Some(meshes) = model_data.model.mesh_lists.get(list) else { continue };
                     for (mesh_key, mesh) in meshes.iter().filter(|(_, mesh)| mesh.visible) {
@@ -170,7 +179,10 @@ impl App {
                             buffers_set = true;
                         }
                         if bound_run != Some(run) {
-                            encoder.set_vertex_buffer(1, cull.run_instances(run));
+                            encoder.set_vertex_buffer(1, match cull {
+                                Some(cull) => cull.run_instances(run),
+                                None => model_data.instance_buffer.slice(instances.start as u64 * INSTANCE_SIZE..instances.end as u64 * INSTANCE_SIZE),
+                            });
                             bound_run = Some(run);
                         }
                         if bound_group0 != Some(group0) {
@@ -183,8 +195,14 @@ impl App {
                                 encoder.set_pipeline(pipeline);
                                 bound_pipeline = Some(pipeline);
                             }
-                            if let Some(offset) = cull.add_draw(model_args, run, mesh.first_index..mesh.first_index + mesh.num_elements, mesh.base_vertex) {
-                                encoder.draw_indexed_indirect(&cull.args, offset);
+                            let indices = mesh.first_index..mesh.first_index + mesh.num_elements;
+                            match (cull, model_args.as_deref_mut()) {
+                                (Some(cull), Some(model_args)) => {
+                                    if let Some(offset) = cull.add_draw(model_args, run, indices, mesh.base_vertex) {
+                                        encoder.draw_indexed_indirect(&cull.args, offset);
+                                    }
+                                }
+                                _ => encoder.draw_indexed(indices, mesh.base_vertex, 0..instances.len() as u32),
                             }
                         };
                         match (mesh.double_sided, shell, double) {

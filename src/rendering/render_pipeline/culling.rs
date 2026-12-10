@@ -47,6 +47,11 @@ const ARGS_SIZE: u64 = std::mem::size_of::<DrawArgs>() as u64;
 const INSTANCE_SIZE: u64 = std::mem::size_of::<InstanceRaw>() as u64;
 const WORKGROUP_SIZE: u32 = 64;
 
+/// The fewest instances a model's culled for. Culling costs the CPU about
+/// the same for every model (a write, a clear and two dispatches), whatever
+/// its instance count - with only a few, drawing them all is far cheaper.
+pub(crate) const CULL_FROM: u32 = 64;
+
 /// The culling passes' pipelines and the frustum - `Renderer::culling`.
 pub struct Culling {
     layout: wgpu::BindGroupLayout,

@@ -184,6 +184,7 @@ pub mod tooling {
     pub mod debug_console;
     pub mod engine_log;
     pub(crate) mod gpu_timer;
+    pub mod profile;
 }
 
 pub mod rendering {

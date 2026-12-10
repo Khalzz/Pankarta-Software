@@ -350,7 +350,10 @@ impl App {
         self.fire_ui_click_handlers();
 
         // WGPU - getting the screen's next image can wait on the GPU or vsync.
-        let output = self.renderer.surface.get_current_texture()?;
+        let output = {
+            let _timed = crate::tooling::profile::scope("wait for screen");
+            self.renderer.surface.get_current_texture()?
+        };
 
         let view = output.texture.create_view(&wgpu::TextureViewDescriptor::default());
         let mut encoder = self.renderer.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -360,20 +363,35 @@ impl App {
             self.renderer.frame_log.add_gpu(times);
         }
 
-        self.render_scene_passes(&mut encoder, &output.texture, &view);
+        let steps = self.renderer.gpu_timer.begin_marks();
+        self.renderer.frame_log.add_gpu_steps(steps);
+        self.renderer.gpu_timer.mark(&mut encoder, || "start".to_owned());
+        {
+            let _timed = crate::tooling::profile::scope("record passes");
+            self.render_scene_passes(&mut encoder, &output.texture, &view);
+        }
         // The game's debug windows, over everything (see DebugUi) - only
         // built on the frames they're up.
         let screen_size_px = [self.renderer.config.width, self.renderer.config.height];
         self.debug_ui.paint(&self.renderer.device, &self.renderer.queue, &mut encoder, &view, screen_size_px);
 
         let timed = self.renderer.gpu_timer.resolve(&mut encoder);
+        let marked = self.renderer.gpu_timer.resolve_marks(&mut encoder);
+        let submitting = crate::tooling::profile::scope("submit");
         self.renderer.queue.submit(std::iter::once(encoder.finish()));
+        drop(submitting);
+        if marked {
+            self.renderer.gpu_timer.after_submit_marks();
+        }
         if timed {
             self.renderer.gpu_timer.after_submit();
         }
         // Drawn - the game fills it again for the next frame.
         self.renderer.lines.clear();
-        output.present();
+        {
+            let _timed = crate::tooling::profile::scope("present");
+            output.present();
+        }
 
         Ok(())
     }
@@ -748,7 +766,10 @@ impl App {
             self.time.update();
             // true if the OS/window manager requested a close (SDL2's own
             // Event::Quit - clicking the window's close button, Cmd+Q, etc.)
-            let quit_requested = self.input.update(&mut event_pump, self.time.unscaled_delta_time, false);
+            let quit_requested = {
+                let _timed = crate::tooling::profile::scope("input + window events");
+                self.input.update(&mut event_pump, self.time.unscaled_delta_time, false)
+            };
             if quit_requested {
                 app_state.is_running = false;
             }
@@ -784,12 +805,16 @@ impl App {
                     // the world in the same place.
                     self.origin.begin_frame();
                     self.update_origin(&mut scene, true);
-                    self.run_physics(&mut scene);
+                    {
+                        let _timed = crate::tooling::profile::scope("physics + fixed updates");
+                        self.run_physics(&mut scene);
+                    }
 
                     let mut ctx = FrameContext {
                         app_state: &mut app_state,
                         event_pump: &mut event_pump,
                     };
+                    let updating = crate::tooling::profile::scope("updates");
                     scene.run_update(&mut self, &mut ctx);
 
                     let mut changes = SceneChanges::default();
@@ -800,6 +825,7 @@ impl App {
                     if self.origin.has_pending() {
                         self.update_origin(&mut scene, false);
                     }
+                    drop(updating);
                     // The physics gizmos that are on - after the behaviors,
                     // which may have moved a body.
                     self.physics.draw_gizmos();
@@ -808,13 +834,19 @@ impl App {
                     // hierarchy (children onto their parents, LookAt nodes
                     // turned), and from that every renderer instance and
                     // camera node's camera.
-                    scene.run_late_update(&mut self, &mut ctx);
-                    scene.content.nodes.resolve_hierarchy();
+                    {
+                        let _timed = crate::tooling::profile::scope("late update + hierarchy");
+                        scene.run_late_update(&mut self, &mut ctx);
+                        scene.content.nodes.resolve_hierarchy();
+                    }
                     let started = std::time::Instant::now();
                     scene.sync_render_instances(&mut self);
                     self.renderer.frame_log.cpu.sync_instances += started.elapsed();
                     scene.sync_cameras();
-                    scene.run_after_cameras(&mut self);
+                    {
+                        let _timed = crate::tooling::profile::scope("after cameras");
+                        scene.run_after_cameras(&mut self);
+                    }
 
                     self.scene_manager.active_scene = Some(scene);
                 }
@@ -829,7 +861,10 @@ impl App {
                 let started = std::time::Instant::now();
                 self.write_instance_buffers(camera_position);
                 self.renderer.frame_log.cpu.instance_buffers += started.elapsed();
-                self.update_lighting(camera_position);
+                {
+                    let _timed = crate::tooling::profile::scope("lighting");
+                    self.update_lighting(camera_position);
+                }
 
                 if let Some(cameras) = self.scene_manager.cameras() {
                     self.renderer.camera_resources.update_buffer(&self.renderer.queue, cameras.active());
@@ -838,9 +873,11 @@ impl App {
                 self.update_particles();
                 self.renderer.frame_log.cpu.particles += started.elapsed();
                 // A game shader's file saved: built again (see ShaderLibrary::watch).
+                let watching = crate::tooling::profile::scope("shader watch");
                 // (The depth's near/far buffer isn't written here: it's made
                 // with those values, and they never change.)
                 self.renderer.shaders.watch();
+                drop(watching);
 
                 // TEMP: debug_text! messages have nowhere on-screen to render yet
                 // - dump to stdout for now so debug_text! is actually visible somewhere.

@@ -109,4 +109,5 @@ GPU time of the opaque pass:
 - The culling itself takes 0.016 ms for 4000 instances.
 - These primitives are cheap for the GPU. With real models, the saving grows with their triangle count.
 - A shader that moves vertices far past its mesh's bounds can be culled while part of it is still on screen.
+- Only models with 64 instances or more are culled (`culling::CULL_FROM`). Culling costs the CPU about the same for every model, so with many models of a few instances each it cost far more than it saved (0.37 ms of a 1.9 ms frame in one game). The others draw every instance directly.
 - `Renderer::set_frustum_culling(false)` turns it off.

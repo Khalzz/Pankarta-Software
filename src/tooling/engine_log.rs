@@ -119,6 +119,8 @@ pub(crate) struct FrameLog {
     gpu_frames: [u32; crate::tooling::gpu_timer::SPANS],
     frames: u32,
     slow: u32,
+    gpu_steps: Vec<(String, f64)>,
+    gpu_step_frames: u32,
     last_frame: Option<Instant>,
     last_line: Option<Instant>,
     /// A frame's usual time (s), and how many it's worked out from.
@@ -142,6 +144,21 @@ pub(crate) struct CpuTimes {
 
 impl FrameLog {
     /// A measured frame's GPU times, per pass (see tooling::gpu_timer).
+    /// A measured frame's GPU time between one mark and the next (see
+    /// GpuTimer::mark).
+    pub fn add_gpu_steps(&mut self, steps: Vec<(String, f64)>) {
+        if steps.is_empty() {
+            return;
+        }
+        self.gpu_step_frames += 1;
+        for (name, time) in steps {
+            match self.gpu_steps.iter_mut().find(|(step, _)| *step == name) {
+                Some((_, total)) => *total += time,
+                None => self.gpu_steps.push((name, time)),
+            }
+        }
+    }
+
     pub fn add_gpu(&mut self, times: [Option<f64>; crate::tooling::gpu_timer::SPANS]) {
         for (span, time) in times.iter().enumerate() {
             if let Some(time) = time {
@@ -177,6 +194,14 @@ impl FrameLog {
                 "cpu ms/frame: frame {:.3} | sync instances {:.3} | instance buffers {:.3} | particles {:.3} | ui {:.3}",
                 since as f64 * 1000.0 / self.frames as f64, per_frame(self.cpu.sync_instances), per_frame(self.cpu.instance_buffers), per_frame(self.cpu.particles), per_frame(self.cpu.ui),
             );
+            let sections = crate::tooling::profile::take(self.frames);
+            if !sections.is_empty() {
+                log::debug!("cpu sections ms/frame: {sections}");
+            }
+            if !self.gpu_steps.is_empty() && self.gpu_step_frames > 0 {
+                let steps: Vec<String> = self.gpu_steps.iter().map(|(name, time)| format!("{name} {:.3}", time / self.gpu_step_frames as f64)).collect();
+                log::debug!("gpu steps ms/frame (sampled): {}", steps.join(" | "));
+            }
             let gpu: Vec<String> = crate::tooling::gpu_timer::SPAN_NAMES.iter().enumerate()
                 .filter(|(span, _)| self.gpu_frames[*span] > 0)
                 .map(|(span, name)| format!("{name} {:.3}", self.gpu[span] / self.gpu_frames[span] as f64))

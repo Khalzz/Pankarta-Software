@@ -779,8 +779,11 @@ impl App {
         // fresh view, so it can be borrowed while `self` is in use).
         let mut target: Option<wgpu::TextureView> = None;
         let mut missing = Vec::new();
+        let preparing = crate::tooling::profile::scope("rec materials + draw list");
         let fullscreen_ready = self.place_materials(plan);
         self.update_draw_list(plan);
+        drop(preparing);
+        let culling = crate::tooling::profile::scope("rec culling");
         // What the camera sees of every model, for the scene passes' draws
         // (see render_pipeline::culling).
         if let (Some(list), true) = (&self.renderer.draw_list, self.scene_manager.cameras().is_some_and(|c| c.has_active_camera())) {
@@ -791,9 +794,14 @@ impl App {
                 self.renderer.gpu_timer.unmark(crate::tooling::gpu_timer::Span::Cull);
             }
         }
+        self.renderer.gpu_timer.mark(encoder, || "culling".to_owned());
+        drop(culling);
+        let shadows = crate::tooling::profile::scope("rec shadows");
         // The sun's shadow map, before anything reads it - once the
         // materials are placed, which says which meshes cast.
         self.render_shadow_pass(encoder);
+        self.renderer.gpu_timer.mark(encoder, || "shadows".to_owned());
+        drop(shadows);
         // The scene blurred for the UI's frosted panels - once, before the
         // first UI step, once the world's drawn. Only when something reads
         // it: a blurred main-layer node, or a Fullscreen shader reading
@@ -818,6 +826,7 @@ impl App {
                 self.draw_debug_views(encoder);
             }
             let view = target.as_ref().unwrap_or(screen);
+            let _timed = crate::tooling::profile::named_scope(|| format!("rec {}", step.name()));
             match step {
                 FrameStep::Scene { pass } => match pass.as_str() {
                     "opaque" => self.render_opaque_pass(encoder),
@@ -881,6 +890,7 @@ impl App {
                 }
                 FrameStep::Custom { run, .. } => run(self, encoder, view),
             }
+            self.renderer.gpu_timer.mark(encoder, || step.name());
         }
         if last_scene == Some(plan.steps.len() - 1) {
             self.draw_debug_views(encoder);

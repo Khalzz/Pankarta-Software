@@ -492,12 +492,7 @@ impl SceneBehaviour for WalkingScene {
 
         let lines = app.renderer.render_sets.lines(AIM_LINE);
         lines.dynamic.clear();
-        lines.dynamic.push(LineInstance {
-            start: player.position.into(),
-            end: plane.position.into(),
-            color: [1.0, 0.0, 0.0, 1.0],
-            width: 2.0,
-        });
+        lines.dynamic.push(LineInstance::segment(player.position.into(), plane.position.into(), [1.0, 0.0, 0.0, 1.0], 2.0));
 
         // Facing the camera, which looks along its -Z with +Y up - so its
         // right is +X.

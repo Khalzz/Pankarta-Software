@@ -68,6 +68,10 @@ name = "2d"
 path = "examples/2D/2d.rs"
 
 [[example]]
+name = "line_joints"
+path = "examples/2D/line_joints.rs"
+
+[[example]]
 name = "model_viewer"
 path = "examples/3D/model_viewer.rs"
 

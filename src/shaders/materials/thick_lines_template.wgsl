@@ -32,83 +32,152 @@ var<uniform> lines: LineUniform;
 var<uniform> camera: CameraUniform;
 
 struct LineInstance {
-    @location(0) start: vec3<f32>,
-    @location(1) end: vec3<f32>,
-    @location(2) color: vec4<f32>,
-    @location(3) width: f32,
+    // The point before `start` and after `end`: where the line turns a
+    // corner there, the neighbouring segment's far end.
+    @location(0) prev: vec3<f32>,
+    @location(1) start: vec3<f32>,
+    @location(2) end: vec3<f32>,
+    @location(3) next: vec3<f32>,
+    @location(4) color: vec4<f32>,
+    @location(5) width: f32,
+    // What's at `start` (x) and `end` (y): a CAP_ where the line stops, a
+    // JOIN_ where it turns a corner (see engine::rendering::thick_lines).
+    @location(6) ends: vec2<u32>,
 };
+
+const CAP_SQUARE: u32 = 0u;
+const CAP_ROUND: u32 = 1u;
+const JOIN_MITER: u32 = 2u;
+const JOIN_BEVEL: u32 = 3u;
+const JOIN_ROUND: u32 = 4u;
+// A miter whose point is further than this many widths from its inner
+// corner is beveled instead: cos(half the turn) under 1 / 4.
+const MITER_MIN_COS: f32 = 0.25;
 
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,
     @location(0) color: vec4<f32>,
-    // How far across the line this is from its middle, and half its width
-    // (pixels) - for the soft edge, so fractional widths read as such.
-    // Times `w`, undone in fs_main: interpolated with perspective as it is,
-    // that keeps it even on screen when one end is much nearer than the other.
-    @location(1) across_times_w: f32,
-    @location(2) half_width: f32,
-    @location(3) w: f32,
+    // The points before, at the start of, at the end of and after this
+    // segment, on the target in pixels from its top left - where fs_main's
+    // pixel is, so neighbouring segments agree exactly on who draws what.
+    @location(1) @interpolate(flat) prev_start: vec4<f32>,
+    @location(2) @interpolate(flat) end_next: vec4<f32>,
+    @location(3) @interpolate(flat) ends: vec2<u32>,
+    @location(4) @interpolate(flat) half_width: f32,
 };
 
 // Moves `a` along to `b` until it's in front of the camera (clip w > NEAR) -
 // a segment running behind the camera is cut where it crosses, not flipped.
 const NEAR: f32 = 0.01;
 
+fn clip_of(point: vec3<f32>) -> vec4<f32> {
+    if (lines.mask_info.y > 0.5) {
+        // Screen pixels straight to clip space.
+        return vec4<f32>(point.x / lines.screen.x * 2.0 - 1.0, 1.0 - point.y / lines.screen.y * 2.0, 0.5, 1.0);
+    }
+    return camera.view_proj * vec4<f32>(point - lines.camera_position.xyz, 1.0);
+}
+
+// Where a clip-space point lands on the target, in pixels from its top left.
+fn pixel_of(clip: vec4<f32>) -> vec2<f32> {
+    let ndc = clip.xy / clip.w;
+    return vec2<f32>((ndc.x * 0.5 + 0.5) * lines.screen.x, (0.5 - ndc.y * 0.5) * lines.screen.y);
+}
+
+fn direction_of(a: vec2<f32>, b: vec2<f32>) -> vec2<f32> {
+    let d = b - a;
+    let l = length(d);
+    if (l < 1e-4) {
+        return vec2<f32>(1.0, 0.0);
+    }
+    return d / l;
+}
+
 @vertex
 fn vs_main(@builtin(vertex_index) vertex_index: u32, line: LineInstance) -> VertexOutput {
     var output: VertexOutput;
     output.color = line.color;
 
-    var a = camera.view_proj * vec4<f32>(line.start - lines.camera_position.xyz, 1.0);
-    var b = camera.view_proj * vec4<f32>(line.end - lines.camera_position.xyz, 1.0);
-    if (lines.mask_info.y > 0.5) {
-        // Screen pixels straight to clip space.
-        a = vec4<f32>(line.start.x / lines.screen.x * 2.0 - 1.0, 1.0 - line.start.y / lines.screen.y * 2.0, 0.5, 1.0);
-        b = vec4<f32>(line.end.x / lines.screen.x * 2.0 - 1.0, 1.0 - line.end.y / lines.screen.y * 2.0, 0.5, 1.0);
-    }
+    var a = clip_of(line.start);
+    var b = clip_of(line.end);
+    var ends = line.ends;
     if (a.w < NEAR && b.w < NEAR) {
         // All behind the camera - nothing to draw.
         output.position = vec4<f32>(0.0, 0.0, 0.0, 0.0);
         return output;
     }
+    // An end cut at the camera isn't its neighbour's point any more: it's
+    // drawn as a square end there.
     if (a.w < NEAR) {
         a = mix(a, b, (NEAR - a.w) / (b.w - a.w));
+        ends.x = CAP_SQUARE;
     }
     if (b.w < NEAR) {
         b = mix(b, a, (NEAR - b.w) / (a.w - b.w));
+        ends.y = CAP_SQUARE;
+    }
+    let pixel_a = pixel_of(a);
+    let pixel_b = pixel_of(b);
+    var pixel_prev = pixel_a;
+    var pixel_next = pixel_b;
+    if (ends.x >= JOIN_MITER) {
+        let prev = clip_of(line.prev);
+        if (prev.w < NEAR) {
+            ends.x = CAP_SQUARE;
+        } else {
+            pixel_prev = pixel_of(prev);
+        }
+    }
+    if (ends.y >= JOIN_MITER) {
+        let next = clip_of(line.next);
+        if (next.w < NEAR) {
+            ends.y = CAP_SQUARE;
+        } else {
+            pixel_next = pixel_of(next);
+        }
     }
 
-    // The segment's direction on screen, in pixels, and square to it.
-    let half_screen = lines.screen.xy * 0.5;
-    let screen_a = a.xy / a.w * half_screen;
-    let screen_b = b.xy / b.w * half_screen;
-    var direction = screen_b - screen_a;
-    if (length(direction) < 1e-4) {
-        direction = vec2<f32>(1.0, 0.0);
-    }
-    direction = normalize(direction);
+    let direction = direction_of(pixel_a, pixel_b);
     let across = vec2<f32>(-direction.y, direction.x);
+    let half_width = line.width * 0.5;
+    // Half the width either side, and a pixel more for the soft edge.
+    let reach = half_width + 1.0;
+
+    // How far past each end the quad goes: a cap's half width (and the
+    // pixel); at a corner, the start draws nothing past its point (the
+    // segment before draws the join) - a pixel more, as a margin - and the
+    // end reaches the miter's point.
+    var before = reach;
+    if (ends.x >= JOIN_MITER) {
+        before = 1.0;
+    }
+    var after = reach;
+    if (ends.y == JOIN_MITER) {
+        let turned = direction_of(pixel_b, pixel_next);
+        let cos_half = length(direction + turned) * 0.5;
+        if (cos_half >= MITER_MIN_COS) {
+            after = max(reach, half_width * sqrt(max(1.0 - cos_half * cos_half, 0.0)) / cos_half + 1.0);
+        }
+    }
 
     // Two triangles: corners (end, side) - end 0 = start, 1 = end.
-    var ends = array<f32, 6>(0.0, 1.0, 0.0, 0.0, 1.0, 1.0);
+    var at_ends = array<f32, 6>(0.0, 1.0, 0.0, 0.0, 1.0, 1.0);
     var sides = array<f32, 6>(-1.0, -1.0, 1.0, 1.0, -1.0, 1.0);
-    let at_end = ends[vertex_index];
+    let at_end = at_ends[vertex_index] > 0.5;
     let side = sides[vertex_index];
 
     var base = a;
-    var along = -1.0;
-    if (at_end > 0.5) {
+    var corner = pixel_a - direction * before;
+    if (at_end) {
         base = b;
-        along = 1.0;
+        corner = pixel_b + direction * after;
     }
-    // Half the width either side (and a pixel more, for the soft edge), and
-    // half past each end so joints meet.
-    let half_width = line.width * 0.5;
-    let reach = half_width + 1.0;
-    let offset_pixels = across * side * reach + direction * along * half_width;
-    output.position = vec4<f32>(base.xy + offset_pixels / half_screen * base.w, base.z, base.w);
-    output.across_times_w = side * reach * base.w;
-    output.w = base.w;
+    corner += across * side * reach;
+    let ndc = vec2<f32>(corner.x / lines.screen.x * 2.0 - 1.0, 1.0 - corner.y / lines.screen.y * 2.0);
+    output.position = vec4<f32>(ndc * base.w, base.z, base.w);
+    output.prev_start = vec4<f32>(pixel_prev, pixel_a);
+    output.end_next = vec4<f32>(pixel_b, pixel_next);
+    output.ends = ends;
     output.half_width = half_width;
     return output;
 }
@@ -157,18 +226,118 @@ struct LineIn {
 
 //@HOOKS
 
+// How far along a -> b `pixel` is from a, in pixels.
+fn along_of(pixel: vec2<f32>, a: vec2<f32>, b: vec2<f32>) -> f32 {
+    return dot(pixel - a, direction_of(a, b));
+}
+
+// How far `pixel` is from its side of a -> b's middle line, in pixels (-
+// one side, + the other).
+fn across_of(pixel: vec2<f32>, a: vec2<f32>, b: vec2<f32>) -> f32 {
+    let d = direction_of(a, b);
+    return dot(pixel - a, vec2<f32>(-d.y, d.x));
+}
+
+// How far `pixel` is from the segment a -> b, in pixels.
+fn distance_to(pixel: vec2<f32>, a: vec2<f32>, b: vec2<f32>) -> f32 {
+    let along = along_of(pixel, a, b);
+    if (along <= 0.0) {
+        return length(pixel - a);
+    }
+    if (along >= length(b - a)) {
+        return length(pixel - b);
+    }
+    return abs(across_of(pixel, a, b));
+}
+
+// A cap's coverage, `past` pixels beyond its point and `across` from the
+// middle.
+fn cap_coverage(kind: u32, past: f32, across: f32, half_width: f32) -> f32 {
+    if (kind == CAP_ROUND) {
+        return half_width + 0.5 - length(vec2<f32>(past, across));
+    }
+    return min(half_width + 0.5 - abs(across), half_width + 0.5 - past);
+}
+
+// A join's coverage at the corner `b`, where a -> b turns to b -> next - for
+// a pixel past the end of a -> b and before the start of b -> next.
+fn join_coverage(kind: u32, pixel: vec2<f32>, a: vec2<f32>, b: vec2<f32>, next: vec2<f32>, half_width: f32) -> f32 {
+    if (kind == JOIN_ROUND) {
+        return half_width + 0.5 - length(pixel - b);
+    }
+    // Inside both segments' widths, carried on past the corner: the miter.
+    let bands = min(half_width + 0.5 - abs(across_of(pixel, a, b)), half_width + 0.5 - abs(across_of(pixel, b, next)));
+    let direction = direction_of(a, b);
+    let turned = direction_of(b, next);
+    let cos_half = length(direction + turned) * 0.5;
+    let outward = direction - turned;
+    if ((kind == JOIN_MITER && cos_half >= MITER_MIN_COS) || length(outward) < 1e-4) {
+        return bands;
+    }
+    // Cut flat across the corner, between the two outer edges' ends.
+    let bevel = half_width * cos_half + 0.5 - dot(pixel - b, normalize(outward));
+    return min(bands, bevel);
+}
+
 @fragment
 fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     engine = engine_values();
+    let pixel = input.position.xy;
     let edges = u32(lines.mask_info.x);
     for (var i = 0u; i < edges; i = i + 1u) {
         let edge = lines.mask[i];
-        if (dot(edge.xy, input.position.xy) + edge.z < 0.0) {
+        if (dot(edge.xy, pixel) + edge.z < 0.0) {
             discard;
         }
     }
-    // How much of this pixel the line covers, across it.
-    let across_pixels = input.across_times_w / input.w;
-    let coverage = clamp(input.half_width + 0.5 - abs(across_pixels), 0.0, 1.0);
-    return fragment(LineIn(input.position.xy, vec4<f32>(input.color.rgb, input.color.a * coverage), across_pixels, input.half_width));
+
+    // Which part of the line this pixel is in, and whether this segment or
+    // a neighbour draws it - so each is drawn once, see
+    // docs/shapes_and_lines.md. Before the start: a cap, or the segment
+    // before's. Past the end: a cap, the join (where the next segment hasn't
+    // started), or the next's. Along it: this one's, unless a neighbour also
+    // runs past it and is nearer - the inside of a corner.
+    let prev = input.prev_start.xy;
+    let a = input.prev_start.zw;
+    let b = input.end_next.xy;
+    let next = input.end_next.zw;
+    let half_width = input.half_width;
+    let joined_start = input.ends.x >= JOIN_MITER;
+    let joined_end = input.ends.y >= JOIN_MITER;
+    let along = along_of(pixel, a, b);
+    let segment_length = length(b - a);
+    let across = across_of(pixel, a, b);
+    var coverage = 0.0;
+    if (along < 0.0) {
+        if (joined_start) {
+            discard;
+        }
+        coverage = cap_coverage(input.ends.x, -along, across, half_width);
+    } else if (along > segment_length) {
+        if (joined_end) {
+            if (along_of(pixel, b, next) >= 0.0) {
+                discard;
+            }
+            coverage = join_coverage(input.ends.y, pixel, a, b, next, half_width);
+        } else {
+            coverage = cap_coverage(input.ends.y, along - segment_length, across, half_width);
+        }
+    } else {
+        coverage = half_width + 0.5 - abs(across);
+        let own = distance_to(pixel, a, b);
+        if (joined_start) {
+            let along_prev = along_of(pixel, prev, a);
+            if (along_prev >= 0.0 && along_prev <= length(a - prev) && distance_to(pixel, prev, a) <= own) {
+                discard;
+            }
+        }
+        if (joined_end) {
+            let along_next = along_of(pixel, b, next);
+            if (along_next >= 0.0 && along_next <= length(next - b) && distance_to(pixel, b, next) < own) {
+                discard;
+            }
+        }
+    }
+    coverage = clamp(coverage, 0.0, 1.0);
+    return fragment(LineIn(pixel, vec4<f32>(input.color.rgb, input.color.a * coverage), across, half_width));
 }

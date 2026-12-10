@@ -18,7 +18,7 @@ pub mod ui_layer;
 
 pub use camera_lens::CameraLens;
 pub use light::{Light, LightKind};
-pub use line::{Line, LinePoint, LineSpace};
+pub use line::{Line, LineCap, LineJoin, LinePoint, LineSpace};
 pub use look_at::LookAt;
 pub use material::{Material, TextureSpace};
 pub use mesh::{Mesh, MeshShape, ProfileRing};

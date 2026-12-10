@@ -1,7 +1,8 @@
 //! Thick lines - segments drawn a fixed number of pixels wide whatever their
 //! distance, for views made of lines (a tactical map, say).
 //! Each segment is one GPU instance that the shader widens into a quad on
-//! screen (thick_lines_template.wgsl - drawn with the set's `material`, a
+//! screen - knowing its neighbours, so a polyline's corners are drawn once,
+//! as joins (see `LineInstance`) (thick_lines_template.wgsl - drawn with the set's `material`, a
 //! Lines shader: engine/thick_lines unless it says otherwise), so a big, unchanging set (a terrain's
 //! contours) is uploaded once (`set_static`) and only what moves is sent
 //! every frame (`dynamic`).
@@ -15,20 +16,40 @@ use wgpu::util::DeviceExt;
 
 use crate::scene_manager::node::properties::Material;
 
-/// One segment, in world space - `width` in pixels, `color` RGBA (alpha
-/// blends).
+/// One segment of a polyline, in world space - `width` in pixels, `color`
+/// RGBA (alpha blends).
+///
+/// `prev` and `next` are the points before `start` and after `end`, so the
+/// corner there is drawn as one join with its neighbour, never overlapping
+/// it. `ends` says what's at `start` and at `end`: a `CAP_*` where the line
+/// stops (its `prev` / `next` unused), a `JOIN_*` where it turns a corner.
+/// Only `ends[1]`'s join kind is drawn - the segment ending at a corner
+/// draws it - so any `JOIN_*` marks a joined start.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct LineInstance {
+    pub prev: [f32; 3],
     pub start: [f32; 3],
     pub end: [f32; 3],
+    pub next: [f32; 3],
     pub color: [f32; 4],
     pub width: f32,
+    pub ends: [u32; 2],
 }
 
 impl LineInstance {
-    const ATTRIBUTES: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x4, 3 => Float32];
+    pub const CAP_SQUARE: u32 = 0;
+    pub const CAP_ROUND: u32 = 1;
+    pub const JOIN_MITER: u32 = 2;
+    pub const JOIN_BEVEL: u32 = 3;
+    pub const JOIN_ROUND: u32 = 4;
 
+    const ATTRIBUTES: [wgpu::VertexAttribute; 7] = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32x3, 4 => Float32x4, 5 => Float32, 6 => Uint32x2];
+
+    /// A lone segment, with square ends.
+    pub fn segment(start: [f32; 3], end: [f32; 3], color: [f32; 4], width: f32) -> Self {
+        Self { prev: start, start, end, next: end, color, width, ends: [Self::CAP_SQUARE; 2] }
+    }
 }
 
 /// The segments' vertex layout - one LineInstance per instance.
@@ -186,7 +207,7 @@ impl ThickLines {
             return;
         }
         let moved = |line: &mut LineInstance| {
-            for point in [&mut line.start, &mut line.end] {
+            for point in [&mut line.prev, &mut line.start, &mut line.end, &mut line.next] {
                 *point = (Vector3::from(*point) + shift).into();
             }
         };

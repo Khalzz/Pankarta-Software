@@ -20,7 +20,7 @@ use crate::rendering::sdf_text::{srgb_to_linear, SdfText, TextFrame};
 use crate::rendering::shader_library::Overlay;
 use crate::rendering::shapes_2d::ShapeInstance;
 use crate::rendering::thick_lines::{LineInstance, ThickLines};
-use crate::scene_manager::node::properties::{Line, Shape2D, ShapeKind, Text};
+use crate::scene_manager::node::properties::{Line, LineCap, LineJoin, Shape2D, ShapeKind, Text};
 use crate::ui::color::UiColor;
 
 /// The material all nodes' lines are drawn with (see App::set_up_materials).
@@ -44,7 +44,8 @@ struct Run2D {
 /// One 2D visual, waiting for its turn in the drawing order.
 enum Visual2D<'a> {
     Shape(ShapeInstance),
-    Line(LineInstance),
+    /// A line's segments, in order.
+    Line(Vec<LineInstance>),
     Text { text: &'a Text, frame: TextFrame },
 }
 
@@ -99,6 +100,32 @@ fn warn_if_line_mismatched(node: &str, line: &Line, on_2d_node: bool) {
             eprintln!("Node '{node}': a line made with {made} points is on a {node_kind} node");
         }
     });
+}
+
+/// `line`'s segments as instances - `points` are its points placed (see
+/// `Line::points_2d` / `points_3d`), `place` turns one into an instance's.
+fn line_segments<'a, P: Copy>(line: &'a Line, points: &'a [P], place: impl Fn(P) -> [f32; 3] + 'a, color: [f32; 4]) -> impl Iterator<Item = LineInstance> + 'a {
+    let cap = |cap: LineCap| match cap {
+        LineCap::Square => LineInstance::CAP_SQUARE,
+        LineCap::Round => LineInstance::CAP_ROUND,
+    };
+    let join = move |index: usize| match line.join_of(index).unwrap_or_default() {
+        LineJoin::Miter => LineInstance::JOIN_MITER,
+        LineJoin::Bevel => LineInstance::JOIN_BEVEL,
+        LineJoin::Round => LineInstance::JOIN_ROUND,
+    };
+    line.segments().map(move |segment| {
+        let (start, end) = (place(points[segment.from]), place(points[segment.to]));
+        LineInstance {
+            prev: segment.prev.map_or(start, |index| place(points[index])),
+            start,
+            end,
+            next: segment.next.map_or(end, |index| place(points[index])),
+            color,
+            width: line.width,
+            ends: [segment.prev.map_or(cap(line.start_cap), |_| join(segment.from)), segment.next.map_or(cap(line.end_cap), |_| join(segment.to))],
+        }
+    })
 }
 
 fn new_lines(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, screen_space: bool) -> ThickLines {
@@ -176,26 +203,19 @@ impl App {
                     }
                     if let Some(line) = node.get_property::<Line>() {
                         warn_if_line_mismatched(&node.id, line, true);
-                        let [start, end] = line.points_2d(transform);
+                        let points = line.points_2d(transform);
                         let to_pixels = |point: Vector2<f32>| [point.x * pixels_per_unit, point.y * pixels_per_unit, 0.0];
                         let order = (transform.z_index + line.z_index, node.property_order::<Line>().unwrap_or(0));
-                        visuals_2d.push((order, Visual2D::Line(LineInstance {
-                            start: to_pixels(start),
-                            end: to_pixels(end),
-                            color: line_color(&line.color),
-                            width: line.width,
-                        })));
+                        let color = line_color(&line.color);
+                        let segments = line_segments(line, &points, to_pixels, color).collect();
+                        visuals_2d.push((order, Visual2D::Line(segments)));
                     }
                 } else if let Some(transform) = node.transform_3d() {
                     if let Some(line) = node.get_property::<Line>() {
                         warn_if_line_mismatched(&node.id, line, false);
-                        let [start, end] = line.points_3d(transform);
-                        world_lines[line.on_top as usize].push(LineInstance {
-                            start: start.into(),
-                            end: end.into(),
-                            color: line_color(&line.color),
-                            width: line.width,
-                        });
+                        let points = line.points_3d(transform);
+                        let color = line_color(&line.color);
+                        world_lines[line.on_top as usize].extend(line_segments(line, &points, |point| point.into(), color));
                     }
                     if let Some(text) = node.get_property::<Text>() {
                         let (right, up) = match facing.filter(|_| text.faces_camera) {
@@ -238,10 +258,11 @@ impl App {
                         shapes.push(shape);
                         (Kind2D::Shapes, shapes.len() as u32 - 1..shapes.len() as u32)
                     }
-                    Visual2D::Line(line) => {
+                    Visual2D::Line(segments) => {
                         let lines = visuals.screen_lines.get_or_insert_with(|| new_lines(device, shaders.overlay_layout(Overlay::Lines), true));
-                        lines.dynamic.push(line);
-                        (Kind2D::Lines, lines.dynamic.len() as u32 - 1..lines.dynamic.len() as u32)
+                        let start = lines.dynamic.len() as u32;
+                        lines.dynamic.extend(segments);
+                        (Kind2D::Lines, start..lines.dynamic.len() as u32)
                     }
                     Visual2D::Text { text, frame } => {
                         let renderer = visuals.screen_text.get_or_insert_with(|| new_text(device, config.format, shaders.overlay_layout(Overlay::Text), true));

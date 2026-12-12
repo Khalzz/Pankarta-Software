@@ -24,6 +24,8 @@ The full example is `examples/scenes/loading.rs`. Run it with `cargo run --examp
 - **Preloaded but still loading**, or **not preloaded at all:** the current scene **stays on screen, frozen** (still drawn, but not updated, no physics, no clicks) until the new scene is loaded. Then it switches.
 - **The very first scene** (nothing is open yet): the window stays black until it's ready.
 
+However it opens, a scene runs one update before it's first drawn, so it never shows as its factory left it.
+
 There is only ever **one active scene**. A preloaded scene just waits: it isn't drawn or updated, its behaviours don't run, and it has nothing on the GPU or in physics until it opens.
 
 ---
@@ -174,3 +176,18 @@ Their `app.scene_manager.active` name is `"(unnamed)"`.
 - `scene_loading`, run with a temporary auto-click version, went through: splash → menu (preloaded, instant) → loading scene (`open(..)`, progress bar to 100%) → hangar → Esc-style `open_scene("menu")` (freeze, then menu) → the loading scene again.
 
 Not tested by hand: real mouse clicks on the menu buttons, and resizing the window while a scene is preloading.
+
+---
+
+## 7. Still to do: the stall the first time a scene is drawn
+
+A preload covers files only (models, textures, collision meshes). Shader pipelines are built on the main thread, the first time something needs them - so the first frame of a scene that brings new shaders is a long one, and the screen before it stays up until it's done. Once built they're kept, so it happens once per run.
+
+Measured in Project-Skies on DirectX 12: each scene pipeline takes about 235 ms, and entering its flight scene from the menu takes about 3.3 s, over a dozen of them.
+
+To take up, in this order:
+
+1. **Try DXC as the DirectX 12 shader compiler.** wgpu's default (FXC) is known to be slow; DXC should shorten every build - not measured here. It may mean shipping `dxcompiler.dll` with a game.
+2. **Build a scene's pipelines while it preloads**, so `is_ready` means ready to draw and a loading scene covers the wait. Harder: which pipelines are needed comes from the materials placed on the scene's nodes, some of them only after its first update.
+
+To see where the time goes: `PANKARTA_LOG=debug` writes out each of the first 5 frames after a switch, with every section over 1 ms (shader builds and pipelines by name).

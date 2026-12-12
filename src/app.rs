@@ -215,6 +215,7 @@ impl App {
     /// buffer and the sky's sun disc from the active scene's sun.
     fn update_lighting(&mut self, camera_position: Vector3<f32>) {
         if self.renderer.environment() != &self.renderer.prepared_from && !self.scene_manager.is_switching() {
+            let _timed = crate::tooling::profile::scope("build environment (sky)");
             let environment = self.renderer.environment().clone();
             self.renderer.prepared_environment = self.renderer.prepare_environment(environment.clone());
             self.renderer.prepared_from = environment;
@@ -785,116 +786,121 @@ impl App {
                 break
             }
 
+            // For the trace of the frames after a switch.
+            let mut updated = false;
+            // A scene that opens here runs its first update before it's first
+            // drawn, like any other: drawn without one it shows as its factory
+            // left it, with the last scene's sky.
             if self.scene_manager.requested.is_some() {
                 SceneManager::apply_open(&mut self);
-            } else {
-                SceneManager::update_loads(&mut self);
-
-                // The UI bounds overlay (no key - set Ui::debug_bounds) -
-                // rebuilt every frame while it's on, since it has to track
-                // wherever nodes actually are right now.
-                if self.ui.debug_bounds {
-                    self.ui.has_changed = true;
-                }
-
-                // Tick the active scene - taken out of its slot first so there's no
-                // conflicting borrow with the &mut self it needs, put back once done.
-                // Its nodes tick right alongside it, in the same taken-out window:
-                // the physics steps due (each after every fixed_update), then
-                // every update.
-                // While another scene is being opened, the active one is
-                // frozen: still drawn, not updated.
-                let ticked = if self.scene_manager.is_switching() { None } else { self.scene_manager.active_scene.take() };
-                if let Some(mut scene) = ticked {
-                    // The floating origin first, so the whole frame sees
-                    // the world in the same place.
-                    self.origin.begin_frame();
-                    self.update_origin(&mut scene, true);
-                    {
-                        let _timed = crate::tooling::profile::scope("physics + fixed updates");
-                        self.run_physics(&mut scene);
-                    }
-
-                    let mut ctx = FrameContext {
-                        app_state: &mut app_state,
-                        event_pump: &mut event_pump,
-                    };
-                    let updating = crate::tooling::profile::scope("updates");
-                    scene.run_update(&mut self, &mut ctx);
-
-                    let mut changes = SceneChanges::default();
-                    scene.content.nodes.update(&mut scene.cameras, &mut self, &mut changes);
-                    // What the behaviors spawned and despawned, now they've all run.
-                    scene.apply_changes(&mut self, changes);
-                    // Teleports they asked for, before anything's drawn.
-                    if self.origin.has_pending() {
-                        self.update_origin(&mut scene, false);
-                    }
-                    drop(updating);
-                    // The physics gizmos that are on - after the behaviors,
-                    // which may have moved a body.
-                    self.physics.draw_gizmos();
-
-                    // The animation's turn, after the behaviors - then the
-                    // hierarchy (children onto their parents, LookAt nodes
-                    // turned), and from that every renderer instance and
-                    // camera node's camera.
-                    {
-                        let _timed = crate::tooling::profile::scope("late update + hierarchy");
-                        scene.run_late_update(&mut self, &mut ctx);
-                        scene.content.nodes.resolve_hierarchy();
-                    }
-                    let started = std::time::Instant::now();
-                    scene.sync_render_instances(&mut self);
-                    self.renderer.frame_log.cpu.sync_instances += started.elapsed();
-                    scene.sync_cameras();
-                    {
-                        let _timed = crate::tooling::profile::scope("after cameras");
-                        scene.run_after_cameras(&mut self);
-                    }
-
-                    self.scene_manager.active_scene = Some(scene);
-                }
-
-                // Sounds that got to an `at`, or played to their end, this frame.
-                for callback in self.audio.take_due() {
-                    callback(&mut self);
-                }
-
-
-                let camera_position = self.scene_manager.cameras().map(|c| c.active().camera.position().coords).unwrap_or_else(Vector3::zeros);
-                let started = std::time::Instant::now();
-                self.write_instance_buffers(camera_position);
-                self.renderer.frame_log.cpu.instance_buffers += started.elapsed();
-                {
-                    let _timed = crate::tooling::profile::scope("lighting");
-                    self.update_lighting(camera_position);
-                }
-
-                if let Some(cameras) = self.scene_manager.cameras() {
-                    self.renderer.camera_resources.update_buffer(&self.renderer.queue, cameras.active());
-                }
-                let started = std::time::Instant::now();
-                self.update_particles();
-                self.renderer.frame_log.cpu.particles += started.elapsed();
-                // A game shader's file saved: built again (see ShaderLibrary::watch).
-                let watching = crate::tooling::profile::scope("shader watch");
-                // (The depth's near/far buffer isn't written here: it's made
-                // with those values, and they never change.)
-                self.renderer.shaders.watch();
-                drop(watching);
-
-                // TEMP: debug_text! messages have nowhere on-screen to render yet
-                // - dump to stdout for now so debug_text! is actually visible somewhere.
-                let messages = crate::tooling::debug_console::drain_messages();
-                if crate::tooling::debug_console::is_console_visible() {
-                    for message in messages {
-                        println!("{message}");
-                    }
-                }
-
-                self.run_debug_ui();
             }
+            SceneManager::update_loads(&mut self);
+
+            // The UI bounds overlay (no key - set Ui::debug_bounds) -
+            // rebuilt every frame while it's on, since it has to track
+            // wherever nodes actually are right now.
+            if self.ui.debug_bounds {
+                self.ui.has_changed = true;
+            }
+
+            // Tick the active scene - taken out of its slot first so there's no
+            // conflicting borrow with the &mut self it needs, put back once done.
+            // Its nodes tick right alongside it, in the same taken-out window:
+            // the physics steps due (each after every fixed_update), then
+            // every update.
+            // While another scene is being opened, the active one is
+            // frozen: still drawn, not updated.
+            let ticked = if self.scene_manager.is_switching() { None } else { self.scene_manager.active_scene.take() };
+            if let Some(mut scene) = ticked {
+                // The floating origin first, so the whole frame sees
+                // the world in the same place.
+                self.origin.begin_frame();
+                self.update_origin(&mut scene, true);
+                {
+                    let _timed = crate::tooling::profile::scope("physics + fixed updates");
+                    self.run_physics(&mut scene);
+                }
+
+                let mut ctx = FrameContext {
+                    app_state: &mut app_state,
+                    event_pump: &mut event_pump,
+                };
+                let updating = crate::tooling::profile::scope("updates");
+                scene.run_update(&mut self, &mut ctx);
+
+                let mut changes = SceneChanges::default();
+                scene.content.nodes.update(&mut scene.cameras, &mut self, &mut changes);
+                // What the behaviors spawned and despawned, now they've all run.
+                scene.apply_changes(&mut self, changes);
+                // Teleports they asked for, before anything's drawn.
+                if self.origin.has_pending() {
+                    self.update_origin(&mut scene, false);
+                }
+                drop(updating);
+                // The physics gizmos that are on - after the behaviors,
+                // which may have moved a body.
+                self.physics.draw_gizmos();
+
+                // The animation's turn, after the behaviors - then the
+                // hierarchy (children onto their parents, LookAt nodes
+                // turned), and from that every renderer instance and
+                // camera node's camera.
+                {
+                    let _timed = crate::tooling::profile::scope("late update + hierarchy");
+                    scene.run_late_update(&mut self, &mut ctx);
+                    scene.content.nodes.resolve_hierarchy();
+                }
+                let started = std::time::Instant::now();
+                scene.sync_render_instances(&mut self);
+                self.renderer.frame_log.cpu.sync_instances += started.elapsed();
+                scene.sync_cameras();
+                {
+                    let _timed = crate::tooling::profile::scope("after cameras");
+                    scene.run_after_cameras(&mut self);
+                }
+
+                self.scene_manager.active_scene = Some(scene);
+                updated = true;
+            }
+
+            // Sounds that got to an `at`, or played to their end, this frame.
+            for callback in self.audio.take_due() {
+                callback(&mut self);
+            }
+
+
+            let camera_position = self.scene_manager.cameras().map(|c| c.active().camera.position().coords).unwrap_or_else(Vector3::zeros);
+            let started = std::time::Instant::now();
+            self.write_instance_buffers(camera_position);
+            self.renderer.frame_log.cpu.instance_buffers += started.elapsed();
+            {
+                let _timed = crate::tooling::profile::scope("lighting");
+                self.update_lighting(camera_position);
+            }
+
+            if let Some(cameras) = self.scene_manager.cameras() {
+                self.renderer.camera_resources.update_buffer(&self.renderer.queue, cameras.active());
+            }
+            let started = std::time::Instant::now();
+            self.update_particles();
+            self.renderer.frame_log.cpu.particles += started.elapsed();
+            // A game shader's file saved: built again (see ShaderLibrary::watch).
+            let watching = crate::tooling::profile::scope("shader watch");
+            // (The depth's near/far buffer isn't written here: it's made
+            // with those values, and they never change.)
+            self.renderer.shaders.watch();
+            drop(watching);
+
+            // TEMP: debug_text! messages have nowhere on-screen to render yet
+            // - dump to stdout for now so debug_text! is actually visible somewhere.
+            let messages = crate::tooling::debug_console::drain_messages();
+            if crate::tooling::debug_console::is_console_visible() {
+                for message in messages {
+                    println!("{message}");
+                }
+            }
+
+            self.run_debug_ui();
 
             let rendered = self.render();
             // This frame's gizmos are drawn (or the frame couldn't be) - the
@@ -914,6 +920,7 @@ impl App {
                 Err(e) => eprintln!("Error: {}", e),
             }
             self.renderer.frame_log.end_frame();
+            crate::tooling::profile::trace_frame_end(updated);
         }
     }
 

@@ -780,8 +780,14 @@ impl App {
         let mut target: Option<wgpu::TextureView> = None;
         let mut missing = Vec::new();
         let preparing = crate::tooling::profile::scope("rec materials + draw list");
-        let fullscreen_ready = self.place_materials(plan);
-        self.update_draw_list(plan);
+        let fullscreen_ready = {
+            let _timed = crate::tooling::profile::scope("place materials");
+            self.place_materials(plan)
+        };
+        {
+            let _timed = crate::tooling::profile::scope("draw list");
+            self.update_draw_list(plan);
+        }
         drop(preparing);
         let culling = crate::tooling::profile::scope("rec culling");
         // What the camera sees of every model, for the scene passes' draws

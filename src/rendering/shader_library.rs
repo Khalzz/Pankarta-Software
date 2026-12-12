@@ -740,6 +740,7 @@ impl ShaderLibrary {
         let blend = blend_state(key.blend);
         let format = self.color_format;
         let device = self.device.clone();
+        let _timed = crate::tooling::profile::named_scope(|| format!("fullscreen pipeline \"{name}\""));
         let pipeline = caught(&device, || device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some(name),
             layout: Some(&layout),
@@ -1093,6 +1094,7 @@ impl ShaderLibrary {
     /// can't be.
     fn ensure_built(&mut self, name: &str) -> Result<&ShaderSettings, String> {
         if !self.built.contains_key(name) {
+            let _timed = crate::tooling::profile::named_scope(|| format!("shader build \"{name}\""));
             let built = self.build(name).map_err(|problem| Failure { problem, watch: self.watch_of(name) });
             self.built.insert(name.to_owned(), built);
         }
@@ -1241,6 +1243,7 @@ impl ShaderLibrary {
                 if depth_tested && !overlay.can_be_depth_tested() {
                     continue;
                 }
+                let _timed = crate::tooling::profile::named_scope(|| format!("overlay pipeline \"{name}\""));
                 let pipeline = caught(&device, || self.make_overlay_pipeline(name, &module, &group0.layout, overlay, blend, depth_tested)).map_err(|error| format!("the GPU refused its pipeline: {error}"))?;
                 overlays.insert((overlay, depth_tested), pipeline);
             }
@@ -1363,6 +1366,7 @@ impl ShaderLibrary {
         let layout = shader.group0.as_ref().and_then(|group0| group0.pipeline_layout.as_ref()).unwrap_or(&self.layout).clone();
         let mut made = Vec::new();
         for key in missing {
+            let _timed = crate::tooling::profile::named_scope(|| format!("pipeline \"{name}\""));
             let pipeline = caught(&self.device, || self.make_pipeline(name, &module, &layout, key)).map_err(|error| format!("the GPU refused its pipeline: {error}"));
             match pipeline {
                 Ok(pipeline) => made.push((key, pipeline)),
@@ -1375,6 +1379,7 @@ impl ShaderLibrary {
         }
         // Its shadow - drawn by its own vertex code, so it moves with it. One
         // the GPU won't take casts its plain shape instead (said once).
+        let _timed = crate::tooling::profile::named_scope(|| format!("shadow pipeline \"{name}\""));
         let shadow = if shadow_missing {
             match caught(&self.device, || create_shadow_pipeline(&self.device, name, &layout, &module, None)) {
                 Ok(pipeline) => Some(pipeline),

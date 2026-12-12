@@ -145,6 +145,7 @@ impl SceneManager {
         app.assets.images.keep_only(&keep.images);
         app.assets.textures.keep_only(&keep.textures);
 
+        crate::tooling::profile::trace_switch(&app.scene_manager.active);
         load.settings.apply(app);
         Self::start_scene(app, load.scene, loaded);
     }
@@ -162,8 +163,14 @@ impl SceneManager {
             app.renderer.prepared_from = environment;
         }
         app.assets.collision_meshes.adopt(loaded.collision_meshes);
-        scene.finish_loading(app);
-        scene.run_on_spawn(app);
+        {
+            let _timed = crate::tooling::profile::scope("finish loading (models on the GPU, bodies)");
+            scene.finish_loading(app);
+        }
+        {
+            let _timed = crate::tooling::profile::scope("on_spawn");
+            scene.run_on_spawn(app);
+        }
         println!("[load {}] starting the scene: {:.0} ms", app.scene_manager.active, started.elapsed().as_secs_f64() * 1000.0);
 
         scene.ensure_camera(app);

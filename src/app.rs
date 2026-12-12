@@ -367,6 +367,10 @@ impl App {
         self.renderer.frame_log.add_gpu_steps(steps);
         self.renderer.gpu_timer.mark(&mut encoder, || "start".to_owned());
         {
+            let _timed = crate::tooling::profile::scope("instance upload");
+            self.upload_instances(&mut encoder);
+        }
+        {
             let _timed = crate::tooling::profile::scope("record passes");
             self.render_scene_passes(&mut encoder, &output.texture, &view);
         }
@@ -380,6 +384,7 @@ impl App {
         let submitting = crate::tooling::profile::scope("submit");
         self.renderer.queue.submit(std::iter::once(encoder.finish()));
         drop(submitting);
+        self.renderer.instance_belt.recall();
         if marked {
             self.renderer.gpu_timer.after_submit_marks();
         }
@@ -1015,6 +1020,18 @@ impl App {
         }
     }
 
+    /// This frame's instance data into the models' buffers, ahead of
+    /// everything that reads it.
+    fn upload_instances(&mut self, encoder: &mut wgpu::CommandEncoder) {
+        let renderer = &mut self.renderer;
+        for (buffer, raws) in renderer.instance_uploads.drain(..) {
+            let bytes: &[u8] = bytemuck::cast_slice(&raws);
+            let Some(size) = wgpu::BufferSize::new(bytes.len() as u64) else { continue };
+            renderer.instance_belt.write_buffer(encoder, &buffer, 0, size, &renderer.device).copy_from_slice(bytes);
+        }
+        renderer.instance_belt.finish();
+    }
+
     /// Every model's instance buffer from its nodes' poses - grouped by
     /// model, each model's sorted by material, so every material draws one
     /// run of them (ModelDataInstance::material_ranges). Within a material,
@@ -1047,6 +1064,9 @@ impl App {
         // Every drawn model's meshes' places on it, which an animation moves
         // while its nodes stay where they are.
         let last_meshes = std::mem::take(&mut self.renderer.shadows.meshes);
+        // A frame that wasn't drawn left its own.
+        self.renderer.instance_uploads.clear();
+        let hashing = crate::tooling::profile::scope("inst hash meshes");
         let meshes: HashMap<String, Held<u64>> = self.assets.models.drawn.iter()
             .filter(|(_, model)| model.instance_count > 0)
             .map(|(model_ref, model)| {
@@ -1063,6 +1083,8 @@ impl App {
                 (model_ref.clone(), Held::next(last_meshes.get(model_ref), hasher.finish(), now))
             })
             .collect();
+        drop(hashing);
+        let gathering = crate::tooling::profile::scope("inst gather");
         // Which still casters there are, where, drawn with what - summed, so
         // it doesn't matter which order they come in.
         let mut still_casters = 0u64;
@@ -1129,6 +1151,8 @@ impl App {
         self.renderer.shadows.poses = poses;
         self.renderer.shadows.meshes = meshes;
 
+        drop(gathering);
+        let _grouping = crate::tooling::profile::scope("inst runs");
         for (model_ref, model) in self.assets.models.drawn.iter_mut() {
             model.material_ranges.clear();
             model.shadow_runs.clear();
@@ -1171,7 +1195,7 @@ impl App {
             }
             let raws: Vec<InstanceRaw> = instances.iter().map(|placed| placed.raw).collect();
             if !raws.is_empty() {
-                self.renderer.queue.write_buffer(&model.instance_buffer, 0, bytemuck::cast_slice(&raws));
+                self.renderer.instance_uploads.push((model.instance_buffer.clone(), raws));
             }
         }
         self.renderer.shadows.still_casters = still_casters;

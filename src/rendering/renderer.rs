@@ -78,6 +78,12 @@ pub struct Renderer {
   pub(crate) draw_list: Option<crate::rendering::render_pipeline::draw_list::DrawList>,
   /// Frustum culling for the scene passes - see render_pipeline::culling.
   pub(crate) culling: crate::rendering::render_pipeline::culling::Culling,
+  /// This frame's instance data, per model buffer, uploaded through
+  /// `instance_belt` at the start of the frame's commands (see App::render).
+  pub(crate) instance_uploads: Vec<(wgpu::Buffer, Vec<crate::rendering::instance_management::InstanceRaw>)>,
+  /// Staging memory for those uploads, used again every frame - a
+  /// `queue.write_buffer` per model makes a new staging buffer each time.
+  pub(crate) instance_belt: wgpu::util::StagingBelt,
   /// Some passes' GPU times, for the engine log - see tooling::gpu_timer.
   pub(crate) gpu_timer: crate::tooling::gpu_timer::GpuTimer,
   /// 2D nodes' shapes, refilled each frame (see App::prepare_node_visuals).
@@ -304,6 +310,8 @@ impl Renderer {
       material_setup: 0,
       draw_list: None,
       culling,
+      instance_uploads: Vec::new(),
+      instance_belt: wgpu::util::StagingBelt::new(64 * 1024),
       gpu_timer,
       frame_log: Default::default(),
       shapes_2d,

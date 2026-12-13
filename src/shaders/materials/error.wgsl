@@ -12,6 +12,11 @@ struct CameraUniform {
 
 struct Transform {
     model_matrix: mat4x4<f32>,
+    bounds_min: vec4<f32>,
+    emissive: vec4<f32>,
+    // Its entry in its model's pose buffer (x), and how many entries one
+    // pose has (y) - see `part_matrix`.
+    part: vec4<u32>,
 };
 
 struct Light {
@@ -44,7 +49,12 @@ struct InstanceInput {
     @location(9) normal_matrix_0: vec3<f32>,
     @location(10) normal_matrix_1: vec3<f32>,
     @location(11) normal_matrix_2: vec3<f32>,
+
+    // Which of its model's poses it's drawn in (see `part_matrix`).
+    @location(13) pose: f32,
 };
+
+//#part_poses
 
 @vertex
 fn vs_main(model: VertexInput, instance: InstanceInput) -> @builtin(position) vec4<f32> {
@@ -54,7 +64,7 @@ fn vs_main(model: VertexInput, instance: InstanceInput) -> @builtin(position) ve
         instance.model_matrix_2,
         instance.model_matrix_3,
     );
-    return camera.view_proj * model_matrix * transform.model_matrix * vec4<f32>(model.position, 1.0);
+    return camera.view_proj * model_matrix * part_matrix(instance.pose) * vec4<f32>(model.position, 1.0);
 }
 
 @fragment

@@ -542,6 +542,7 @@ Run any example with `cargo run --example <name>`:
 | `water` | A game-side shader and render pass, buoyancy |
 | `far_from_origin` | The floating origin for huge worlds |
 | `scene_loading` | A splash screen, a menu and a loading screen as ordinary scenes |
+| `triangle` | One textured triangle, spinning - run it with `-- dx12`, `-- vulkan` or `-- opengl` to compare backends |
 
 In-depth docs, in [docs/](docs/):
 
@@ -554,4 +555,4 @@ In-depth docs, in [docs/](docs/):
 - [animation_tracks.md](docs/animation_tracks.md): animation
 - [engine_log.md](docs/engine_log.md): the engine's log (`PANKARTA_LOG`), and what its shadow and material counts mean
 - [shadow_quality.md](docs/shadow_quality.md): why shadow edges look stepped, and how to set `Shadows` (texel size, `softness`, `blur`)
-- [graphics_backend.md](docs/graphics_backend.md): why `Auto` picks DirectX 12 on Windows (Vulkan shows old frames there)
+- [graphics_backend.md](docs/graphics_backend.md): why `Auto` picks DirectX 12 on Windows (Vulkan shows old frames there), and what changed so OpenGL runs

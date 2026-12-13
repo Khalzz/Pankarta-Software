@@ -4,12 +4,14 @@
 
 use std::borrow::Cow;
 use std::collections::HashSet;
+use std::hash::Hasher;
 
 
 use crate::app::App;
 use crate::asset_manager::models::{self, DoubleSidedMeshes, ModelSource};
-use crate::rendering::instance_management::{create_instance_buffer, instance_capacity, InstanceData, InstanceRaw, ModelDataInstance};
+use crate::rendering::instance_management::{create_instance_buffer, instance_capacity, InstanceData, InstanceRaw, MeshMaterials, ModelDataInstance};
 use crate::rendering::models::model::object_name as loaded_object_name;
+use crate::rendering::render_pipeline::shadow_renderer::hash_floats;
 use crate::rendering::shader_library::STANDARD;
 
 use super::node::properties::{Material, Mesh, Model, Transform3D};
@@ -38,6 +40,13 @@ impl Draw<'_> {
 
     pub(crate) fn material_key(&self) -> String {
         self.material.as_ref().map_or_else(|| STANDARD.to_owned(), |material| material.key(&self.id))
+    }
+
+    /// Its meshes' own material instances (see `Material::meshes`), sorted
+    /// by mesh name.
+    pub(crate) fn mesh_material_keys(&self) -> Vec<(String, String)> {
+        let Some(material) = &self.material else { return Vec::new() };
+        material.meshes.iter().map(|(mesh, mesh_material)| (mesh.clone(), mesh_material.mesh_key(&self.id, mesh))).collect()
     }
 }
 
@@ -124,6 +133,7 @@ fn unregister_instance(scene: &mut Scene, app: &mut App, instance_id: &str) {
     forget_instance(scene, &removed.node, instance_id);
     if let Some(model) = app.assets.models.drawn.get_mut(&removed.model_ref) {
         model.instance_count = model.instance_count.saturating_sub(1);
+        model.release_pose_slot(instance_id);
     }
 }
 
@@ -167,13 +177,23 @@ fn read_file_meshes(node: &mut Node, app: &App) {
 }
 
 /// Every model whose file meshes a behaviour changed (see Model::mesh_mut):
-/// those meshes onto the node's own copy of the file - where they sit, and
-/// whether they're drawn.
+/// those meshes - where they sit, and whether they're drawn - into the
+/// node's pose in its file's shared copy (see docs/instanced_parts.md), or
+/// onto its own copy of the file.
 fn apply_file_meshes(scene: &Scene, app: &mut App) {
     let queue = &app.renderer.queue;
+    let device = &app.renderer.device;
     let drawn = &mut app.assets.models.drawn;
+    let now = std::time::Instant::now();
     for node in scene.content.nodes.iter() {
         let Some(model) = node.get_property::<Model>() else { continue };
+        if model.has_own_pose() {
+            // Its file's instance is under the node's own id (see model_draws).
+            let Some(instance) = scene.content.renderizable_instances.get(&node.id) else { continue };
+            let Some(shared) = drawn.get_mut(&instance.model_ref) else { continue };
+            write_own_pose(shared, &node.id, model, device, queue, now);
+            continue;
+        }
         let Some(key) = model.own_copy_key(&node.id) else { continue };
         let Some(copy) = drawn.get_mut(&key) else { continue };
         for (mesh_key, mesh) in copy.model.mesh_lists.values_mut().flat_map(|meshes| meshes.iter_mut()) {
@@ -181,6 +201,39 @@ fn apply_file_meshes(scene: &Scene, app: &mut App) {
             mesh.change_transform(queue, own.transform);
             mesh.visible = own.visible;
         }
+    }
+}
+
+/// Node `node`'s meshes (`model`'s) into its pose in `shared`, its file's
+/// copy - written only when they've changed. A hidden one is shrunk to
+/// nothing: its triangles all land on one point.
+fn write_own_pose(shared: &mut ModelDataInstance, node: &str, model: &Model, device: &wgpu::Device, queue: &wgpu::Queue, now: std::time::Instant) {
+    let part_count = shared.model.part_count as usize;
+    let mut matrices = vec![[[0.0f32; 4]; 4]; part_count];
+    for (mesh_key, mesh) in shared.model.mesh_lists.values().flat_map(|meshes| meshes.iter()) {
+        let Some(entry) = matrices.get_mut(mesh.part.index as usize) else { continue };
+        *entry = match model.mesh(loaded_object_name(mesh_key)) {
+            Some(own) if own.visible => own.transform.matrix().into(),
+            Some(_) => [[0.0; 4]; 4],
+            None => mesh.transform.matrix().into(),
+        };
+    }
+    let pose = shared.pose_slot(node).pose;
+    if shared.model.ensure_poses(device, queue, pose + 1) {
+        // Its meshes' bind groups are new: drawn again from them (see
+        // ModelDataInstance::stamp) - and every pose written again.
+        shared.stamp = ModelDataInstance::new_stamp();
+        for slot in shared.pose_slots.values_mut() {
+            slot.written.clear();
+        }
+    }
+    let Some(slot) = shared.pose_slots.get_mut(node) else { return };
+    if slot.written != matrices {
+        let mut hasher = rustc_hash::FxHasher::default();
+        hash_floats(bytemuck::cast_slice(&matrices), &mut hasher);
+        slot.held.update(hasher.finish(), now);
+        shared.model.write_pose(queue, pose, &matrices);
+        slot.written = matrices;
     }
 }
 
@@ -221,6 +274,10 @@ pub(crate) fn sync_instances(scene: &mut Scene, app: &mut App) {
                         let key = draw.material_key();
                         if instance.material != key {
                             instance.material = key;
+                        }
+                        let meshes = draw.mesh_material_keys();
+                        if *instance.mesh_materials != *meshes {
+                            instance.mesh_materials = MeshMaterials::from(meshes);
                         }
                         let model_ref = draw.model_ref();
                         if instance.model_ref != model_ref {
@@ -269,6 +326,7 @@ impl Pending {
                 model_ref: draw.model_ref(),
                 node: node.to_owned(),
                 material: draw.material_key(),
+                mesh_materials: MeshMaterials::from(draw.mesh_material_keys()),
                 casts_shadows: draw.casts_shadows,
                 receives_shadows: draw.receives_shadows,
             },
@@ -297,16 +355,8 @@ fn register_instance(scene: &mut Scene, app: &mut App, pending: Pending) -> Resu
         if variant.is_some() {
             hide_meshes(scene, &node, &mut model);
         }
-        app.assets.models.drawn.insert(model_ref.clone(), ModelDataInstance {
-            model,
-            instance_buffer: create_instance_buffer(&[], 1, &app.renderer.device, camera_position),
-            instance_count: 0,
-            material_ranges: Vec::new(),
-            shadow_runs: Vec::new(),
-            mesh_materials: Default::default(),
-            stamp: ModelDataInstance::new_stamp(),
-            shown_meshes: 0,
-        });
+        let instance_buffer = create_instance_buffer(&[], 1, &app.renderer.device, camera_position);
+        app.assets.models.drawn.insert(model_ref.clone(), ModelDataInstance::new(model, instance_buffer));
     }
 
     // Put again in its own place (its node registered twice): not another one.
@@ -324,8 +374,8 @@ fn register_instance(scene: &mut Scene, app: &mut App, pending: Pending) -> Resu
     // Read as a new entry, as when it was rebuilt for every instance (see
     // ModelDataInstance::stamp) - the next frame works its runs out again.
     model.material_ranges.clear();
+    model.run_meshes.clear();
     model.shadow_runs.clear();
-    model.mesh_materials.clear();
     model.shown_meshes = 0;
     model.stamp = ModelDataInstance::new_stamp();
 
@@ -369,6 +419,22 @@ mod tests {
         model.part_mut("gone").unwrap().visible = false;
         let ids: Vec<String> = model_draws("jet", &model).into_iter().map(|draw| draw.id).collect();
         assert_eq!(ids, vec!["jet".to_owned(), "jet#pod".to_owned()]);
+    }
+
+    #[test]
+    fn mesh_materials_are_each_instances_own() {
+        let jet = |lit: f32| Model::file("models/f16.glb")
+            .material(Material::shader("paint"))
+            .part_material("lamps", Material::shader("lamp").param("lit", lit))
+            .part_material("canopy", Material::shader("glass"));
+        let keys = |id: &str, model: &Model| model_draws(id, model)[0].mesh_material_keys();
+        // Sorted by mesh name; one with values of its own is its node's.
+        assert_eq!(keys("a", &jet(1.0)), vec![
+            ("canopy".to_owned(), "glass".to_owned()),
+            ("lamps".to_owned(), "lamp@a/lamps".to_owned()),
+        ]);
+        assert_ne!(keys("a", &jet(1.0)), keys("b", &jet(1.0)));
+        assert_eq!(model_draws("plain", &Model::file("models/f16.glb"))[0].mesh_material_keys(), vec![]);
     }
 
     #[test]

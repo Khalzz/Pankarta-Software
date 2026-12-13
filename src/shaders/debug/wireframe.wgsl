@@ -11,6 +11,11 @@ struct CameraUniform {
 
 struct Transform {
     model_matrix: mat4x4<f32>,
+    bounds_min: vec4<f32>,
+    emissive: vec4<f32>,
+    // Its entry in its model's pose buffer (x), and how many entries one
+    // pose has (y) - see `part_matrix`.
+    part: vec4<u32>,
 };
 
 // A model's vertices, as plain numbers - ModelVertex: position (3),
@@ -37,7 +42,12 @@ struct InstanceInput {
     @location(6) model_matrix_1: vec4<f32>,
     @location(7) model_matrix_2: vec4<f32>,
     @location(8) model_matrix_3: vec4<f32>,
+
+    // Which of its model's poses it's drawn in (see `part_matrix`).
+    @location(13) pose: f32,
 };
+
+//#part_poses
 
 @vertex
 fn vs_main(@builtin(vertex_index) number: u32, instance: InstanceInput) -> @builtin(position) vec4<f32> {
@@ -48,7 +58,7 @@ fn vs_main(@builtin(vertex_index) number: u32, instance: InstanceInput) -> @buil
     let position = vec3<f32>(vertices[vertex], vertices[vertex + 1u], vertices[vertex + 2u]);
 
     let model_matrix = mat4x4<f32>(instance.model_matrix_0, instance.model_matrix_1, instance.model_matrix_2, instance.model_matrix_3);
-    var clip = camera.view_proj * model_matrix * transform.model_matrix * vec4<f32>(position, 1.0);
+    var clip = camera.view_proj * model_matrix * part_matrix(instance.pose) * vec4<f32>(position, 1.0);
     // A hair nearer than the surface it lies on (reversed-Z: nearer is
     // greater), so the surface doesn't hide it.
     clip.z = clip.z * 1.0005;

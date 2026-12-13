@@ -33,6 +33,49 @@ With `PANKARTA_LOG=debug`, the engine log also gives the GPU time of the culling
 
 Same machine, release build, the benchmark above.
 
+### Instanced models with moving parts (2026-12-13)
+
+A model file's meshes are drawn once for every node using it, even when the nodes move, hide or recolour their meshes differently (see [instanced_parts.md](instanced_parts.md)). Before, each such node had its own copy of the model, drawn on its own.
+
+**Project Skies' play scene**, 1920x1080, DX12, vsync off. Both builds are the same game code (a snapshot of the working copy), so only the engine differs. Medians of three alternating runs each:
+
+| | Before | After |
+|---|---|---|
+| Opaque pass | 31 models, 690 draws | 10 models, 169 draws |
+| Recording the opaque pass (CPU) | 0.145 ms | 0.066 ms |
+| CPU frame | 1.65–1.99 ms | 1.50–1.56 ms |
+| fps | 580–610 | 645–672 |
+| Shadow pass (GPU) | 0.41 ms | 0.41 ms |
+| Opaque pass (GPU) | 0.18 ms | 0.18 ms |
+
+The GPU does the same work: reading each part's place from the pose buffer instead of a uniform costs nothing measurable.
+
+**The benchmark** (no models with moving parts, so this checks for costs, not savings). Two alternating runs each:
+
+| | Before | After |
+|---|---|---|
+| Steady frame, whole grid | 3.10–3.13 ms | 3.12–3.14 ms |
+| Steady frame, close-up | 3.01–3.05 ms | 3.03–3.06 ms |
+| Spawning 2000 models | 13.8–14.0 ms | 14.1–14.3 ms |
+| inst gather | 0.41–0.42 ms | 0.42–0.43 ms |
+| inst runs | 0.067 ms | 0.077 ms |
+
+Two costs were found by measuring and fixed before these numbers:
+
+- **Looking up every instance's pose** (`inst gather` went from 0.42 ms to 0.49 ms with 4000 instances): only models that have any instance in a pose of its own are looked in now.
+- **Shadows on the GPU doubled** in Project Skies (0.41 ms to 0.85 ms): the jets, now one model, were one shadow run, and its sphere around jets kilometres apart put every jet into every cascade. A shadow run of up to 16 instances is now split into one per instance, as each was with its own copy. A bigger one stays whole. (Splitting those too, after sorting them by position, cost 0.55 ms a frame in the benchmark's sort.)
+
+### Shadow cascades (2026-12-13)
+
+Measured in Project Skies' play scene (1920x1080, vsync off), not the benchmark. Each shadow cascade's view from the sun was its own uniform buffer, written with its own `queue.write_buffer` every frame. Its matrix is camera-relative, so it changes on every frame the camera moves and can't be skipped. Now all cascades share one buffer, each at its own aligned offset (`SunViews` in shadow_renderer.rs), written once a frame:
+
+| | Before | After |
+|---|---|---|
+| lighting: shadow cascades | 0.038 ms | 0.013 ms |
+| lighting (all of it) | 0.047 ms | 0.023 ms |
+
+The lighting section now has sub-sections in the profiler: finding the sun (0.000 ms), the shadow cascades, and writing the light buffers (0.009 ms, two writes).
+
 ### Instances and the particle pass (2026-12-10)
 
 `sync_instances` checking every instance for every node, adding an instance rebuilding its model's whole buffer, and the particle update pass running over the whole pool:

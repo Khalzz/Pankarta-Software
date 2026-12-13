@@ -14,10 +14,21 @@ use crate::rendering::frame::{FramePlan, FrameStep};
 use crate::rendering::instance_management::InstanceRaw;
 use crate::rendering::models::textures::Texture;
 use crate::rendering::render_pipeline::culling::{ArgList, ModelCull, CULL_FROM};
-use crate::rendering::render_pipeline::render_pass::{material_runs, mesh_base_name};
+use crate::rendering::render_pipeline::render_pass::{material_runs, run_mesh_material};
 use crate::rendering::shader_library::{Blend, Cull, PipelineKey, Placement};
 
 const INSTANCE_SIZE: u64 = std::mem::size_of::<InstanceRaw>() as u64;
+
+/// What one pass's bundle holds - see `record_pass`.
+#[derive(Default)]
+struct BundleCount<'a> {
+    models: std::collections::HashSet<&'a str>,
+    draws: u32,
+    pipelines: u32,
+    group0: u32,
+    group2: u32,
+    buffers: u32,
+}
 
 /// Every scene pass's draws - `Renderer::draw_list`.
 pub(crate) struct DrawList {
@@ -112,6 +123,9 @@ impl App {
             for (_, instances) in &model.material_ranges {
                 instances.hash(&mut hasher);
             }
+            for meshes in &model.run_meshes {
+                meshes.hash(&mut hasher);
+            }
         }
         hasher.finish()
     }
@@ -120,8 +134,8 @@ impl App {
     /// pass `pass` (see `place_materials`): like engine/standard - solid
     /// meshes in "opaque", see-through ones in "transparent" -, all of them
     /// in the pass its shader names, or (with engine/error) in "opaque". A
-    /// mesh's material is its model's own for it (`mesh_materials`), else its
-    /// instances'.
+    /// mesh's material is its run's own for it (`run_meshes`), else the
+    /// run's.
     ///
     /// A model in `culls` draws each material run's seen instances, with the
     /// arguments added to the model's list in `args`; any other draws every
@@ -143,82 +157,122 @@ impl App {
         let mut bound_pipeline: Option<&wgpu::RenderPipeline> = None;
         let mut bound_group0: Option<&wgpu::BindGroup> = None;
         let (mut draws, mut reads_depth) = (false, false);
+        // What the bundle holds, for the engine log: wgpu replays every one
+        // of these on the CPU each frame it runs.
+        let mut count = BundleCount::default();
         for (model_ref, model_data) in self.drawn_models() {
             let cull = culls.get(model_ref);
             let mut model_args = cull.map(|_| args.entry(model_ref.clone()).or_default());
             // Every mesh of the model draws from these - once per model, if
             // any does - and each run from its own seen instances.
             let mut buffers_set = false;
-            let mut bound_run = None;
-            let runs = material_runs(model_data).filter(|(_, instances)| !instances.is_empty());
-            for (run, (material, instances)) in runs.enumerate() {
+            let mut bound_instances: Option<std::ops::Range<u32>> = None;
+            let runs: Vec<_> = material_runs(model_data).filter(|(_, instances, _)| !instances.is_empty()).collect();
+            // Runs of one material sit next to each other in the instance
+            // buffer (sorted by material, then mesh materials): a mesh drawn
+            // with the same material in neighbouring runs is one draw over
+            // all of them - only the meshes with materials of their own are
+            // drawn run by run. Not for a culled model: its draw arguments
+            // are per run.
+            let mut group_start = 0;
+            while group_start < runs.len() {
+                let material = runs[group_start].0;
+                let mut group_end = group_start + 1;
+                while cull.is_none() && group_end < runs.len() && runs[group_end].0 == material {
+                    group_end += 1;
+                }
+                let group = group_start..group_end;
+                group_start = group_end;
                 for list in ["opaque", "transparent"] {
                     let Some(meshes) = model_data.model.mesh_lists.get(list) else { continue };
                     for (mesh_key, mesh) in meshes.iter().filter(|(_, mesh)| mesh.visible) {
-                        let key = model_data.mesh_materials.get(mesh_base_name(mesh_key)).map_or(material, String::as_str);
-                        let Some(placement) = self.renderer.material_placements.get(key) else { continue };
-                        let Some((single, double, shell)) = self.mesh_pipelines(key, placement, pass, list) else { continue };
-                        let Some(single) = self.renderer.shaders.pipeline(key, placement, single) else { continue };
-                        let double = double.and_then(|pipeline| self.renderer.shaders.pipeline(key, placement, pipeline));
-                        let shell = shell.and_then(|pipeline| self.renderer.shaders.pipeline(key, placement, pipeline));
-                        let error = *placement == Placement::Error;
-                        // Its own bind group 0 (params, textures), or the
-                        // mesh's (just its texture).
-                        let own_texture = self.renderer.shaders.instance_texture(key).and_then(|path| self.assets.textures.get(path));
-                        let group0 = if !error && self.renderer.shaders.has_group0(key) {
-                            let Some(group0) = self.renderer.shaders.group0(key, model_ref, mesh.material) else { continue };
-                            group0
-                        } else if let (false, Some(texture)) = (error, own_texture) {
-                            &texture.bind_group
-                        } else {
-                            &model_data.model.materials[mesh.material].bind_group
-                        };
-                        if !buffers_set {
-                            encoder.set_vertex_buffer(0, model_data.model.vertex_buffer.slice(..));
-                            encoder.set_index_buffer(model_data.model.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-                            buffers_set = true;
-                        }
-                        if bound_run != Some(run) {
-                            encoder.set_vertex_buffer(1, match cull {
-                                Some(cull) => cull.run_instances(run),
-                                None => model_data.instance_buffer.slice(instances.start as u64 * INSTANCE_SIZE..instances.end as u64 * INSTANCE_SIZE),
-                            });
-                            bound_run = Some(run);
-                        }
-                        if bound_group0 != Some(group0) {
-                            encoder.set_bind_group(0, group0, &[]);
-                            bound_group0 = Some(group0);
-                        }
-                        encoder.set_bind_group(2, &mesh.transform_bind_group, &[]);
-                        let mut draw = |pipeline| {
-                            if bound_pipeline != Some(pipeline) {
-                                encoder.set_pipeline(pipeline);
-                                bound_pipeline = Some(pipeline);
+                        let mut span = group.start;
+                        while span < group.end {
+                            let key = run_mesh_material(runs[span].2, mesh_key, material);
+                            let mut span_end = span + 1;
+                            while span_end < group.end && run_mesh_material(runs[span_end].2, mesh_key, material) == key {
+                                span_end += 1;
                             }
-                            let indices = mesh.first_index..mesh.first_index + mesh.num_elements;
-                            match (cull, model_args.as_deref_mut()) {
-                                (Some(cull), Some(model_args)) => {
-                                    if let Some(offset) = cull.add_draw(model_args, run, indices, mesh.base_vertex) {
-                                        encoder.draw_indexed_indirect(&cull.args, offset);
-                                    }
+                            let run = span;
+                            let instances = runs[span].1.start..runs[span_end - 1].1.end;
+                            span = span_end;
+                            let Some(placement) = self.renderer.material_placements.get(key) else { continue };
+                            let Some((single, double, shell)) = self.mesh_pipelines(key, placement, pass, list) else { continue };
+                            let Some(single) = self.renderer.shaders.pipeline(key, placement, single) else { continue };
+                            let double = double.and_then(|pipeline| self.renderer.shaders.pipeline(key, placement, pipeline));
+                            let shell = shell.and_then(|pipeline| self.renderer.shaders.pipeline(key, placement, pipeline));
+                            let error = *placement == Placement::Error;
+                            // Its own bind group 0 (params, textures), or the
+                            // mesh's (just its texture).
+                            let own_texture = self.renderer.shaders.instance_texture(key).and_then(|path| self.assets.textures.get(path));
+                            let group0 = if !error && self.renderer.shaders.has_group0(key) {
+                                let Some(group0) = self.renderer.shaders.group0(key, model_ref, mesh.material) else { continue };
+                                group0
+                            } else if let (false, Some(texture)) = (error, own_texture) {
+                                &texture.bind_group
+                            } else {
+                                &model_data.model.materials[mesh.material].bind_group
+                            };
+                            if !buffers_set {
+                                encoder.set_vertex_buffer(0, model_data.model.vertex_buffer.slice(..));
+                                encoder.set_index_buffer(model_data.model.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+                                buffers_set = true;
+                                count.buffers += 2;
+                            }
+                            if bound_instances.as_ref() != Some(&instances) {
+                                count.buffers += 1;
+                                encoder.set_vertex_buffer(1, match cull {
+                                    Some(cull) => cull.run_instances(run),
+                                    None => model_data.instance_buffer.slice(instances.start as u64 * INSTANCE_SIZE..instances.end as u64 * INSTANCE_SIZE),
+                                });
+                                bound_instances = Some(instances.clone());
+                            }
+                            if bound_group0 != Some(group0) {
+                                encoder.set_bind_group(0, group0, &[]);
+                                bound_group0 = Some(group0);
+                                count.group0 += 1;
+                            }
+                            encoder.set_bind_group(2, &mesh.transform_bind_group, &[]);
+                            count.group2 += 1;
+                            count.models.insert(model_ref.as_str());
+                            let mut draw = |pipeline| {
+                                if bound_pipeline != Some(pipeline) {
+                                    encoder.set_pipeline(pipeline);
+                                    bound_pipeline = Some(pipeline);
+                                    count.pipelines += 1;
                                 }
-                                _ => encoder.draw_indexed(indices, mesh.base_vertex, 0..instances.len() as u32),
+                                count.draws += 1;
+                                let indices = mesh.first_index..mesh.first_index + mesh.num_elements;
+                                match (cull, model_args.as_deref_mut()) {
+                                    (Some(cull), Some(model_args)) => {
+                                        if let Some(offset) = cull.add_draw(model_args, run, indices, mesh.base_vertex) {
+                                            encoder.draw_indexed_indirect(&cull.args, offset);
+                                        }
+                                    }
+                                    _ => encoder.draw_indexed(indices, mesh.base_vertex, 0..instances.len() as u32),
+                                }
+                            };
+                            match (mesh.double_sided, shell, double) {
+                                // A see-through shell: its far side, then its near.
+                                (true, Some(shell), _) => {
+                                    draw(shell);
+                                    draw(single);
+                                }
+                                (true, None, Some(double)) => draw(double),
+                                _ => draw(single),
                             }
-                        };
-                        match (mesh.double_sided, shell, double) {
-                            // A see-through shell: its far side, then its near.
-                            (true, Some(shell), _) => {
-                                draw(shell);
-                                draw(single);
-                            }
-                            (true, None, Some(double)) => draw(double),
-                            _ => draw(single),
+                            draws = true;
+                            reads_depth |= !error && self.renderer.shaders.reads_depth(key);
                         }
-                        draws = true;
-                        reads_depth |= !error && self.renderer.shaders.reads_depth(key);
                     }
                 }
             }
+        }
+        if draws {
+            log::debug!(
+                "draw list \"{pass}\": {} models, {} draws, {} pipeline changes, {} mesh texture/params groups, {} mesh transform groups, {} buffer changes",
+                count.models.len(), count.draws, count.pipelines, count.group0, count.group2, count.buffers,
+            );
         }
         draws.then(|| PassDraws { bundle: encoder.finish(&wgpu::RenderBundleDescriptor { label: Some(pass) }), reads_depth })
     }

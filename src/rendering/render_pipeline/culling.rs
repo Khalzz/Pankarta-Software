@@ -88,8 +88,8 @@ pub(crate) struct ArgList {
 impl ModelCull {
     pub fn new(device: &wgpu::Device, model: &ModelDataInstance) -> Self {
         let runs: Vec<(String, Range<u32>)> = material_runs(model)
-            .filter(|(_, instances)| !instances.is_empty())
-            .map(|(material, instances)| (material.to_owned(), instances))
+            .filter(|(_, instances, _)| !instances.is_empty())
+            .map(|(material, instances, _)| (material.to_owned(), instances))
             .collect();
         let meshes: usize = model.model.mesh_lists.values().map(|meshes| meshes.len()).sum();
         // A mesh draws once or twice (a see-through shell's two sides) per run.

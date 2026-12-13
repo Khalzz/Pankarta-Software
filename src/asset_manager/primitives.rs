@@ -348,7 +348,7 @@ pub(crate) fn build_mesh_model(name: &str, vertices: &[ModelVertex], indices: &[
     let emissive = model::Emissive { texture: default_texture.clone(), color: [0.0; 3] };
     let materials = vec![model::Material { name: "Default Material".to_owned(), diffuse_texture: default_texture, bind_group, emissive_texture: emissive.texture.clone(), emissive: emissive.color }];
 
-    let mut geometry = ModelGeometry::default();
+    let mut geometry = ModelGeometry::new(device, 1, name);
     let (first_index, base_vertex) = geometry.add(vertices, indices);
 
     // Identity - a primitive's actual placement/size comes from its node's
@@ -361,12 +361,13 @@ pub(crate) fn build_mesh_model(name: &str, vertices: &[ModelVertex], indices: &[
             local_bounds.1[axis] = local_bounds.1[axis].max(vertex.position[axis]);
         }
     }
+    let part = geometry.add_part(queue, &transform);
     let transform_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("primitive transform buffer"),
-        contents: bytemuck::cast_slice(&[model::MeshUniform::new(&transform, local_bounds, emissive.color)]),
+        contents: bytemuck::cast_slice(&[model::MeshUniform::new(&transform, local_bounds, emissive.color, &part)]),
         usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
     });
-    let transform_bind_group = model::mesh_bind_group(device, transform_bind_group_layout, &transform_buffer, &emissive.texture, "primitive transform bind group");
+    let transform_bind_group = model::mesh_bind_group(device, transform_bind_group_layout, &transform_buffer, &part, &emissive.texture, "primitive transform bind group");
 
     let mesh = model::Mesh {
         name: name.to_owned(),
@@ -384,6 +385,7 @@ pub(crate) fn build_mesh_model(name: &str, vertices: &[ModelVertex], indices: &[
         local_bounds,
         visible: true,
         emissive,
+        part,
     };
     let mut opaque = HashMap::new();
     opaque.insert(name.to_owned(), mesh);
@@ -391,8 +393,8 @@ pub(crate) fn build_mesh_model(name: &str, vertices: &[ModelVertex], indices: &[
     let mut mesh_lists = HashMap::new();
     mesh_lists.insert("opaque".to_owned(), opaque);
 
-    let (vertex_buffer, index_buffer) = geometry.upload(device, name);
-    Ok(model::Model { mesh_lists, materials, vertex_buffer, index_buffer })
+    let (vertex_buffer, index_buffer, poses, part_count) = geometry.upload(device, name);
+    Ok(model::Model { mesh_lists, materials, vertex_buffer, index_buffer, poses, part_count, pose_capacity: 1 })
 }
 
 #[cfg(test)]

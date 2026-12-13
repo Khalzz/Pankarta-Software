@@ -11,7 +11,8 @@ use crate::asset_manager::normalize;
 use crate::asset_manager::primitives::{build_capsule_mesh, build_cube_mesh, build_cylinder_mesh, build_cylinder_shape_mesh, build_mesh_model, build_plane_mesh, build_profile_shape_mesh, build_sphere_mesh};
 use crate::rendering::instance_management::ModelDataInstance;
 use crate::scene_manager::node::properties::ProfileRing;
-use crate::rendering::models::model::{Mesh, Model, ModelVertex};
+use crate::rendering::models::model::{self, Mesh, Model, ModelVertex};
+use crate::scene_manager::node::properties::Transform3D;
 
 /// Every model in memory, by key (see ModelSource::key).
 #[derive(Default)]
@@ -228,14 +229,31 @@ impl ModelLoad {
 
 /// A model's meshes' geometry, gathered while it loads - uploaded as one
 /// vertex and one index buffer for the whole model (see
-/// `model::Model::vertex_buffer`).
-#[derive(Default)]
+/// `model::Model::vertex_buffer`) - and its pose buffer, with room for
+/// `parts` meshes (see `model::PartSlot`).
 pub(crate) struct ModelGeometry {
     vertices: Vec<ModelVertex>,
     indices: Vec<u32>,
+    poses: wgpu::Buffer,
+    parts: u32,
+    next_part: u32,
 }
 
 impl ModelGeometry {
+    pub(crate) fn new(device: &wgpu::Device, parts: u32, label: &str) -> Self {
+        Self { vertices: Vec::new(), indices: Vec::new(), poses: model::pose_buffer(device, parts, label), parts, next_part: 0 }
+    }
+
+    /// The next mesh's entry in the pose buffer, `transform` written to it
+    /// as pose 0.
+    pub(crate) fn add_part(&mut self, queue: &wgpu::Queue, transform: &Transform3D) -> model::PartSlot {
+        assert!(self.next_part < self.parts, "more meshes than the model counted");
+        let part = model::PartSlot { poses: self.poses.clone(), index: self.next_part, count: self.parts };
+        self.next_part += 1;
+        part.write(queue, transform);
+        part
+    }
+
     /// Adds one mesh's vertices and indices - its indices kept as they are,
     /// counting from its own first vertex. Its `(first_index, base_vertex)`
     /// (see `model::Mesh`).
@@ -247,8 +265,9 @@ impl ModelGeometry {
     }
 
     /// The model's vertex and index buffers. One with no geometry still gets
-    /// a (one-element) buffer each - wgpu won't make an empty one.
-    pub(crate) fn upload(mut self, device: &wgpu::Device, label: &str) -> (wgpu::Buffer, wgpu::Buffer) {
+    /// a (one-element) buffer each - wgpu won't make an empty one. Then its
+    /// pose buffer and how many parts one pose has.
+    pub(crate) fn upload(mut self, device: &wgpu::Device, label: &str) -> (wgpu::Buffer, wgpu::Buffer, wgpu::Buffer, u32) {
         if self.vertices.is_empty() {
             self.vertices.push(ModelVertex { position: [0.0; 3], tex_coords: [0.0; 2], normal: [0.0; 3] });
         }
@@ -266,7 +285,7 @@ impl ModelGeometry {
             contents: bytemuck::cast_slice(&self.indices),
             usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::STORAGE,
         });
-        (vertex_buffer, index_buffer)
+        (vertex_buffer, index_buffer, self.poses, self.parts)
     }
 }
 

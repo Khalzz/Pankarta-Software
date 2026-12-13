@@ -75,7 +75,7 @@ impl WireframeRenderer {
         });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Wireframe shader"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("../shaders/debug/wireframe.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(crate::rendering::models::model::with_part_poses(include_str!("../shaders/debug/wireframe.wgsl")).into()),
         });
         let transform_layout = Mesh::create_bind_group_layout(device);
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {

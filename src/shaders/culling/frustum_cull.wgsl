@@ -31,9 +31,9 @@ struct DrawArgs {
     first_instance: u32,
 };
 
-// InstanceRaw's size in floats: a 4x4 model matrix, a 3x3 normal matrix and
-// whether shadows fall on it.
-const INSTANCE_FLOATS: u32 = 26u;
+// InstanceRaw's size in floats: a 4x4 model matrix, a 3x3 normal matrix,
+// whether shadows fall on it and its pose.
+const INSTANCE_FLOATS: u32 = 27u;
 
 @group(0) @binding(0) var<uniform> frustum: Frustum;
 @group(0) @binding(1) var<uniform> params: Params;

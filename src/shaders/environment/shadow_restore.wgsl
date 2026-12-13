@@ -10,8 +10,10 @@
 // copy reads and writes it all again - this starts from a cleared map,
 // which costs nothing, and reads the still map once.
 
+// Read as plain floats, not texture_depth_2d_array: OpenGL can't
+// textureLoad a depth texture (see docs/graphics_backend.md).
 @group(0) @binding(0)
-var still: texture_depth_2d_array;
+var still: texture_2d_array<f32>;
 
 struct VertexOutput {
     @builtin(position) clip_position: vec4<f32>,
@@ -29,5 +31,5 @@ fn vs_main(@builtin(vertex_index) vertex: u32, @builtin(instance_index) cascade:
 
 @fragment
 fn fs_main(in: VertexOutput) -> @builtin(frag_depth) f32 {
-    return textureLoad(still, vec2<i32>(in.clip_position.xy), i32(in.cascade), 0);
+    return textureLoad(still, vec2<i32>(in.clip_position.xy), i32(in.cascade), 0).x;
 }

@@ -18,6 +18,10 @@ struct CameraUniform {
 struct Transform {
     model_matrix: mat4x4<f32>,
     bounds_min: vec4<f32>,
+    emissive: vec4<f32>,
+    // Its entry in its model's pose buffer (x), and how many entries one
+    // pose has (y) - see `part_matrix`.
+    part: vec4<u32>,
 };
 
 @group(0) @binding(0)
@@ -36,7 +40,11 @@ struct InstanceInput {
     @location(6) model_matrix_1: vec4<f32>,
     @location(7) model_matrix_2: vec4<f32>,
     @location(8) model_matrix_3: vec4<f32>,
+    // Which of its model's poses it's drawn in (see `part_matrix`).
+    @location(13) pose: f32,
 };
+
+//#part_poses
 
 struct VertexOutput {
     @builtin(position) clip_position: vec4<f32>,
@@ -52,7 +60,7 @@ fn vs_main(@location(0) position: vec3<f32>, @location(1) uv: vec2<f32>, instanc
         instance.model_matrix_3,
     );
     // Camera-relative, like everything drawn - so is the sun's matrix.
-    let world_position = model_matrix * transform.model_matrix * vec4<f32>(position, 1.0);
+    let world_position = model_matrix * part_matrix(instance.pose) * vec4<f32>(position, 1.0);
     var out: VertexOutput;
     out.clip_position = camera.view_proj * world_position;
     out.uv = uv;

@@ -49,6 +49,14 @@ The messages go through the [`log`](https://docs.rs/log) crate. A game that inst
 | value writes | Materials whose params changed | Normal: one per material animated from code, per frame |
 | draw lists recorded | Times the list of what to draw was made again | Should be 0 except when something in section 3 changes |
 
+Each time a draw list is recorded, a `debug` line per scene pass says what its render bundle holds:
+
+```
+draw list "opaque": 32 models, 738 draws, 56 pipeline changes, 693 mesh texture/params groups, 738 mesh transform groups, 166 buffer changes
+```
+
+wgpu doesn't hand render bundles to the GPU as they are: it replays every command in them on the CPU, each frame the pass runs. So the CPU cost of a scene pass grows with these counts (about 0.13 µs per command on an RX 7800 XT with DX12), even though the bundle itself is only recorded again when something changes.
+
 A second `debug` line says how long the heavier per-frame systems take on the CPU, averaged per frame:
 
 ```

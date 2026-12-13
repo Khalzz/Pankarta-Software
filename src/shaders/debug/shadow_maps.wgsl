@@ -2,8 +2,10 @@
 // into its own viewport (see ShadowRender::draw_debug): near the sun dark,
 // far light, nothing in it white.
 
+// Read as plain floats, not texture_depth_2d_array: OpenGL can't
+// textureLoad a depth texture (see docs/graphics_backend.md).
 @group(0) @binding(0)
-var maps: texture_depth_2d_array;
+var maps: texture_2d_array<f32>;
 
 struct VertexOutput {
     @builtin(position) clip_position: vec4<f32>,
@@ -26,6 +28,6 @@ fn vs_main(@builtin(vertex_index) vertex: u32, @builtin(instance_index) cascade:
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let size = vec2<f32>(textureDimensions(maps));
     let texel = vec2<i32>(clamp(in.uv * size, vec2<f32>(0.0), size - 1.0));
-    let depth = textureLoad(maps, texel, i32(in.cascade), 0);
+    let depth = textureLoad(maps, texel, i32(in.cascade), 0).x;
     return vec4<f32>(vec3<f32>(depth), 1.0);
 }

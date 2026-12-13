@@ -1,4 +1,4 @@
-use std::{collections::HashMap, mem};
+use std::{collections::HashMap, mem, sync::atomic::{AtomicBool, Ordering}};
 
 
 use gltf::material::AlphaMode;
@@ -74,18 +74,82 @@ pub(crate) struct Emissive {
     pub(crate) color: [f32; 3],
 }
 
-/// A mesh's bind group 2 (see `Mesh::create_bind_group_layout`): its
-/// transform buffer and its emissive map.
-pub(crate) fn mesh_bind_group(device: &Device, layout: &wgpu::BindGroupLayout, transform_buffer: &wgpu::Buffer, emissive: &Texture, label: &str) -> wgpu::BindGroup {
-    device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some(label),
-        layout,
-        entries: &[
-            wgpu::BindGroupEntry { binding: 0, resource: transform_buffer.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&emissive.view) },
-            wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&emissive.sampler) },
-        ],
+/// Whether vertex shaders read a mesh's place from its model's pose buffer
+/// (see `PartSlot`) - set once by the renderer from the adapter's
+/// `VERTEX_STORAGE`. Without it they read it from the mesh's uniform, as
+/// before (see docs/instanced_parts.md).
+static PARTS_IN_STORAGE: AtomicBool = AtomicBool::new(true);
+
+pub(crate) fn set_parts_in_storage(on: bool) {
+    PARTS_IN_STORAGE.store(on, Ordering::Relaxed);
+}
+
+pub(crate) fn parts_in_storage() -> bool {
+    PARTS_IN_STORAGE.load(Ordering::Relaxed)
+}
+
+/// Where an engine shader that draws models declares `part_matrix` (see
+/// `with_part_poses`).
+pub(crate) const PART_POSES_MARKER: &str = "//#part_poses";
+
+/// `source` with `part_matrix(pose)` - a mesh's place in its model for an
+/// instance's pose - read from the pose buffer, or from the mesh's uniform
+/// where vertex shaders can't read storage buffers.
+pub(crate) fn with_part_poses(source: &str) -> String {
+    part_poses_in(source, parts_in_storage())
+}
+
+/// `with_part_poses`, for either way.
+pub(crate) fn part_poses_in(source: &str, storage: bool) -> String {
+    let declaration = if storage {
+        "@group(2) @binding(3)\nvar<storage, read> part_poses: array<mat4x4<f32>>;\n\nfn part_matrix(pose: f32) -> mat4x4<f32> {\n    return part_poses[u32(pose) * transform.part.y + transform.part.x];\n}"
+    } else {
+        "fn part_matrix(pose: f32) -> mat4x4<f32> {\n    return transform.model_matrix;\n}"
+    };
+    source.replace(PART_POSES_MARKER, declaration)
+}
+
+/// A model's pose buffer: one matrix per mesh per pose, pose 0 being the
+/// file's own (see docs/instanced_parts.md) - room for `entries` matrices.
+/// At least one - wgpu won't make an empty buffer.
+pub(crate) fn pose_buffer(device: &Device, entries: u32, label: &str) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some(&format!("{label} poses")),
+        size: (entries.max(1) as usize * mem::size_of::<[[f32; 4]; 4]>()) as wgpu::BufferAddress,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
     })
+}
+
+/// Which entry of its model's pose buffer a mesh is, and how many the model
+/// has (one pose's worth).
+#[derive(Clone)]
+pub(crate) struct PartSlot {
+    pub(crate) poses: wgpu::Buffer,
+    pub(crate) index: u32,
+    pub(crate) count: u32,
+}
+
+impl PartSlot {
+    /// Writes `transform` as this part's place in pose 0.
+    pub(crate) fn write(&self, queue: &wgpu::Queue, transform: &Transform3D) {
+        let matrix: [[f32; 4]; 4] = transform.matrix().into();
+        queue.write_buffer(&self.poses, self.index as u64 * mem::size_of::<[[f32; 4]; 4]>() as u64, bytemuck::cast_slice(&[matrix]));
+    }
+}
+
+/// A mesh's bind group 2 (see `Mesh::create_bind_group_layout`): its
+/// transform buffer, its emissive map and its model's pose buffer.
+pub(crate) fn mesh_bind_group(device: &Device, layout: &wgpu::BindGroupLayout, transform_buffer: &wgpu::Buffer, part: &PartSlot, emissive: &Texture, label: &str) -> wgpu::BindGroup {
+    let mut entries = vec![
+        wgpu::BindGroupEntry { binding: 0, resource: transform_buffer.as_entire_binding() },
+        wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&emissive.view) },
+        wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&emissive.sampler) },
+    ];
+    if parts_in_storage() {
+        entries.push(wgpu::BindGroupEntry { binding: 3, resource: part.poses.as_entire_binding() });
+    }
+    device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some(label), layout, entries: &entries })
 }
 
 pub struct Mesh {
@@ -121,6 +185,8 @@ pub struct Mesh {
     pub visible: bool,
     /// Its material's glow (see `Emissive`).
     pub(crate) emissive: Emissive,
+    /// Its entry in its model's pose buffer.
+    pub(crate) part: PartSlot,
 }
 
 /// The object a mesh key belongs to: the key without the `#primN` an object
@@ -142,6 +208,13 @@ pub struct Model {
     pub vertex_buffer: wgpu::Buffer,
     /// Every mesh's indices, the same way (see `Mesh::first_index`).
     pub index_buffer: wgpu::Buffer,
+    /// Where each of its meshes is, per pose (see `PartSlot`): pose 0 the
+    /// file's, the others nodes' own (see `ensure_poses`).
+    pub(crate) poses: wgpu::Buffer,
+    /// How many meshes one pose has.
+    pub(crate) part_count: u32,
+    /// How many poses `poses` has room for.
+    pub(crate) pose_capacity: u32,
 }
 
 impl Model {
@@ -183,16 +256,45 @@ impl Model {
     /// whole second load of its model - see `Model::variant`.
     pub fn share(&self, device: &Device, queue: &wgpu::Queue) -> Model {
         let layout = Mesh::create_bind_group_layout(device);
+        let poses = pose_buffer(device, self.part_count, "shared model");
         let mesh_lists = self.mesh_lists.iter()
-            .map(|(list, meshes)| (list.clone(), meshes.iter().map(|(key, mesh)| (key.clone(), mesh.share(device, queue, &layout))).collect()))
+            .map(|(list, meshes)| (list.clone(), meshes.iter().map(|(key, mesh)| (key.clone(), mesh.share(device, queue, &layout, &poses))).collect()))
             .collect();
-        Model { mesh_lists, materials: self.materials.clone(), vertex_buffer: self.vertex_buffer.clone(), index_buffer: self.index_buffer.clone() }
+        Model { mesh_lists, materials: self.materials.clone(), vertex_buffer: self.vertex_buffer.clone(), index_buffer: self.index_buffer.clone(), poses, part_count: self.part_count, pose_capacity: 1 }
+    }
+
+    /// Room in its pose buffer for `poses` poses - made again, twice as big
+    /// as needed so it isn't every time, if there isn't. Then every mesh's
+    /// bind group is made again with it, and pose 0 written again; the
+    /// other poses are lost (their writer writes them again). Whether it
+    /// was made again.
+    pub(crate) fn ensure_poses(&mut self, device: &Device, queue: &wgpu::Queue, poses: u32) -> bool {
+        if poses <= self.pose_capacity {
+            return false;
+        }
+        let capacity = poses.next_power_of_two();
+        self.poses = pose_buffer(device, self.part_count * capacity, "model");
+        self.pose_capacity = capacity;
+        let layout = Mesh::create_bind_group_layout(device);
+        for mesh in self.mesh_lists.values_mut().flat_map(|meshes| meshes.values_mut()) {
+            mesh.part.poses = self.poses.clone();
+            mesh.transform_bind_group = mesh_bind_group(device, &layout, &mesh.transform_buffer, &mesh.part, &mesh.emissive.texture, "mesh transform bind group");
+            mesh.part.write(queue, &mesh.transform);
+        }
+        true
+    }
+
+    /// Writes pose `pose` - one matrix per mesh, by `PartSlot::index`.
+    pub(crate) fn write_pose(&self, queue: &wgpu::Queue, pose: u32, matrices: &[[[f32; 4]; 4]]) {
+        let offset = (pose * self.part_count) as u64 * mem::size_of::<[[f32; 4]; 4]>() as u64;
+        queue.write_buffer(&self.poses, offset, bytemuck::cast_slice(matrices));
     }
 }
 
 /// What a mesh's transform buffer holds (its bind group 2): where the mesh
-/// is in its model, the lowest corner of its geometry there, and its
-/// material's emissive factor - see standard_template.wgsl's `Transform`.
+/// is in its model, the lowest corner of its geometry there, its material's
+/// emissive factor and its pose buffer entry - see standard_template.wgsl's
+/// `Transform`.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 pub(crate) struct MeshUniform {
@@ -201,13 +303,16 @@ pub(crate) struct MeshUniform {
     pub(crate) bounds_min: [f32; 4],
     /// r, g, b (linear) - and 0, to fill the vector.
     pub(crate) emissive: [f32; 4],
+    /// Its `PartSlot` index and count - and 0, 0.
+    pub(crate) part: [u32; 4],
 }
 
 impl MeshUniform {
     /// `transform` (the mesh's in its model), and the lowest corner of
     /// `local_bounds` (its geometry's, in its own space) once `transform` has
-    /// put it there - and `emissive`, its material's emissive factor.
-    pub(crate) fn new(transform: &Transform3D, local_bounds: ([f32; 3], [f32; 3]), emissive: [f32; 3]) -> Self {
+    /// put it there - `emissive`, its material's emissive factor, and its
+    /// `part`.
+    pub(crate) fn new(transform: &Transform3D, local_bounds: ([f32; 3], [f32; 3]), emissive: [f32; 3], part: &PartSlot) -> Self {
         let matrix: [[f32; 4]; 4] = transform.matrix().into();
         let (lo, hi) = local_bounds;
         let mut bounds_min = [f32::MAX; 3];
@@ -223,23 +328,23 @@ impl MeshUniform {
                 bounds_min[axis] = bounds_min[axis].min(moved);
             }
         }
-        Self { matrix, bounds_min: [bounds_min[0], bounds_min[1], bounds_min[2], 0.0], emissive: [emissive[0], emissive[1], emissive[2], 0.0] }
+        Self { matrix, bounds_min: [bounds_min[0], bounds_min[1], bounds_min[2], 0.0], emissive: [emissive[0], emissive[1], emissive[2], 0.0], part: [part.index, part.count, 0, 0] }
     }
 }
 
 impl Mesh {
     /// This mesh with a transform of its own, starting where this one is -
     /// see `Model::share`.
-    fn share(&self, device: &Device, queue: &wgpu::Queue, layout: &wgpu::BindGroupLayout) -> Mesh {
+    fn share(&self, device: &Device, queue: &wgpu::Queue, layout: &wgpu::BindGroupLayout, poses: &wgpu::Buffer) -> Mesh {
         let transform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Shared mesh transform buffer"),
             size: mem::size_of::<MeshUniform>() as wgpu::BufferAddress,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        queue.write_buffer(&transform_buffer, 0, bytemuck::cast_slice(&[MeshUniform::new(&self.transform, self.local_bounds, self.emissive.color)]));
-        let transform_bind_group = mesh_bind_group(device, layout, &transform_buffer, &self.emissive.texture, "shared mesh transform bind group");
-        Mesh {
+        let part = PartSlot { poses: poses.clone(), ..self.part.clone() };
+        let transform_bind_group = mesh_bind_group(device, layout, &transform_buffer, &part, &self.emissive.texture, "shared mesh transform bind group");
+        let mesh = Mesh {
             name: self.name.clone(),
             first_index: self.first_index,
             num_elements: self.num_elements,
@@ -255,7 +360,10 @@ impl Mesh {
             local_bounds: self.local_bounds,
             visible: self.visible,
             emissive: self.emissive.clone(),
-        }
+            part,
+        };
+        mesh.update_transform(queue);
+        mesh
     }
 
     /// The middle of the geometry, in the mesh's local space.
@@ -302,7 +410,8 @@ impl Mesh {
     /// drawn exactly as loaded. (`transform` already has a nested mesh's
     /// parent in - see asset_manager::gltf::traverse_node.)
     pub fn update_transform(&self, queue: &wgpu::Queue) {
-        queue.write_buffer(&self.transform_buffer, 0, bytemuck::cast_slice(&[MeshUniform::new(&self.transform, self.local_bounds, self.emissive.color)]));
+        queue.write_buffer(&self.transform_buffer, 0, bytemuck::cast_slice(&[MeshUniform::new(&self.transform, self.local_bounds, self.emissive.color, &self.part)]));
+        self.part.write(queue, &self.transform);
     }
 
     pub fn change_transform(&mut self, queue: &wgpu::Queue, transform: Transform3D) {
@@ -313,39 +422,54 @@ impl Mesh {
     }
 
      pub fn create_bind_group_layout(device: &Device) -> wgpu::BindGroupLayout {
+        // Its model's pose buffer (see `PartSlot`), read by vertex shaders -
+        // only where they can read storage buffers.
+        let poses = wgpu::BindGroupLayoutEntry {
+            binding: 3,
+            visibility: wgpu::ShaderStages::VERTEX,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Storage { read_only: true },
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        };
+        let entries = [
+            // The transform (and the emissive factor, read by the
+            // fragment shader).
+            wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            },
+            // The emissive map (see `Emissive`).
+            wgpu::BindGroupLayoutEntry {
+                binding: 1,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    multisampled: false,
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 2,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                count: None,
+            },
+            poses,
+        ];
+        let count = if parts_in_storage() { entries.len() } else { entries.len() - 1 };
         device.create_bind_group_layout(&BindGroupLayoutDescriptor {
             label: Some("transform_bind_group_layout"),
-            entries: &[
-                // The transform (and the emissive factor, read by the
-                // fragment shader).
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-                // The emissive map (see `Emissive`).
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        multisampled: false,
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 2,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    count: None,
-                },
-            ],
+            entries: &entries[..count],
         })
     }
 }

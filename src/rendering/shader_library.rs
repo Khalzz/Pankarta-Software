@@ -76,7 +76,7 @@ use serde::{Deserialize, Serialize};
 use crate::rendering::instance_management::InstanceRaw;
 use crate::rendering::models::model::{self, Vertex};
 use crate::rendering::models::textures::Texture;
-use crate::rendering::render_pipeline::shadow_renderer::create_shadow_pipeline;
+use crate::rendering::render_pipeline::shadow_renderer::{create_shadow_pipeline, shadow_bias};
 
 pub const STANDARD: &str = "engine/standard";
 pub const ERROR: &str = "engine/error";
@@ -542,6 +542,9 @@ pub struct ShaderLibrary {
     /// Problems already said, so each is said once.
     reported: HashSet<String>,
     last_watch: Instant,
+    /// The shadow pipelines' depth bias (see shadow_renderer::shadow_bias) -
+    /// set by the Renderer for its GPU.
+    pub(crate) shadow_bias: wgpu::DepthBiasState,
 }
 
 impl ShaderLibrary {
@@ -573,6 +576,7 @@ impl ShaderLibrary {
             built: HashMap::new(),
             reported: HashSet::new(),
             last_watch: Instant::now(),
+            shadow_bias: shadow_bias(true),
         }
     }
 
@@ -1117,7 +1121,7 @@ impl ShaderLibrary {
         };
         let (wgsl, settings_text, origin, watch) = match source {
             Source::Standard => (String::new(), None, "engine/standard".to_owned(), Vec::new()),
-            Source::Error => (ERROR_SOURCE.to_owned(), Some("(kind: Raw)".to_owned()), "engine/error".to_owned(), Vec::new()),
+            Source::Error => (model::with_part_poses(ERROR_SOURCE), Some("(kind: Raw)".to_owned()), "engine/error".to_owned(), Vec::new()),
             Source::Blit => (BLIT_HOOKS.to_owned(), Some("(kind: Fullscreen, inputs: [\"scene\"])".to_owned()), "engine/blit".to_owned(), Vec::new()),
             Source::Overlay { kind, error } => (overlay_hooks(kind, error), Some(format!("(kind: {kind:?})")), name.to_owned(), Vec::new()),
             Source::Embedded { wgsl, settings } => (wgsl, settings, name.to_owned(), Vec::new()),
@@ -1381,7 +1385,7 @@ impl ShaderLibrary {
         // the GPU won't take casts its plain shape instead (said once).
         let _timed = crate::tooling::profile::named_scope(|| format!("shadow pipeline \"{name}\""));
         let shadow = if shadow_missing {
-            match caught(&self.device, || create_shadow_pipeline(&self.device, name, &layout, &module, None)) {
+            match caught(&self.device, || create_shadow_pipeline(&self.device, name, &layout, &module, None, self.shadow_bias)) {
                 Ok(pipeline) => Some(pipeline),
                 Err(error) => {
                     self.report_note(name, &format!("its shadow can't follow its vertex() hook (the GPU refused its shadow pipeline: {error}) - it casts its plain shape"));
@@ -1493,7 +1497,7 @@ fn assemble_surface_with(hooks: &str, declarations: &str) -> (String, usize) {
     user.push_str(declarations);
     let marker = TEMPLATE.find(HOOKS_MARKER).expect("the template has its hooks marker");
     let first_line = TEMPLATE[..marker].lines().count() + 1;
-    let program = format!("{}{}{}", &TEMPLATE[..marker], user, &TEMPLATE[marker + HOOKS_MARKER.len()..]);
+    let program = format!("{}{}{}", &TEMPLATE[..marker], user, model::with_part_poses(&TEMPLATE[marker + HOOKS_MARKER.len()..]));
     (program, first_line)
 }
 
@@ -1752,7 +1756,18 @@ mod tests {
 
     #[test]
     fn the_error_material_is_valid() {
-        validate(ERROR_SOURCE).unwrap();
+        validate(&model::with_part_poses(ERROR_SOURCE)).unwrap();
+    }
+
+    #[test]
+    fn mesh_places_read_either_way() {
+        let template = TEMPLATE.replace(HOOKS_MARKER, &format!("{DEFAULT_VERTEX}{DEFAULT_FRAGMENT}"));
+        for source in [template.as_str(), ERROR_SOURCE, include_str!("../shaders/environment/shadow_depth.wgsl"), include_str!("../shaders/debug/wireframe.wgsl")] {
+            assert!(source.contains(model::PART_POSES_MARKER));
+            for storage in [true, false] {
+                validate(&model::part_poses_in(source, storage)).unwrap_or_else(|problem| panic!("storage {storage}: {problem}"));
+            }
+        }
     }
 
     #[test]

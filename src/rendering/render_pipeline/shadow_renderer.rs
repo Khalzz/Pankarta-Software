@@ -34,7 +34,6 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::time::{Duration, Instant};
 
 use nalgebra::{Matrix4, Orthographic3, Point3, Vector3, Vector4};
-use wgpu::util::DeviceExt;
 
 use crate::rendering::instance_management::InstanceRaw;
 use crate::rendering::models::model::{ModelVertex, Vertex};
@@ -162,14 +161,22 @@ struct SunView {
     forward: [f32; 4],
 }
 
+/// Every cascade's view from the sun, in one buffer, each at its own
+/// offset (`stride` apart: a uniform binding's offset has to be a multiple of
+/// the device's alignment) - written in one go each frame, not a write per
+/// cascade.
+struct SunViews {
+    buffer: wgpu::Buffer,
+    stride: u64,
+}
+
 /// One cascade's part of the shadow pass.
 pub(crate) struct Cascade {
     /// Its layer of the maps read, drawn into.
     pub(crate) view: wgpu::TextureView,
     /// Its layer of the still casters' maps.
     pub(crate) still_view: wgpu::TextureView,
-    /// Its view from the sun (a SunView), bound as the camera.
-    buffer: wgpu::Buffer,
+    /// Its view from the sun - its part of `SunViews` - bound as the camera.
     pub(crate) bind_group: wgpu::BindGroup,
     /// This frame's view-projection, and half its box's size.
     view_proj: Matrix4<f32>,
@@ -218,6 +225,7 @@ pub struct ShadowRender {
     pub(crate) restore_pipeline: wgpu::RenderPipeline,
     pub(crate) restore_bind_group: wgpu::BindGroup,
     pub(crate) cascades: Vec<Cascade>,
+    sun_views: SunViews,
     /// Each map's texels each way.
     resolution: u32,
     /// The camera's bind group layout - what each cascade's view is bound as.
@@ -287,8 +295,8 @@ const SHADOW_BIAS_CLAMP: f32 = 0.00005;
 /// rest) - but never more than SHADOW_BIAS_CLAMP: unclamped, a face the sun
 /// sees nearly edge-on (a box's side under a high sun) goes back so far it
 /// stops casting, and light leaks in a bright band around the shadows of
-/// what's close to the surface it falls on.
-pub(crate) fn create_shadow_pipeline(device: &wgpu::Device, label: &str, layout: &wgpu::PipelineLayout, module: &wgpu::ShaderModule, fragment: Option<&str>) -> wgpu::RenderPipeline {
+/// what's close to the surface it falls on. `bias` is `shadow_bias`'s.
+pub(crate) fn create_shadow_pipeline(device: &wgpu::Device, label: &str, layout: &wgpu::PipelineLayout, module: &wgpu::ShaderModule, fragment: Option<&str>, bias: wgpu::DepthBiasState) -> wgpu::RenderPipeline {
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(label),
         layout: Some(layout),
@@ -300,15 +308,27 @@ pub(crate) fn create_shadow_pipeline(device: &wgpu::Device, label: &str, layout:
             depth_write_enabled: true,
             depth_compare: wgpu::CompareFunction::Less,
             stencil: wgpu::StencilState::default(),
-            // The clamp is in depth (0..1 across the map's box, which runs
-            // CASTER_REACH and RECEIVER_REACH plus the box's own size along
-            // the sun - 210 to ~610 m): about 1 to 3 cm.
-            bias: wgpu::DepthBiasState { constant: 1, slope_scale: 2.0, clamp: SHADOW_BIAS_CLAMP },
+            bias,
         }),
         multisample: wgpu::MultisampleState::default(),
         multiview: None,
         cache: None,
     })
+}
+
+/// The shadow pass's depth bias on a GPU that can (`can_clamp`) or can't
+/// clamp it (wgpu's OpenGL backend - see docs/graphics_backend.md). Where it
+/// can't, there's no slope bias at all: unclamped it leaks light (see
+/// create_shadow_pipeline), so only the constant part stays.
+pub(crate) fn shadow_bias(can_clamp: bool) -> wgpu::DepthBiasState {
+    if can_clamp {
+        // The clamp is in depth (0..1 across the map's box, which runs
+        // CASTER_REACH and RECEIVER_REACH plus the box's own size along
+        // the sun - 210 to ~610 m): about 1 to 3 cm.
+        wgpu::DepthBiasState { constant: 1, slope_scale: 2.0, clamp: SHADOW_BIAS_CLAMP }
+    } else {
+        wgpu::DepthBiasState { constant: 1, slope_scale: 0.0, clamp: 0.0 }
+    }
 }
 
 /// Feeds `values`' exact bits to `hasher` - for telling whether a pose or a
@@ -322,21 +342,22 @@ pub(crate) fn hash_floats(values: &[f32], hasher: &mut impl Hasher) {
 impl ShadowRender {
     /// `model_layout` is the model pipelines' (the mesh's texture, the
     /// camera, the mesh's transform, the light) - the shadow pass is bound
-    /// the same way.
-    pub fn new(device: &wgpu::Device, settings: &Shadows, model_layout: &wgpu::PipelineLayout, camera_layout: &wgpu::BindGroupLayout, color_format: wgpu::TextureFormat) -> Self {
+    /// the same way. `bias`: see `shadow_bias`.
+    pub fn new(device: &wgpu::Device, settings: &Shadows, model_layout: &wgpu::PipelineLayout, camera_layout: &wgpu::BindGroupLayout, color_format: wgpu::TextureFormat, bias: wgpu::DepthBiasState) -> Self {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("shadow_depth"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("../../shaders/environment/shadow_depth.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(crate::rendering::models::model::with_part_poses(include_str!("../../shaders/environment/shadow_depth.wgsl")).into()),
         });
-        let depth_pipeline = create_shadow_pipeline(device, "shadow_depth", model_layout, &module, None);
-        let cutout_pipeline = create_shadow_pipeline(device, "shadow_cutout", model_layout, &module, Some("fs_cutout"));
+        let depth_pipeline = create_shadow_pipeline(device, "shadow_depth", model_layout, &module, None, bias);
+        let cutout_pipeline = create_shadow_pipeline(device, "shadow_cutout", model_layout, &module, Some("fs_cutout"), bias);
 
         let debug_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("shadow_debug_layout"),
             entries: &[wgpu::BindGroupLayoutEntry {
                 binding: 0,
                 visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Depth, view_dimension: wgpu::TextureViewDimension::D2Array, multisampled: false },
+                // As unfilterable floats, not Depth - see shadow_maps.wgsl.
+                ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: false }, view_dimension: wgpu::TextureViewDimension::D2Array, multisampled: false },
                 count: None,
             }],
         });
@@ -391,7 +412,7 @@ impl ShadowRender {
         });
 
         let (resolution, count) = Self::size_of(settings);
-        let (map, still_map, cascades) = Self::create_maps(device, camera_layout, resolution, count);
+        let (map, still_map, cascades, sun_views) = Self::create_maps(device, camera_layout, resolution, count);
         let debug_bind_group = Self::create_debug_bind_group(device, &debug_layout, &map.view);
         let restore_bind_group = Self::create_debug_bind_group(device, &debug_layout, &Self::array_view(&still_map));
         Self {
@@ -400,6 +421,7 @@ impl ShadowRender {
             restore_pipeline,
             restore_bind_group,
             cascades,
+            sun_views,
             resolution,
             camera_layout: camera_layout.clone(),
             depth_pipeline,
@@ -423,7 +445,7 @@ impl ShadowRender {
     /// `resolution` texels each way - the first with a comparison sampler
     /// (filtered, so every lookup already blends the 4 texels around it),
     /// and each cascade's layers and view from the sun.
-    fn create_maps(device: &wgpu::Device, camera_layout: &wgpu::BindGroupLayout, resolution: u32, count: u32) -> (Texture, wgpu::Texture, Vec<Cascade>) {
+    fn create_maps(device: &wgpu::Device, camera_layout: &wgpu::BindGroupLayout, resolution: u32, count: u32) -> (Texture, wgpu::Texture, Vec<Cascade>, SunViews) {
         let maps = |label, usage| device.create_texture(&wgpu::TextureDescriptor {
             label: Some(label),
             size: wgpu::Extent3d { width: resolution, height: resolution, depth_or_array_layers: count },
@@ -454,20 +476,28 @@ impl ShadowRender {
             array_layer_count: Some(1),
             ..Default::default()
         });
+        let size = std::mem::size_of::<SunView>() as u64;
+        let alignment = device.limits().min_uniform_buffer_offset_alignment as u64;
+        let stride = size.div_ceil(alignment) * alignment;
+        // Written before it's first read (see `update`).
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("shadow_sun_views"),
+            size: stride * count as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let cascades = (0..count).map(|index| {
-            let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("shadow_sun_view"),
-                contents: bytemuck::cast_slice(&[SunView { view_proj: Matrix4::identity().into(), view_position: [0.0, 0.0, 0.0, 1.0], near: 0.0, far: 1.0, orthographic: 1.0, _padding: 0.0, forward: [0.0, -1.0, 0.0, 0.0] }]),
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            });
             let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("shadow_sun_view"),
                 layout: camera_layout,
-                entries: &[wgpu::BindGroupEntry { binding: 0, resource: buffer.as_entire_binding() }],
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer: &buffer, offset: stride * index as u64, size: wgpu::BufferSize::new(size) }),
+                }],
             });
-            Cascade { view: layer(&texture, index), still_view: layer(&still_map, index), buffer, bind_group, view_proj: Matrix4::identity(), half: 1.0, placed: 0, still_drawn: None, copied: None }
+            Cascade { view: layer(&texture, index), still_view: layer(&still_map, index), bind_group, view_proj: Matrix4::identity(), half: 1.0, placed: 0, still_drawn: None, copied: None }
         }).collect();
-        (Texture { texture, view, sampler }, still_map, cascades)
+        (Texture { texture, view, sampler }, still_map, cascades, SunViews { buffer, stride })
     }
 
     /// Every layer of `maps`, as the 2D array the shaders read - an array
@@ -500,7 +530,7 @@ impl ShadowRender {
     /// so it has to be built again too (see Renderer::set_shadows).
     pub fn resize(&mut self, device: &wgpu::Device, settings: &Shadows) {
         let (resolution, count) = Self::size_of(settings);
-        (self.map, self.still_map, self.cascades) = Self::create_maps(device, &self.camera_layout, resolution, count);
+        (self.map, self.still_map, self.cascades, self.sun_views) = Self::create_maps(device, &self.camera_layout, resolution, count);
         self.debug_bind_group = Self::create_debug_bind_group(device, &self.debug_layout, &self.map.view);
         self.restore_bind_group = Self::create_debug_bind_group(device, &self.debug_layout, &Self::array_view(&self.still_map));
         self.resolution = resolution;
@@ -520,6 +550,8 @@ impl ShadowRender {
         // The camera in the sun's view - x, y across the map, z along the sun.
         let across = view.transform_vector(&camera_position);
 
+        // Every cascade's SunView, at its offset - one write for them all.
+        let mut views = vec![0u8; self.sun_views.stride as usize * self.cascades.len()];
         let mut fit = CascadeFit { view_proj: [[[0.0; 4]; 4]; MAX_CASCADES], texel: [0.0; MAX_CASCADES], radius: [0.0; MAX_CASCADES] };
         let last = self.cascades.len() - 1;
         let resolution = self.resolution;
@@ -547,7 +579,9 @@ impl ShadowRender {
             let raw: [[f32; 4]; 4] = view_proj.into();
             // The sun looks down its view's -z.
             let forward = -Vector3::new(view[(2, 0)], view[(2, 1)], view[(2, 2)]);
-            queue.write_buffer(&cascade.buffer, 0, bytemuck::cast_slice(&[SunView { view_proj: raw, view_position: [0.0, 0.0, 0.0, 1.0], near: 0.0, far: 1.0, orthographic: 1.0, _padding: 0.0, forward: [forward.x, forward.y, forward.z, 0.0] }]));
+            let sun_view = SunView { view_proj: raw, view_position: [0.0, 0.0, 0.0, 1.0], near: 0.0, far: 1.0, orthographic: 1.0, _padding: 0.0, forward: [forward.x, forward.y, forward.z, 0.0] };
+            let offset = self.sun_views.stride as usize * index;
+            views[offset..offset + std::mem::size_of::<SunView>()].copy_from_slice(bytemuck::bytes_of(&sun_view));
 
             let mut hasher = DefaultHasher::new();
             hash_floats(&[grid.x, grid.y, grid.z, step, half], &mut hasher);
@@ -559,6 +593,7 @@ impl ShadowRender {
             fit.texel[index] = texel;
             fit.radius[index] = reach;
         }
+        queue.write_buffer(&self.sun_views.buffer, 0, &views);
         fit
     }
 

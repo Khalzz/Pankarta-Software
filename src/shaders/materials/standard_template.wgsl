@@ -28,6 +28,9 @@ struct Transform {
     bounds_min: vec4<f32>,
     // Its material's emissive factor (rgb, linear) - see `emissive`.
     emissive: vec4<f32>,
+    // Its entry in its model's pose buffer (x), and how many entries one
+    // pose has (y) - see `part_matrix`.
+    part: vec4<u32>,
 };
 
 struct Light {
@@ -482,7 +485,14 @@ struct InstanceInput {
 
     // 1 if shadows fall on it, 0 if not (its node's Model::receives_shadows).
     @location(12) receives_shadows: f32,
+
+    // Which of its model's poses it's drawn in (see `part_matrix`).
+    @location(13) pose: f32,
 };
+
+// Where the mesh is in its model, in the instance's pose (the engine fills
+// this in - see docs/instanced_parts.md).
+//#part_poses
 
 struct VertexOutput {
     @builtin(position) clip_position: vec4<f32>,
@@ -512,7 +522,7 @@ fn vs_main(model: VertexInput, instance: InstanceInput) -> VertexOutput {
         instance.normal_matrix_2,
     );
 
-    let world_position = model_matrix * transform.model_matrix * vec4<f32>(model.position, 1.0);
+    let world_position = model_matrix * part_matrix(instance.pose) * vec4<f32>(model.position, 1.0);
     let v = vertex(VertexIn(world_position.xyz, normal_matrix * model.normal, model.tex_coords));
 
     var out: VertexOutput;

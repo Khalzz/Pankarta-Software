@@ -8,7 +8,7 @@ use crate::app::App;
 use crate::rendering::lines::Lines;
 use crate::rendering::renderer::Renderer;
 use crate::rendering::frame::{FramePlan, FrameStep};
-use crate::rendering::instance_management::ModelDataInstance;
+use crate::rendering::instance_management::{mesh_material, ModelDataInstance};
 use crate::rendering::render_pipeline::shadow_renderer::Cascade;
 use crate::rendering::render_sets::RenderSets;
 use crate::rendering::gizmos::renderer::GIZMO_TEXT;
@@ -26,12 +26,21 @@ pub(super) fn mesh_base_name(key: &str) -> &str {
     key.split("#prim").next().unwrap_or(key)
 }
 
-/// A model's instances, as runs of one material each (see
-/// ModelDataInstance::material_ranges) - or, before the first frame's are
-/// worked out, all of them with engine/standard.
-pub(super) fn material_runs(model: &ModelDataInstance) -> impl Iterator<Item = (&str, std::ops::Range<u32>)> {
-    let before_first_frame = model.material_ranges.is_empty().then(|| (STANDARD, 0..model.instance_count));
-    model.material_ranges.iter().map(|(material, instances)| (material.as_str(), instances.clone())).chain(before_first_frame)
+/// A model's instances, as runs of one material and one set of mesh
+/// materials each (see ModelDataInstance::material_ranges, run_meshes) - or,
+/// before the first frame's are worked out, all of them with
+/// engine/standard.
+pub(super) fn material_runs(model: &ModelDataInstance) -> impl Iterator<Item = (&str, std::ops::Range<u32>, &[(String, String)])> {
+    let before_first_frame = model.material_ranges.is_empty().then(|| (STANDARD, 0..model.instance_count, &[][..]));
+    model.material_ranges.iter().zip(model.run_meshes.iter())
+        .map(|((material, instances), meshes)| (material.as_str(), instances.clone(), &meshes[..]))
+        .chain(before_first_frame)
+}
+
+/// The material a run drawn with `material` and the mesh materials `meshes`
+/// draws the mesh `mesh_key` with: the mesh's own, else `material`.
+pub(super) fn run_mesh_material<'a>(meshes: &'a [(String, String)], mesh_key: &str, material: &'a str) -> &'a str {
+    mesh_material(meshes, mesh_base_name(mesh_key)).unwrap_or(material)
 }
 
 /// What `hashing` writes into a fresh hasher, as one number.
@@ -285,6 +294,9 @@ impl App {
                 for (material, _) in &model.material_ranges {
                     material.hash(hasher);
                 }
+                for meshes in &model.run_meshes {
+                    meshes.hash(hasher);
+                }
             }));
         }
         for (key, material) in &self.ui.ui_rendering.materials {
@@ -319,10 +331,8 @@ impl App {
             })
             .collect();
         // Every node's material instance - its shader and its own values -
-        // and its model's mesh materials.
-        for model in self.assets.models.drawn.values_mut() {
-            model.mesh_materials.clear();
-        }
+        // and its meshes' (see InstanceData::mesh_materials).
+        let mut mesh_keys: HashSet<String> = HashSet::new();
         // Textures loaded with the scene are ready; one a node spawned since
         // brought is loaded now, through the AssetManager.
         if let Some(content) = self.scene_manager.content() {
@@ -341,21 +351,18 @@ impl App {
                 let params = origin_params(material, &self.origin);
                 self.renderer.shaders.set_instance(&key, &material.shader, params.as_ref().unwrap_or(&material.params));
                 self.renderer.shaders.set_instance_texture(&key, material.texture.as_deref());
-                if material.meshes.is_empty() {
-                    continue;
-                }
-                let Some(model) = content.renderizable_instances.get(&draw.id).and_then(|instance| self.assets.models.drawn.get_mut(&instance.model_ref)) else { continue };
                 for (mesh, mesh_material) in &material.meshes {
                     let key = mesh_material.mesh_key(&draw.id, mesh);
                     let params = origin_params(mesh_material, &self.origin);
                     self.renderer.shaders.set_instance(&key, &mesh_material.shader, params.as_ref().unwrap_or(&mesh_material.params));
                     self.renderer.shaders.set_instance_texture(&key, mesh_material.texture.as_deref());
-                    model.mesh_materials.insert(mesh.clone(), key);
+                    mesh_keys.insert(key);
                 }
             }
         }
         let mut materials: HashSet<String> = self.assets.models.drawn.values()
-            .flat_map(|model| model.material_ranges.iter().map(|(material, _)| material.clone()).chain(model.mesh_materials.values().cloned()))
+            .flat_map(|model| model.material_ranges.iter().map(|(material, _)| material.clone()))
+            .chain(mesh_keys)
             .collect();
         materials.insert(STANDARD.to_owned());
         self.renderer.material_placements.clear();
@@ -420,11 +427,11 @@ impl App {
         for (model_ref, model) in &self.assets.models.drawn {
             for meshes in model.model.mesh_lists.values() {
                 for (mesh_key, mesh) in meshes {
-                    let own = model.mesh_materials.get(mesh_base_name(mesh_key));
-                    let keys: Vec<&String> = match own {
-                        Some(key) => vec![key],
-                        None => model.material_ranges.iter().map(|(key, _)| key).collect(),
-                    };
+                    let mut keys: Vec<&str> = model.material_ranges.iter().zip(&model.run_meshes)
+                        .map(|((material, _), meshes)| run_mesh_material(meshes, mesh_key, material))
+                        .collect();
+                    keys.sort_unstable();
+                    keys.dedup();
                     for key in keys {
                         let placed = self.renderer.material_placements.get(key).is_some_and(|placement| *placement != Placement::Error);
                         if placed && self.renderer.shaders.has_group0(key) {
@@ -523,8 +530,9 @@ impl App {
     fn still_caster_materials(&self) -> u64 {
         let mut total = 0u64;
         for (model_ref, model) in self.drawn_models().filter(|(_, model)| model.shadow_runs.iter().any(|run| run.still)) {
-            let runs = model.shadow_runs.iter().filter(|run| run.still).map(|run| ("", &run.material));
-            let meshes = model.mesh_materials.iter().map(|(mesh, material)| (mesh.as_str(), material));
+            let still = model.shadow_runs.iter().filter(|run| run.still);
+            let runs = still.clone().map(|run| ("", &run.material));
+            let meshes = still.flat_map(|run| run.meshes.iter().map(|(mesh, material)| (mesh.as_str(), material)));
             for (mesh, material) in runs.chain(meshes) {
                 total = total.wrapping_add(hash_of(|hasher| {
                     let error = self.renderer.material_placements.get(material).map(|placement| *placement == Placement::Error);
@@ -580,7 +588,7 @@ impl App {
                         if !mesh.visible || (list == "transparent" && !cutout) {
                             continue;
                         }
-                        let key = model_data.mesh_materials.get(mesh_base_name(mesh_key)).map_or(run.material.as_str(), String::as_str);
+                        let key = run_mesh_material(&run.meshes, mesh_key, &run.material);
                         let Some(placement) = self.renderer.material_placements.get(key) else { continue };
                         let error = *placement == Placement::Error;
                         if !error && !self.renderer.shaders.settings(key).is_none_or(|settings| settings.casts_shadows) {

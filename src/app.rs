@@ -19,7 +19,7 @@ use crate::rendering::egui_overlay::DebugUi;
 use crate::rendering::gizmos::Gizmos;
 use crate::rendering::graphics_backend::GraphicsBackend;
 use crate::rendering::enviroment::environment::PreparedEnvironment;
-use crate::rendering::instance_management::{InstanceRaw, ShadowRun};
+use crate::rendering::instance_management::{InstanceRaw, MeshMaterials, PoseSlot, ShadowRun};
 use crate::rendering::render_pipeline::shadow_renderer::{hash_floats, Held, ShadowFilter};
 use crate::rendering::renderer::Renderer;
 use crate::rendering::ui::ui::Ui;
@@ -227,7 +227,9 @@ impl App {
         // the same direction, so disc, lighting and glint all agree. No sun:
         // no sunlight, no disc - only the ambient light.
         const SUN_DISTANCE: f32 = 1.0e9;
+        let finding = crate::tooling::profile::scope("lighting: find sun");
         let sun = self.sun();
+        drop(finding);
         if let Some((toward, radiance, _)) = sun {
             let light_position = toward * SUN_DISTANCE;
             self.renderer.light.uniform.position = [light_position.x, light_position.y, light_position.z];
@@ -241,6 +243,7 @@ impl App {
         let has_camera = self.scene_manager.cameras().is_some_and(|cameras| cameras.has_active_camera());
         let shadowing = sun.filter(|(_, _, shadows)| *shadows && has_camera && self.renderer.shadows().enabled);
         self.renderer.shadows.active = shadowing.is_some();
+        let cascades_scope = crate::tooling::profile::scope("lighting: shadow cascades");
         if let Some((toward, _, _)) = shadowing {
             let settings = self.renderer.shadows();
             let fit = self.renderer.shadows.update(&self.renderer.queue, toward, camera_position, &settings);
@@ -252,6 +255,8 @@ impl App {
         } else {
             self.renderer.light.uniform.shadow_params[0] = 0.0;
         }
+        drop(cascades_scope);
+        let _writing = crate::tooling::profile::scope("lighting: write buffers");
         self.renderer.light.uniform.shadow_debug[0] = if self.renderer.debug.shadow_cascades { 1.0 } else { 0.0 };
         self.renderer.light.uniform.shadow_debug[1] = if self.renderer.shadows().filter == ShadowFilter::Scattered { 1.0 } else { 0.0 };
         self.renderer.light.uniform.ambient = self.renderer.ambient_light();
@@ -1053,6 +1058,7 @@ impl App {
         // (camera-relative) and its biggest scale.
         struct Placed<'a> {
             material: &'a str,
+            meshes: &'a MeshMaterials,
             shadows: u8,
             raw: InstanceRaw,
             position: Vector3<f32>,
@@ -1062,10 +1068,9 @@ impl App {
         // Updated in place - every instance has its entry, so one left over
         // (its instance gone) makes there more entries than instances.
         let mut poses = std::mem::take(&mut self.renderer.shadows.poses);
-        // Whether a material's shader, or one of a model's meshes', moves
-        // vertices in the shadow pass - asked once a frame each, not per
-        // instance.
-        let mut model_moves: FxHashMap<&str, bool> = FxHashMap::default();
+        // Whether a material's shader (an instance's, or one of its meshes')
+        // moves vertices in the shadow pass - asked once a frame each, not
+        // per instance.
         let mut material_moves: FxHashMap<&str, bool> = FxHashMap::default();
         let now = std::time::Instant::now();
         // Every drawn model's meshes' places on it, which an animation moves
@@ -1095,6 +1100,12 @@ impl App {
         // Which still casters there are, where, drawn with what - summed, so
         // it doesn't matter which order they come in.
         let mut still_casters = 0u64;
+        // The models with instances in poses of their own - most have none,
+        // and then an instance's isn't looked up.
+        let posed: FxHashMap<&str, &HashMap<String, PoseSlot>> = self.assets.models.drawn.iter()
+            .filter(|(_, model)| !model.pose_slots.is_empty())
+            .map(|(model_ref, model)| (model_ref.as_str(), &model.pose_slots))
+            .collect();
         if let Some(content) = self.scene_manager.content() {
             for (id, renderizable) in content.renderizable_instances.iter() {
                 let transform = &renderizable.transform;
@@ -1118,13 +1129,15 @@ impl App {
                 };
                 let model_meshes = meshes.get(&renderizable.model_ref);
                 let shaders = &self.renderer.shaders;
-                let drawn = &self.assets.models.drawn;
-                let moves = *material_moves.entry(renderizable.material.as_str())
-                    .or_insert_with(|| shaders.shadow_pipeline(&renderizable.material).is_some())
-                    || *model_moves.entry(renderizable.model_ref.as_str())
-                        .or_insert_with(|| drawn.get(&renderizable.model_ref).is_some_and(|model| model.mesh_materials.values().any(|key| shaders.shadow_pipeline(key).is_some())));
+                let moves = std::iter::once(renderizable.material.as_str())
+                    .chain(renderizable.mesh_materials.iter().map(|(_, key)| key.as_str()))
+                    .any(|key| *material_moves.entry(key).or_insert_with(|| shaders.shadow_pipeline(key).is_some()));
+                // Its own pose (see docs/instanced_parts.md), if it has one:
+                // its meshes hold still when it does.
+                let own_pose = posed.get(renderizable.model_ref.as_str()).and_then(|slots| slots.get(id));
                 let still = pose_still
                     && model_meshes.is_none_or(|meshes| meshes.is_still(now))
+                    && own_pose.is_none_or(|slot| slot.held.is_still(now))
                     && !moves;
                 let shadows = match (renderizable.casts_shadows, still) {
                     (false, _) => 2,
@@ -1133,14 +1146,16 @@ impl App {
                 };
                 if shadows == 0 {
                     let mut hasher = FxHasher::default();
-                    (id, &renderizable.model_ref, &renderizable.material, model_meshes.map(|meshes| meshes.value)).hash(&mut hasher);
+                    (id, &renderizable.model_ref, &renderizable.material, &*renderizable.mesh_materials, model_meshes.map(|meshes| meshes.value), own_pose.map(|slot| slot.held.value)).hash(&mut hasher);
                     hash_floats(&pose, &mut hasher);
                     still_casters = still_casters.wrapping_add(hasher.finish());
                 }
                 let mut raw = InstanceRaw::from_transform(transform, camera_position);
                 raw.receives_shadows = if renderizable.receives_shadows { 1.0 } else { 0.0 };
+                raw.pose = own_pose.map_or(0.0, |slot| slot.pose as f32);
                 model_instances.entry(renderizable.model_ref.as_str()).or_default().push(Placed {
                     material: renderizable.material.as_str(),
+                    meshes: &renderizable.mesh_materials,
                     shadows,
                     raw,
                     position: transform.position - camera_position,
@@ -1162,13 +1177,16 @@ impl App {
         let _grouping = crate::tooling::profile::scope("inst runs");
         for (model_ref, model) in self.assets.models.drawn.iter_mut() {
             model.material_ranges.clear();
+            model.run_meshes.clear();
             model.shadow_runs.clear();
             let Some(instances) = model_instances.get_mut(model_ref.as_str()) else { continue };
-            instances.sort_by(|a, b| a.material.cmp(b.material).then(a.shadows.cmp(&b.shadows)));
+            instances.sort_by(|a, b| a.material.cmp(b.material).then_with(|| a.meshes.cmp(b.meshes)).then(a.shadows.cmp(&b.shadows)));
+            let same_run = |a: &Placed, b: &Placed| a.material == b.material && a.meshes == b.meshes;
             let mut start = 0;
             for index in 1..=instances.len() {
-                if index == instances.len() || instances[index].material != instances[start].material {
+                if index == instances.len() || !same_run(&instances[index], &instances[start]) {
                     model.material_ranges.push((instances[start].material.to_owned(), start as u32..index as u32));
+                    model.run_meshes.push(instances[start].meshes.clone());
                     start = index;
                 }
             }
@@ -1177,26 +1195,37 @@ impl App {
                 mesh.visible.hash(&mut shown);
             }
             model.shown_meshes = shown.finish();
-            // The shadow runs, each in the sphere around its instances.
+            // The shadow runs, each in the sphere around its instances. A
+            // run of up to SHADOW_SINGLES instances is split into one per
+            // instance: one sphere around jets kilometres apart would put
+            // them all into every cascade (see Cascade::sees) - as each was
+            // when it had its own copy of the model. A bigger one stays
+            // whole, so its draws don't grow with its instances.
+            const SHADOW_SINGLES: usize = 16;
             let radius = model.model.radius();
             let mut start = 0;
             for index in 1..=instances.len() {
                 let first = &instances[start];
-                if index < instances.len() && instances[index].material == first.material && instances[index].shadows == first.shadows {
+                if index < instances.len() && same_run(&instances[index], first) && instances[index].shadows == first.shadows {
                     continue;
                 }
                 if first.shadows < 2 {
-                    let run = &instances[start..index];
-                    let low = run.iter().fold(first.position, |low, placed| low.inf(&placed.position));
-                    let high = run.iter().fold(first.position, |high, placed| high.sup(&placed.position));
-                    let size = run.iter().fold(0.0f32, |size, placed| size.max(placed.size));
-                    model.shadow_runs.push(ShadowRun {
-                        material: first.material.to_owned(),
-                        instances: start as u32..index as u32,
-                        still: first.shadows == 0,
-                        center: (low + high) / 2.0,
-                        radius: (high - low).norm() / 2.0 + radius * size,
-                    });
+                    let piece = if index - start <= SHADOW_SINGLES { 1 } else { index - start };
+                    for piece_start in (start..index).step_by(piece) {
+                        let piece_end = (piece_start + piece).min(index);
+                        let run = &instances[piece_start..piece_end];
+                        let low = run.iter().fold(run[0].position, |low, placed| low.inf(&placed.position));
+                        let high = run.iter().fold(run[0].position, |high, placed| high.sup(&placed.position));
+                        let size = run.iter().fold(0.0f32, |size, placed| size.max(placed.size));
+                        model.shadow_runs.push(ShadowRun {
+                            material: first.material.to_owned(),
+                            meshes: first.meshes.clone(),
+                            instances: piece_start as u32..piece_end as u32,
+                            still: first.shadows == 0,
+                            center: (low + high) / 2.0,
+                            radius: (high - low).norm() / 2.0 + radius * size,
+                        });
+                    }
                 }
                 start = index;
             }

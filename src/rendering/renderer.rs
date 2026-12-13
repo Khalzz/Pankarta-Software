@@ -14,7 +14,7 @@ use crate::rendering::models::model::Mesh;
 use crate::rendering::models::textures::Texture;
 use crate::rendering::render_pipeline::blur_renderer::{offscreen_texture, BlurRender};
 use crate::rendering::render_pipeline::depth_renderer::DepthRender;
-use crate::rendering::render_pipeline::shadow_renderer::{ShadowRender, Shadows};
+use crate::rendering::render_pipeline::shadow_renderer::{shadow_bias, ShadowRender, Shadows};
 use crate::rendering::render_sets::RenderSets;
 use crate::rendering::shader_library::{Placement, ShaderLibrary, BUILTIN_SCREEN_INPUTS};
 use crate::window::Window;
@@ -177,6 +177,14 @@ impl Renderer {
         },
     ).await.map_err(|error| format!("the GPU couldn't start on {backend}: {error}"))?;
 
+    // Mesh places from the pose buffer where vertex shaders can read storage
+    // buffers - see docs/instanced_parts.md. Before any mesh layout is made.
+    let parts_in_storage = adapter.get_downlevel_capabilities().flags.contains(wgpu::DownlevelFlags::VERTEX_STORAGE);
+    if !parts_in_storage {
+        log::info!("vertex shaders can't read storage buffers here ({backend}) - meshes are placed from their uniforms");
+    }
+    crate::rendering::models::model::set_parts_in_storage(parts_in_storage);
+
     // Surface settings
     let surface_caps = surface.get_capabilities(&adapter);
     let surface_format = surface_caps.formats;
@@ -246,7 +254,13 @@ impl Renderer {
         bind_group_layouts: &[&Texture::create_bind_group_layout(&device), &camera_resources.bind_group_layout, &Mesh::create_bind_group_layout(&device), &Light::create_bind_group_layout(&device)],
         push_constant_ranges: &[],
     });
-    let shadows = ShadowRender::new(&device, &shadow_settings, &model_layout, &camera_resources.bind_group_layout, config.format);
+    // OpenGL can't clamp a depth bias - see docs/graphics_backend.md.
+    let can_clamp_bias = adapter.get_downlevel_capabilities().flags.contains(wgpu::DownlevelFlags::DEPTH_BIAS_CLAMP);
+    if !can_clamp_bias {
+        log::info!("this GPU can't clamp a depth bias ({backend}) - shadows without a slope bias");
+    }
+    let shadow_bias = shadow_bias(can_clamp_bias);
+    let shadows = ShadowRender::new(&device, &shadow_settings, &model_layout, &camera_resources.bind_group_layout, config.format, shadow_bias);
     let light = Light::new(&device, &config, &camera_resources, &shadows.map);
 
     // Every model is drawn with a shader from here, by its material's name
@@ -264,6 +278,7 @@ impl Renderer {
             light.rendering_data.bind_group_layout.clone(),
         ],
     );
+    shaders.shadow_bias = shadow_bias;
     // What shaders that `reads: [Depth]` get - see ShaderLibrary::set_depth_copy.
     shaders.set_depth_copy(depth_render.foam_depth_copy.view.clone(), depth_render.foam_depth_copy.sampler.clone());
     shaders.set_screen_inputs(Self::screen_inputs(&blur, &HashMap::new()));

@@ -125,6 +125,14 @@ path = "examples/3D/far_from_origin.rs"
 name = "scene_loading"
 path = "examples/scenes/loading.rs"
 
+[[example]]
+name = "triangle"
+path = "examples/backends/triangle.rs"
+
+[[example]]
+name = "blink_repro"
+path = "examples/backends/blink_repro.rs"
+
 [dependencies.gltf]
 version = "1.4"
 features = ["extras", "names", "utils", "KHR_materials_emissive_strength"]

@@ -189,21 +189,31 @@ pub(crate) fn load_model_with(file_name: &str, read: &dyn Fn(&Path) -> anyhow::R
     });
 
     let mut mesh_lists = HashMap::new();
-    let mut geometry = ModelGeometry::default();
+    let parts = gltf.scenes().flat_map(|scene| scene.nodes()).map(count_parts).sum();
+    let mut geometry = ModelGeometry::new(device, parts, file_name);
 
     for scene in gltf.scenes() {
         for node in scene.nodes() {
             traverse_node(node, &buffer_data, device, queue, transform_bind_group_layout, &mut mesh_lists, &mut geometry, file_name, None, default_material_index, &materials, double_sided)?;
         }
     }
-    let (vertex_buffer, index_buffer) = geometry.upload(device, file_name);
+    let (vertex_buffer, index_buffer, poses, part_count) = geometry.upload(device, file_name);
 
     Ok(model::Model {
         mesh_lists,
         materials,
         vertex_buffer,
         index_buffer,
+        poses,
+        part_count,
+        pose_capacity: 1,
     })
+}
+
+/// How many meshes `traverse_node` makes from `node` and its children: one
+/// per primitive.
+fn count_parts(node: gltf::Node<'_>) -> u32 {
+    node.mesh().map_or(0, |mesh| mesh.primitives().len() as u32) + node.children().map(count_parts).sum::<u32>()
 }
 
 /// Every mesh of a `.gltf`/`.glb` file as collision geometry - by its
@@ -393,12 +403,13 @@ fn traverse_node(node: gltf::Node<'_>, buffer_data: &[Vec<u8>], device: &wgpu::D
             let material_index = primitive.material().index().unwrap_or(default_material_index);
             let material = &materials[material_index];
             let emissive = model::Emissive { texture: material.emissive_texture.clone(), color: material.emissive };
+            let part = geometry.add_part(queue, &transform);
             let transform_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("Transform Buffer"),
-                contents: bytemuck::cast_slice(&[model::MeshUniform::new(&transform, (lo, hi), emissive.color)]),
+                contents: bytemuck::cast_slice(&[model::MeshUniform::new(&transform, (lo, hi), emissive.color, &part)]),
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             });
-            let transform_bind_group = model::mesh_bind_group(device, transform_bind_group_layout, &transform_buffer, &emissive.texture, "transform bind group");
+            let transform_bind_group = model::mesh_bind_group(device, transform_bind_group_layout, &transform_buffer, &part, &emissive.texture, "transform bind group");
 
             let node_name = node.name().map(str::to_owned).unwrap_or_else(|| format!("node{}", node.index()));
             let key = if primitive.index() == 0 {
@@ -425,6 +436,7 @@ fn traverse_node(node: gltf::Node<'_>, buffer_data: &[Vec<u8>], device: &wgpu::D
                 local_bounds: (lo, hi),
                 visible: true,
                 emissive,
+                part,
             };
 
             let list = if primitive.material().alpha_mode() == gltf::material::AlphaMode::Blend || primitive.material().alpha_mode() == gltf::material::AlphaMode::Mask {

@@ -158,7 +158,9 @@ for mesh in model.meshes() { println!("{}", mesh.name()); }
 
 - `mesh_mut(name)` / `mesh(name)` / `meshes_mut()` / `meshes()` return `ModelMesh`es: `transform` (where it sits in the model, starting where the file put it) and `visible` are public; `name()`, `original_transform()`, `local_bounds()`, `rotate_from_original(rotation)` and `reset()` help.
 - They're empty until the file is loaded: from when the node is spawned (for nodes spawned in `on_spawn`, once the scene has loaded - so use them from a behaviour's `update`).
-- A node shares the one loaded copy of its file with every other node using it until one of its meshes changes. From then on it's drawn with its own light copy (see `Model::share`: its own mesh transforms, the same geometry and textures), so nothing else moves with it. That node no longer shares an instance buffer with the others.
+- A node shares the one loaded copy of its file with every other node using it, even once its meshes change: from then on it gets a **pose of its own** in that copy, a set of its meshes' places the vertex shader reads instead of the file's (a hidden mesh is shrunk to nothing there). So nothing else moves with it, and it's still drawn together with the others. See docs/instanced_parts.md.
+- A node with changed meshes gets its own light copy of the file instead (see `Model::share`: its own mesh transforms, the same geometry and textures, its own instance buffer) when a pose can't show it: when it shows a mesh `hide_meshes` hid, or on a GPU whose vertex shaders can't read storage buffers (some OpenGL).
+- Materials on a file's meshes (`part_material`, `Material::meshes`) are the node's, not the file's: nodes with the same material and the same mesh materials are drawn together, and a node whose mesh materials differ (or have values of their own, `.param(..)`) is drawn in a run of its own, every mesh of the file once more.
 - An object with several materials is one `ModelMesh` (all its `#primN` pieces move together).
 
 ### Glowing parts (emissive)

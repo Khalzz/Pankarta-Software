@@ -106,9 +106,13 @@ pub struct Model {
     /// `mesh_mut`).
     meshes: Vec<ModelMesh>,
     meshes_read: bool,
-    /// Drawn with a copy of the file of its own - from when one of `meshes`
-    /// was first changed. Until then it shares the one loaded copy (and its
-    /// instance buffer) with every other node using the file.
+    /// One of `meshes` has been changed: drawn with them where it put them
+    /// - in a pose of its own in the file's shared copy (see
+    /// docs/instanced_parts.md), or on `own_copy`. Until then it's drawn
+    /// in the file's own pose.
+    posed: bool,
+    /// Drawn with a copy of the file of its own - a posed model that can't
+    /// have a pose in the shared one (see `check_own_copy`).
     own_copy: bool,
 }
 
@@ -134,6 +138,7 @@ impl Model {
             hidden: None,
             meshes: Vec::new(),
             meshes_read: false,
+            posed: false,
             own_copy: false,
         }
     }
@@ -304,12 +309,24 @@ impl Model {
         self.meshes_read = true;
     }
 
-    /// Takes a copy of the file of its own once one of its meshes changed.
-    /// Kept from then on, so it isn't put back on and off the shared one.
+    /// Posed once one of its meshes changed - kept from then on, so it
+    /// isn't put on and off a pose. A posed model takes a copy of the file
+    /// of its own (kept too) where a pose in the shared one can't show it:
+    /// where vertex shaders can't read the pose buffer, or when it shows a
+    /// mesh its file's copy hides (see `hide_meshes`).
     pub(crate) fn check_own_copy(&mut self) {
-        if !self.own_copy && self.meshes.iter().any(ModelMesh::changed) {
-            self.own_copy = true;
+        if !self.posed && self.meshes.iter().any(ModelMesh::changed) {
+            self.posed = true;
         }
+        if self.posed && !self.own_copy {
+            self.own_copy = !loaded::parts_in_storage()
+                || self.meshes.iter().any(|mesh| mesh.visible && !mesh.shown);
+        }
+    }
+
+    /// Whether it's drawn in a pose of its own in its file's shared copy.
+    pub(crate) fn has_own_pose(&self) -> bool {
+        self.posed && !self.own_copy
     }
 
     /// The key its own copy of the file is kept under, on node `node` -
@@ -389,21 +406,22 @@ mod tests {
     }
 
     #[test]
-    fn a_model_shares_its_file_until_one_of_its_meshes_changes() {
+    fn a_model_gets_a_pose_of_its_own_once_one_of_its_meshes_changes() {
         let mut model = loaded_file("models/f16.glb", &["rudder", "left_aleron", "Afterburner"]);
         model.check_own_copy();
-        assert_eq!(model.own_copy_key("jet"), None);
-        assert!(model.file_draw("jet").unwrap().2.is_none());
+        assert!(!model.has_own_pose());
 
         model.mesh_mut("left_aleron").unwrap().rotate_from_original(UnitQuaternion::from_axis_angle(&Vector3::x_axis(), 0.3));
         model.check_own_copy();
-        assert_eq!(model.own_copy_key("jet").as_deref(), Some("models/f16.glb#node:jet"));
-        assert_eq!(model.file_draw("jet").unwrap().2.as_deref(), Some("node:jet"));
+        assert!(model.has_own_pose());
+        // Still the file's shared copy.
+        assert_eq!(model.own_copy_key("jet"), None);
+        assert!(model.file_draw("jet").unwrap().2.is_none());
 
         // Kept, even once it's back where it was.
         model.mesh_mut("left_aleron").unwrap().reset();
         model.check_own_copy();
-        assert!(model.own_copy_key("jet").is_some());
+        assert!(model.has_own_pose());
     }
 
     #[test]
@@ -411,7 +429,20 @@ mod tests {
         let mut model = loaded_file("models/f16.glb", &["Afterburner"]);
         model.mesh_mut("Afterburner").unwrap().visible = false;
         model.check_own_copy();
-        assert!(model.own_copy_key("jet").is_some());
+        assert!(model.has_own_pose());
         assert!(model.mesh("nope").is_none());
+    }
+
+    #[test]
+    fn a_posed_model_with_mesh_materials_keeps_the_shared_copy() {
+        let mut model = loaded_file("models/f16.glb", &["rudder", "lamps"]).part_material("lamps", Material::shader("lamp").param("lit", 1.0));
+        model.mesh_mut("rudder").unwrap().visible = false;
+        model.check_own_copy();
+        assert!(model.has_own_pose());
+        assert_eq!(model.own_copy_key("jet"), None);
+        // Its mesh materials go with the instance, as its material does.
+        let (_, _, variant, material) = model.file_draw("jet").unwrap();
+        assert_eq!(variant, None);
+        assert_eq!(material.unwrap().meshes["lamps"].mesh_key("jet", "lamps"), "lamp@jet/lamps");
     }
 }

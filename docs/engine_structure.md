@@ -1,7 +1,9 @@
 # How the engine is laid out
 
-The engine is being reorganized into three layers. The move is in progress: the
-UI goes first, and the rest follows.
+The engine is being reorganized into three layers. The move is in progress. The
+UI's own code is all in `src/ui/`. It still imports `app`, `window`, `rendering`
+and `input` directly, because those haven't moved into `core` (or become systems
+of their own) yet. The rest follows.
 
 ## core: what runs the engine
 

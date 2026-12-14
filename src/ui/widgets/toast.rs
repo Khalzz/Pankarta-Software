@@ -199,7 +199,7 @@ pub struct Toasts {
 }
 
 struct ActiveToast {
-    /// Its top-level UI key (in Ui::overlay too).
+    /// Its layer's key in `Ui::layers`.
     key: String,
     full_width: f32,
     height: f32,

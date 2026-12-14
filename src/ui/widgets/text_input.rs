@@ -198,7 +198,7 @@ pub fn text_input(placeholder: &str, style: &TextInputStyle) -> UiNode {
 }
 
 /// What a text input holds - kept on its `UiNode` (see `UiNode::input_value`),
-/// updated every frame in its layout pass.
+/// updated every frame in its input pass (see `UiNode::input`).
 pub struct TextInputState {
     pub(crate) value: String,
     /// Where the caret is, in characters from the start.

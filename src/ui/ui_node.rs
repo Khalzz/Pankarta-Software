@@ -37,10 +37,10 @@ pub enum UiNodeContent {
     Image(ImageNode),
 }
 
-// Resolved background+border+radius for a single frame's quad - not stored on
-// UiNode, just built fresh from the merged Style each frame (see
-// restyle). background_color/border_color are the actual `Fill`
-// (not pre-flattened to a handful of colors) so compute_vertices has everything
+// Resolved background+border+radius for one box - not stored on UiNode,
+// built from its current style each time it's painted (see `paint`).
+// background_color/border_color are the actual `Fill`
+// (not pre-flattened to a handful of colors) so push_quad has everything
 // it needs to subdivide the quad for a multi-stop gradient (see
 // Fill::axis_split) - a Fill::Solid still renders as a single plain quad.
 struct Visibility {
@@ -645,8 +645,8 @@ impl UiNode {
     }
 
     /// Moves this node to an absolute screen position, recomputing its rect. Only
-    /// meaningful for top-level nodes (children get repositioned by their parent
-    /// container every frame anyway) - for sliding elements in.
+    /// meaningful for top-level nodes (children are placed by their parent
+    /// container each time it's laid out) - for sliding elements in.
     /// Named distinctly from `.set_position(...)` (the richer, deferred
     /// `PositionValue` builder) on purpose - this is an immediate, raw-pixel runtime
     /// mutator meant for a node you already have a `&mut` to (e.g. via
@@ -1670,8 +1670,8 @@ impl UiNode {
     /// to fit its children (`SizeValue::Fit` on both axes) by default - configure
     /// both through the builder instead of the constructor: `.set_size(...)` then
     /// `.set_position(...)`. Chain `.set_child(...)`/`.set_padding(...)`/etc. to
-    /// fill it in, then hand the result to `Ui::add_to_ui`. No RON file needed - the
-    /// per-frame layout pass (`layout`) doesn't care whether a
+    /// fill it in, then put it in a `UiLayer`. No RON file needed - the
+    /// layout pass (`layout`) doesn't care whether a
     /// node came from RON or code, so containers built this way lay out and render
     /// identically either way.
     pub fn container() -> Self {
@@ -1689,7 +1689,7 @@ impl UiNode {
     /// `resolve`, which every node goes through exactly once, top-down, from
     /// the UI system when it lays a `UiLayer` out). `Percent`/`Fit` on a grandchild still resolves against `0.0`
     /// if the immediate parent is itself `Fit`-sized - its real size isn't known
-    /// until the per-frame layout pass runs - use `SizeValue::Pixels` there for now.
+    /// until the layout pass runs - use `SizeValue::Pixels` there for now.
     pub fn set_size(mut self, width: SizeValue, height: SizeValue) -> Self {
         self.pending_size = Some((width, height));
         self
@@ -1711,9 +1711,10 @@ impl UiNode {
     /// was called) against `parent_width`/`parent_height`, then recurses into
     /// children (containers only) using this node's own just-resolved width/height
     /// as their parent size. Runs exactly once per node, top-down, starting from
-    /// the UI system laying a `UiLayer` out (again after a resize) - not the same thing as the per-frame layout pass in
-    /// `layout`, which repositions children within their
-    /// container's padding/gap/orientation every frame regardless.
+    /// the UI system laying a `UiLayer` out (again after a resize or
+    /// `UiLayer::relayout`) - not the same thing as the layout pass (`layout`),
+    /// which places children within their container's padding/gap/orientation
+    /// whenever the layer changed.
     pub fn resolve(&mut self, parent_width: f32, parent_height: f32) {
         if let Some((width, height)) = self.pending_size {
             // SizeValue::Fit resolves to 0.0 on the assumption that a later pass
@@ -1745,7 +1746,7 @@ impl UiNode {
         if let UiNodeContent::Container(container) = &mut self.content {
             // Children resolve Percent/Grow against this container's *content* box
             // (its own size minus its own padding), not its outer box - the same
-            // content_w/content_h every frame's layout pass already uses (see
+            // content_w/content_h the layout pass uses (see
             // UiNode::layout) for the exact same reason: a child sized
             // against the outer box would size itself out past this container's own
             // padding instead of stopping at it.
@@ -1758,7 +1759,7 @@ impl UiNode {
     }
 
     /// Sets the style overrides this node uses while the mouse is over it (see
-    /// `Style`, checked fresh every frame in `restyle`) - works on
+    /// `Style`, applied by `restyle` while it's hovered) - works on
     /// any node type, same as `.set_background_color`/`.set_border_color`. Takes a
     /// closure over `Style`'s own builder (see `impl Style`'s `set_*` methods)
     /// rather than a `Style` value directly, so a hover override reads exactly
@@ -1780,7 +1781,7 @@ impl UiNode {
     }
 
     /// Sets the style overrides this node uses while the mouse is held down over it
-    /// - CSS's `:active`, checked fresh every frame in `restyle`
+    /// - CSS's `:active`, applied by `restyle` while it's pressed,
     /// alongside `.on_hover(...)`, and layered on top of it (a press implies the
     /// mouse is also hovering, so hover's effects stay live underneath - a press
     /// style only needs to state what's *different* about being pressed, e.g. just

@@ -409,15 +409,10 @@ impl Ui {
         let key = key.into();
         self.remove_layer(&key);
         self.layers.push((key, layer));
-        self.has_changed = true;
     }
 
     pub(crate) fn remove_layer(&mut self, key: &str) {
-        let before = self.layers.len();
         self.layers.retain(|(layer_key, _)| layer_key != key);
-        if self.layers.len() != before {
-            self.has_changed = true;
-        }
     }
 
     pub(crate) fn layer_mut(&mut self, key: &str) -> Option<&mut UiLayer> {

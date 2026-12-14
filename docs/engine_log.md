@@ -69,7 +69,7 @@ cpu ms/frame: frame 3.713 | sync instances 1.516 | instance buffers 1.218 | part
 | sync instances | Nodes onto their renderer instances, and parts added or removed |
 | instance buffers | Every model's instances written to the GPU, and the shadow runs worked out |
 | particles | Spawning, trails and the particle frame (the simulation itself is on the GPU) |
-| ui | The UI's boxes and text laid out and written |
+| ui | The UI's layers updated, and what changed laid out, painted and sent (see [ui_rendering.md](ui_rendering.md)) |
 
 A third line, when the GPU has timestamp queries, says how long some passes take on the GPU:
 

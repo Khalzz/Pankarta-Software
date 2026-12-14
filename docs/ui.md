@@ -28,7 +28,7 @@ children (`set_children`) clears every remembered way in the layer.
 | Method | What it gives |
 |---|---|
 | `is_active()`, `is_hovered()`, `is_pressed()`, `is_enabled()` | Its state |
-| `rect()` | Where it was drawn last frame |
+| `rect()` | Where it was last laid out |
 | `position()`, `width()`, `height()` | Its own position and size |
 | `style()` | Its resting style |
 | `as_label()`, `as_image()`, `as_container()` | Its content, read-only |

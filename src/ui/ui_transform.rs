@@ -55,7 +55,7 @@ pub struct Fit {
 ///   after every other active sibling's own size and the gaps between them.
 /// - On the other axis (the cross axis), it behaves like CSS flexbox's
 ///   `align-items: stretch`, filling that container's current content box on
-///   that axis. Both are re-applied every frame (not resolved once at
+///   that axis. Both are re-applied each layout (not resolved once at
 ///   `resolve_size` time) since an ancestor that's itself `Grow`/`Fit`-sized
 ///   might not settle into its real size until its own parent's main-axis
 ///   pre-pass runs later in the same frame - a value resolved once up front
@@ -159,7 +159,7 @@ impl Default for BorderEdges {
 /// `UiTransform::resolve_size`) against the parent's known size, same as everything
 /// else in this UI system (nothing re-resolves later, e.g. on window resize).
 /// `Fit` just sets the same `Fit` flags above - the actual size-to-children
-/// computation already happens in `layout`'s per-frame layout,
+/// computation already happens in `UiNode::layout`,
 /// this doesn't duplicate it. Not `Deserialize` yet - code-first only for now.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SizeValue {
@@ -304,7 +304,7 @@ impl UiTransform {
     /// Resolves a `SizeValue` pair against `parent_width`/`parent_height`, writing
     /// `self.width`/`self.height` and this node's own `fit`/`grow` flags directly -
     /// `Fit` leaves size at `0.0` since the real value only exists once this node's
-    /// own per-frame layout pass runs (see `layout`), computed
+    /// own layout pass runs (see `UiNode::layout`), computed
     /// from its children.
     ///
     /// `Grow` resolves to the *full* `parent_width`/`parent_height` here - not
@@ -354,8 +354,8 @@ impl UiTransform {
     /// `apply_transformation`.
     ///
     /// Also records which anchor was used into `self.self_anchor` (Percent counts as
-    /// Start) - a `Fit`-sized container's real size isn't known until the per-frame
-    /// layout pass runs (`layout`), so an End/Center-anchored axis
+    /// Start) - a `Fit`-sized container's real size isn't known until the
+    /// layout pass runs (`UiNode::layout`), so an End/Center-anchored axis
     /// resolves here against a `0.0` placeholder. That pass reads `self_anchor` back
     /// to grow from the correct edge once the real size is known, instead of always
     /// growing right/down from a corner that was only ever correct for `Start`.
@@ -365,7 +365,7 @@ impl UiTransform {
     /// `self.x`/`self.y` to be just the pixel offset and adds its own freshly
     /// computed anchor base on top). A self-positioned container child (see
     /// `UiNode::layout`) needs to re-resolve through *this*
-    /// method every frame against its container's current content rect (a
+    /// method each layout against its container's current content rect (a
     /// `Fit`-sized child's real width/height isn't known until its own layout pass
     /// runs, so this can't just resolve once) - calling `resolve_in_parent` there
     /// instead double-counts the `Center`/`End` offset already baked into

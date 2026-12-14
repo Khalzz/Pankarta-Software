@@ -263,8 +263,13 @@ impl SceneNodes {
                 }
             }
             // Written over the node's own transform - not a new one put on
-            // in its place every frame.
+            // in its place every frame - and only when it moved, so a child
+            // of a still parent stays unchanged (see docs/change_tracking.md).
             if let Some(node) = self.nodes.get_mut(&id) {
+                let same = node.transform_3d().is_some_and(|transform| transform.position == world.position && transform.rotation == world.rotation && transform.scale == world.scale);
+                if same {
+                    continue;
+                }
                 match node.transform_3d_mut() {
                     Some(transform) => *transform = world,
                     None => node.set_property(world),

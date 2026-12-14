@@ -62,6 +62,29 @@ pub struct ModelDataInstance {
     pub(crate) pose_slots: std::collections::HashMap<String, PoseSlot>,
     /// Poses given back, for the next instance to take.
     pub(crate) free_poses: Vec<u32>,
+    /// The keys of its instances (in the scene's `renderizable_instances`).
+    pub(crate) instance_ids: rustc_hash::FxHashSet<String>,
+    /// Whether an instance of it was put on, taken off or changed since its
+    /// instances were last written - see docs/change_tracking.md.
+    pub(crate) instances_changed: bool,
+    /// What its instances last worked out to - kept while nothing they're
+    /// worked out from changes (see App::write_instance_buffers).
+    pub(crate) written: Option<WrittenInstances>,
+}
+
+/// What a model's instances were last worked out from, besides the
+/// instances themselves - see `ModelDataInstance::written`.
+pub(crate) struct WrittenInstances {
+    /// The shader library's build then (which shaders move vertices in the
+    /// shadow pass).
+    pub(crate) shaders: u64,
+    /// Its meshes' places, and whether they held still.
+    pub(crate) meshes: Option<(u64, bool)>,
+    /// When the first of its moving instances (or its meshes) counts as
+    /// still if nothing changes - worked out again then.
+    pub(crate) still_due: Option<std::time::Instant>,
+    /// Its still casters, as their part of `ShadowCasting::still_casters`.
+    pub(crate) still_casters: u64,
 }
 
 /// An instance's own pose in its model's pose buffer (see
@@ -89,6 +112,9 @@ impl ModelDataInstance {
             shown_meshes: 0,
             pose_slots: Default::default(),
             free_poses: Vec::new(),
+            instance_ids: Default::default(),
+            instances_changed: true,
+            written: None,
         }
     }
 
@@ -117,14 +143,18 @@ impl ModelDataInstance {
 }
 
 /// Instances of one model, one material, that cast shadows - all held still
-/// or all moving - and the sphere they're all in (camera-relative), for
-/// leaving them out of a cascade they can't fall in (see Cascade::sees).
+/// or all moving - and the sphere they're all in, for leaving them out of a
+/// cascade they can't fall in (see Cascade::sees).
 pub struct ShadowRun {
     pub material: String,
     pub meshes: MeshMaterials,
     pub instances: std::ops::Range<u32>,
     pub still: bool,
+    /// Camera-relative, like the cascades - `local_center` with this frame's
+    /// camera taken off.
     pub center: Vector3<f32>,
+    /// In the scene's local space.
+    pub local_center: Vector3<f32>,
     pub radius: f32,
 }
 

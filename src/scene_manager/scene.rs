@@ -44,6 +44,10 @@ pub struct SceneContent {
     /// render_bridge's register/unregister, so taking a node's instances off
     /// doesn't look at every instance.
     pub(crate) instances_of: HashMap<String, Vec<String>>,
+    /// The models whose instances were moved here outside the instance sync
+    /// (`Scene::set_world_transform`) - their buffers are written again (see
+    /// App::write_instance_buffers).
+    pub(crate) moved_models: HashSet<String>,
     // Every node spawned with a body - a RigidBodyBuilder or Colliders (see
     // engine::scene_manager::physics_bridge) while the scene is built - made
     // into bodies when its physics starts (see Scene::start_physics). One
@@ -61,6 +65,7 @@ impl SceneContent {
         self.nodes.clear();
         self.renderizable_instances.clear();
         self.instances_of.clear();
+        self.moved_models.clear();
         self.physics_bodies.clear();
         self.kinematic.clear();
     }
@@ -465,6 +470,7 @@ impl Scene {
         for draw in render_bridge::draws(node) {
             if let Some(instance) = self.content.renderizable_instances.get_mut(&draw.id) {
                 instance.transform = render_bridge::place(&world, &draw.local);
+                self.content.moved_models.insert(instance.model_ref.clone());
             }
         }
     }

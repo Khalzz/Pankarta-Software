@@ -139,6 +139,10 @@ impl SceneManager {
         self.active_scene.as_ref().map(|scene| &scene.content)
     }
 
+    pub(crate) fn content_mut(&mut self) -> Option<&mut SceneContent> {
+        self.active_scene.as_mut().map(|scene| &mut scene.content)
+    }
+
     pub(crate) fn cameras(&self) -> Option<&SceneCameras> {
         self.active_scene.as_ref().map(|scene| &scene.cameras)
     }

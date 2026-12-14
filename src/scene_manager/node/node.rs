@@ -6,7 +6,7 @@ use crate::core::app::App;
 
 use crate::scene_manager::behavior::Behavior;
 use crate::scene_manager::scene_access::SceneAccess;
-use super::properties::{Parent, Space, Transform2D, Transform3D};
+use super::properties::{Mesh, Model, Parent, Space, Transform2D, Transform3D};
 
 /// Counts every time any node's `Parent` may have changed - put on, taken
 /// off or handed out to change. SceneNodes keeps an index of who's whose
@@ -23,6 +23,13 @@ fn touch<T: 'static>() {
     if TypeId::of::<T>() == TypeId::of::<Parent>() {
         PARENT_GENERATION.fetch_add(1, Ordering::Relaxed);
     }
+}
+
+/// Whether a property of type `T` decides what a node draws in the 3D world
+/// and where - see `Node::take_draw_changed`.
+fn decides_drawing<T: 'static>() -> bool {
+    let id = TypeId::of::<T>();
+    id == TypeId::of::<Transform3D>() || id == TypeId::of::<Model>() || id == TypeId::of::<Mesh>()
 }
 
 /// `get_property` straight on a node that may not be there - what
@@ -77,6 +84,10 @@ pub struct Node {
     // `with_child` - see `global`/`follow_position_only`.
     space: Space,
     inherit_rotation: bool,
+    // Whether its Transform3D, Model or Mesh may have changed (put on, taken
+    // off or handed out to change) since its instances were last synced -
+    // see docs/change_tracking.md.
+    draw_changed: bool,
 }
 
 impl Node {
@@ -89,7 +100,27 @@ impl Node {
             children: Vec::new(),
             space: Space::Local,
             inherit_rotation: true,
+            draw_changed: true,
         }
+    }
+
+    /// Marks it, for a property of type `T` that may change.
+    fn touch<T: 'static>(&mut self) {
+        touch::<T>();
+        if decides_drawing::<T>() {
+            self.draw_changed = true;
+        }
+    }
+
+    /// Whether what it draws may have changed since this was last asked -
+    /// and from now on, not. See docs/change_tracking.md.
+    pub(crate) fn take_draw_changed(&mut self) -> bool {
+        std::mem::take(&mut self.draw_changed)
+    }
+
+    /// Marks what it draws changed, so its instances are synced again.
+    pub(crate) fn mark_draw_changed(&mut self) {
+        self.draw_changed = true;
     }
 
     /// Adds `child` under this node, builder-style - spawned right after it,
@@ -151,7 +182,7 @@ impl Node {
         } else if TypeId::of::<T>() == TypeId::of::<Transform2D>() {
             self.remove_property::<Transform3D>();
         }
-        touch::<T>();
+        self.touch::<T>();
         self.property_order.entry(TypeId::of::<T>()).or_insert_with(|| NEXT_PROPERTY_ORDER.fetch_add(1, Ordering::Relaxed));
         self.properties.insert(TypeId::of::<T>(), Box::new(property));
     }
@@ -185,7 +216,7 @@ impl Node {
 
     /// Takes the property of type `T` off, if it has one.
     pub fn remove_property<T: 'static>(&mut self) -> Option<T> {
-        touch::<T>();
+        self.touch::<T>();
         self.property_order.remove(&TypeId::of::<T>());
         self.properties.remove(&TypeId::of::<T>())?.downcast::<T>().ok().map(|boxed| *boxed)
     }
@@ -199,13 +230,13 @@ impl Node {
     }
 
     pub fn get_property_mut<T: 'static>(&mut self) -> Option<&mut T> {
-        touch::<T>();
+        self.touch::<T>();
         self.properties.get_mut(&TypeId::of::<T>())?.downcast_mut::<T>()
     }
 
     /// Its id, with its property `T` to change - both at once.
     pub(crate) fn id_and_property_mut<T: 'static>(&mut self) -> Option<(&str, &mut T)> {
-        touch::<T>();
+        self.touch::<T>();
         let property = self.properties.get_mut(&TypeId::of::<T>())?.downcast_mut::<T>()?;
         Some((self.id.as_str(), property))
     }
@@ -299,6 +330,20 @@ mod tests {
 
     #[derive(Debug, PartialEq)]
     struct Name(&'static str);
+
+    #[test]
+    fn only_handing_out_a_drawing_property_marks_what_it_draws_changed() {
+        let mut node = Node::new("box").with_property(Transform3D::default()).with_property(Health(3));
+        assert!(node.take_draw_changed(), "a new node is synced once");
+        assert!(!node.take_draw_changed());
+        let _ = node.transform_3d();
+        let _ = node.get_property_mut::<Health>();
+        assert!(!node.take_draw_changed(), "reading, or changing something else, isn't a change");
+        let _ = node.transform_3d_mut();
+        assert!(node.take_draw_changed());
+        node.remove_property::<Transform3D>();
+        assert!(node.take_draw_changed());
+    }
 
     #[test]
     fn a_maybe_node_reads_its_property_in_one_step() {

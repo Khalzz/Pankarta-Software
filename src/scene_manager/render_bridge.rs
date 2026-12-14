@@ -134,6 +134,8 @@ fn unregister_instance(scene: &mut Scene, app: &mut App, instance_id: &str) {
     if let Some(model) = app.assets.models.drawn.get_mut(&removed.model_ref) {
         model.instance_count = model.instance_count.saturating_sub(1);
         model.release_pose_slot(instance_id);
+        model.instance_ids.remove(instance_id);
+        model.instances_changed = true;
     }
 }
 
@@ -237,37 +239,50 @@ fn write_own_pose(shared: &mut ModelDataInstance, node: &str, model: &Model, dev
     }
 }
 
-/// Every frame: each drawn instance onto its node's current transform,
-/// material and shadows - and a part added, removed, hidden or shown since
-/// the last frame put on or taken off the renderer. A model whose file
+/// Every frame: each drawn instance of a node whose Transform3D, Model or
+/// Mesh may have changed (see `Node::take_draw_changed`) onto its node's
+/// current transform, material and shadows - and a part added, removed,
+/// hidden or shown put on or taken off the renderer. A model whose file
 /// meshes were changed moves onto a copy of the file of its own, and gets
-/// them put on it.
+/// them put on it. A node nothing changed on is skipped. See
+/// docs/change_tracking.md.
 pub(crate) fn sync_instances(scene: &mut Scene, app: &mut App) {
+    // The nodes looked at this frame.
+    let mut changed: Vec<String> = Vec::new();
     for node in scene.content.nodes.iter_mut() {
-        read_file_meshes(node, app);
+        // Its file's meshes, once its model has loaded - which changes it.
+        if node.get_property::<Model>().is_some_and(Model::needs_meshes) {
+            read_file_meshes(node, app);
+        }
+        if !node.take_draw_changed() {
+            continue;
+        }
         if let Some(model) = node.get_property_mut::<Model>() {
             model.check_own_copy();
         }
+        // Handing the model out above marked it again.
+        node.take_draw_changed();
+        changed.push(node.id.clone());
     }
     let mut added = Vec::new();
     let mut gone = Vec::new();
     {
         let content = &mut scene.content;
-        // The nodes looked at, and everything they draw now - an instance of
-        // one of them that isn't drawn any more goes (one pass at the end,
-        // not a pass over every instance for every node).
-        let mut checked: HashSet<&str> = HashSet::new();
         let mut drawn_now: HashSet<String> = HashSet::new();
-        for node in content.nodes.iter() {
+        for id in &changed {
+            let Some(node) = content.nodes.get(id) else { continue };
             let Some(transform) = node.transform_3d() else { continue };
             if !has_drawable(node) {
                 continue;
             }
-            checked.insert(node.id.as_str());
             let draws = draws(node);
+            drawn_now.clear();
             for draw in &draws {
                 match content.renderizable_instances.get_mut(&draw.id) {
                     Some(instance) => {
+                        if let Some(model) = app.assets.models.drawn.get_mut(&instance.model_ref) {
+                            model.instances_changed = true;
+                        }
                         instance.transform = place(transform, &draw.local);
                         instance.casts_shadows = draw.casts_shadows;
                         instance.receives_shadows = draw.receives_shadows;
@@ -289,10 +304,11 @@ pub(crate) fn sync_instances(scene: &mut Scene, app: &mut App) {
                 }
             }
             drawn_now.extend(draws.into_iter().map(|draw| draw.id));
-        }
-        for (instance_id, instance) in content.renderizable_instances.iter() {
-            if checked.contains(instance.node.as_str()) && !drawn_now.contains(instance_id) {
-                gone.push(instance_id.clone());
+            // Its instances that it doesn't draw any more.
+            for instance_id in content.instances_of.get(id).into_iter().flatten() {
+                if !drawn_now.contains(instance_id) {
+                    gone.push(instance_id.clone());
+                }
             }
         }
     }
@@ -300,8 +316,13 @@ pub(crate) fn sync_instances(scene: &mut Scene, app: &mut App) {
         unregister_instance(scene, app, &instance_id);
     }
     for pending in added {
+        let node = pending.node.clone();
         if let Err(error) = register_instance(scene, app, pending) {
             eprintln!("{error}");
+            // Tried again next frame, as before there were change flags.
+            if let Some(node) = scene.content.nodes.get_mut(&node) {
+                node.mark_draw_changed();
+            }
         }
     }
     apply_file_meshes(scene, app);
@@ -364,12 +385,16 @@ fn register_instance(scene: &mut Scene, app: &mut App, pending: Pending) -> Resu
         forget_instance(scene, &replaced.node, &instance);
         if let Some(model) = app.assets.models.drawn.get_mut(&replaced.model_ref) {
             model.instance_count = model.instance_count.saturating_sub(1);
+            model.instance_ids.remove(&instance);
+            model.instances_changed = true;
         }
     }
-    scene.content.instances_of.entry(node_id).or_default().push(instance);
+    scene.content.instances_of.entry(node_id).or_default().push(instance.clone());
 
     let Some(model) = app.assets.models.drawn.get_mut(&model_ref) else { return Ok(()) };
     model.instance_count += 1;
+    model.instance_ids.insert(instance);
+    model.instances_changed = true;
     // Read as a new entry, as when it was rebuilt for every instance (see
     // ModelDataInstance::stamp) - the next frame works its runs out again.
     model.material_ranges.clear();

@@ -17,7 +17,7 @@ use crate::physics::PhysicsWorld;
 use crate::core::tooling::egui_overlay::DebugUi;
 use crate::gizmos::Gizmos;
 use crate::core::graphics_backend::GraphicsBackend;
-use crate::world3d::instance_management::{InstanceRaw, MeshMaterials, PoseSlot, ShadowRun};
+use crate::world3d::instance_management::{InstanceRaw, MeshMaterials, ShadowRun, WrittenInstances};
 use crate::common::hash::hash_floats;
 use crate::world3d::render_pipeline::shadow_casting::Held;
 use crate::world3d::World3D;
@@ -607,11 +607,19 @@ impl App {
                 continue;
             }
             let (position, rotation) = (pose.translation.vector, pose.rotation);
+            // Only a body that moved changes its node (see docs/change_tracking.md).
+            let Some(node) = scene.content.nodes.get_mut(id) else { continue };
+            if node.transform_3d().is_some_and(|transform| transform.position == position && transform.rotation == rotation) {
+                continue;
+            }
             if let Some(renderizable) = scene.content.renderizable_instances.get_mut(id) {
                 renderizable.transform.position = position;
                 renderizable.transform.rotation = rotation;
+                if let Some(model) = self.assets.models.drawn.get_mut(&renderizable.model_ref) {
+                    model.instances_changed = true;
+                }
             }
-            if let Some(transform) = scene.content.nodes.get_mut(id).and_then(|node| node.transform_3d_mut()) {
+            if let Some(transform) = node.transform_3d_mut() {
                 transform.position = position;
                 transform.rotation = rotation;
             }
@@ -650,7 +658,14 @@ impl App {
             position: Vector3<f32>,
             size: f32,
         }
-        let mut model_instances: FxHashMap<&str, Vec<Placed>> = FxHashMap::default();
+        // Moved outside the instance sync (see SceneContent::moved_models).
+        if let Some(content) = self.scene_manager.content_mut() {
+            for model_ref in content.moved_models.drain() {
+                if let Some(model) = self.assets.models.drawn.get_mut(&model_ref) {
+                    model.instances_changed = true;
+                }
+            }
+        }
         // Updated in place - every instance has its entry, so one left over
         // (its instance gone) makes there more entries than instances.
         let mut poses = std::mem::take(&mut self.world3d.shadow_casting.poses);
@@ -682,18 +697,45 @@ impl App {
             })
             .collect();
         drop(hashing);
-        let gathering = crate::core::tooling::profile::scope("inst gather");
+        let _gathering = crate::core::tooling::profile::scope("inst gather");
+        let shaders = &self.shaders;
+        let shader_generation = shaders.generation();
+        let content = self.scene_manager.content();
+        let uploads = &mut self.world3d.instance_uploads;
         // Which still casters there are, where, drawn with what - summed, so
         // it doesn't matter which order they come in.
         let mut still_casters = 0u64;
-        // The models with instances in poses of their own - most have none,
-        // and then an instance's isn't looked up.
-        let posed: FxHashMap<&str, &HashMap<String, PoseSlot>> = self.assets.models.drawn.iter()
-            .filter(|(_, model)| !model.pose_slots.is_empty())
-            .map(|(model_ref, model)| (model_ref.as_str(), &model.pose_slots))
-            .collect();
-        if let Some(content) = self.scene_manager.content() {
-            for (id, renderizable) in content.renderizable_instances.iter() {
+        for (model_ref, model) in self.assets.models.drawn.iter_mut() {
+            let model_meshes = meshes.get(model_ref);
+            let meshes_now = model_meshes.map(|meshes| (meshes.value, meshes.is_still(now)));
+            // Nothing it's worked out from changed: last frame's still holds,
+            // and its buffer already has it (see docs/change_tracking.md). A
+            // model with instances in poses of their own is always worked
+            // out again - their meshes move without their nodes.
+            if let Some(written) = &model.written {
+                let unchanged = !model.instances_changed
+                    && model.pose_slots.is_empty()
+                    && written.shaders == shader_generation
+                    && written.meshes == meshes_now
+                    && written.still_due.is_none_or(|due| now < due);
+                if unchanged {
+                    for run in &mut model.shadow_runs {
+                        run.center = run.local_center - camera_position;
+                    }
+                    still_casters = still_casters.wrapping_add(written.still_casters);
+                    continue;
+                }
+            }
+            model.instances_changed = false;
+            model.material_ranges.clear();
+            model.run_meshes.clear();
+            model.shadow_runs.clear();
+            let mut model_still_casters = 0u64;
+            // When the first moving thing here would count as still.
+            let mut still_due = model_meshes.filter(|meshes| !meshes.is_still(now)).map(|meshes| meshes.still_at());
+            let mut instances: Vec<Placed> = Vec::with_capacity(model.instance_ids.len());
+            for id in model.instance_ids.iter() {
+                let Some(renderizable) = content.and_then(|content| content.renderizable_instances.get(id)) else { continue };
                 let transform = &renderizable.transform;
                 let rotation = transform.rotation.coords;
                 let pose = [
@@ -703,24 +745,17 @@ impl App {
                 ];
                 // One whose shader moves its vertices is never still: what it
                 // moves them by (the time, its params) can change any frame.
-                let pose_still = match poses.get_mut(id) {
-                    Some(held) => {
-                        held.update(pose, now);
-                        held.is_still(now)
-                    }
-                    None => {
-                        poses.insert(id.clone(), Held::next(None, pose, now));
-                        false
-                    }
-                };
-                let model_meshes = meshes.get(&renderizable.model_ref);
-                let shaders = &self.shaders;
+                let held = poses.entry(id.clone()).and_modify(|held| held.update(pose, now)).or_insert_with(|| Held::next(None, pose, now));
+                let pose_still = held.is_still(now);
                 let moves = std::iter::once(renderizable.material.as_str())
                     .chain(renderizable.mesh_materials.iter().map(|(_, key)| key.as_str()))
                     .any(|key| *material_moves.entry(key).or_insert_with(|| shaders.shadow_pipeline(key).is_some()));
+                if !pose_still && !moves {
+                    still_due = Some(still_due.map_or(held.still_at(), |due| due.min(held.still_at())));
+                }
                 // Its own pose (see docs/instanced_parts.md), if it has one:
                 // its meshes hold still when it does.
-                let own_pose = posed.get(renderizable.model_ref.as_str()).and_then(|slots| slots.get(id));
+                let own_pose = model.pose_slots.get(id);
                 let still = pose_still
                     && model_meshes.is_none_or(|meshes| meshes.is_still(now))
                     && own_pose.is_none_or(|slot| slot.held.is_still(now))
@@ -732,14 +767,14 @@ impl App {
                 };
                 if shadows == 0 {
                     let mut hasher = FxHasher::default();
-                    (id, &renderizable.model_ref, &renderizable.material, &*renderizable.mesh_materials, model_meshes.map(|meshes| meshes.value), own_pose.map(|slot| slot.held.value)).hash(&mut hasher);
+                    (id, model_ref, &renderizable.material, &*renderizable.mesh_materials, model_meshes.map(|meshes| meshes.value), own_pose.map(|slot| slot.held.value)).hash(&mut hasher);
                     hash_floats(&pose, &mut hasher);
-                    still_casters = still_casters.wrapping_add(hasher.finish());
+                    model_still_casters = model_still_casters.wrapping_add(hasher.finish());
                 }
                 let mut raw = InstanceRaw::from_transform(transform);
                 raw.receives_shadows = if renderizable.receives_shadows { 1.0 } else { 0.0 };
                 raw.pose = own_pose.map_or(0.0, |slot| slot.pose as f32);
-                model_instances.entry(renderizable.model_ref.as_str()).or_default().push(Placed {
+                instances.push(Placed {
                     material: renderizable.material.as_str(),
                     meshes: &renderizable.mesh_materials,
                     shadows,
@@ -748,24 +783,11 @@ impl App {
                     size: transform.scale.abs().max(),
                 });
             }
-        }
-        if let Some(content) = self.scene_manager.content() {
-            if poses.len() != content.renderizable_instances.len() {
-                poses.retain(|id, _| content.renderizable_instances.contains_key(id));
+            model.written = Some(WrittenInstances { shaders: shader_generation, meshes: meshes_now, still_due, still_casters: model_still_casters });
+            still_casters = still_casters.wrapping_add(model_still_casters);
+            if instances.is_empty() {
+                continue;
             }
-        } else {
-            poses.clear();
-        }
-        self.world3d.shadow_casting.poses = poses;
-        self.world3d.shadow_casting.meshes = meshes;
-
-        drop(gathering);
-        let _grouping = crate::core::tooling::profile::scope("inst runs");
-        for (model_ref, model) in self.assets.models.drawn.iter_mut() {
-            model.material_ranges.clear();
-            model.run_meshes.clear();
-            model.shadow_runs.clear();
-            let Some(instances) = model_instances.get_mut(model_ref.as_str()) else { continue };
             instances.sort_by(|a, b| a.material.cmp(b.material).then_with(|| a.meshes.cmp(b.meshes)).then(a.shadows.cmp(&b.shadows)));
             let same_run = |a: &Placed, b: &Placed| a.material == b.material && a.meshes == b.meshes;
             let mut start = 0;
@@ -803,13 +825,14 @@ impl App {
                         let low = run.iter().fold(run[0].position, |low, placed| low.inf(&placed.position));
                         let high = run.iter().fold(run[0].position, |high, placed| high.sup(&placed.position));
                         let size = run.iter().fold(0.0f32, |size, placed| size.max(placed.size));
+                        let local_center = (low + high) / 2.0;
                         model.shadow_runs.push(ShadowRun {
                             material: first.material.to_owned(),
                             meshes: first.meshes.clone(),
                             instances: piece_start as u32..piece_end as u32,
                             still: first.shadows == 0,
-                            // Camera-relative, like the cascades.
-                            center: (low + high) / 2.0 - camera_position,
+                            center: local_center - camera_position,
+                            local_center,
                             radius: (high - low).norm() / 2.0 + radius * size,
                         });
                     }
@@ -817,10 +840,17 @@ impl App {
                 start = index;
             }
             let raws: Vec<InstanceRaw> = instances.iter().map(|placed| placed.raw).collect();
-            if !raws.is_empty() {
-                self.world3d.instance_uploads.push((model.instance_buffer.clone(), raws));
-            }
+            uploads.push((model.instance_buffer.clone(), raws));
         }
+        match content {
+            Some(content) if poses.len() != content.renderizable_instances.len() => {
+                poses.retain(|id, _| content.renderizable_instances.contains_key(id));
+            }
+            Some(_) => {}
+            None => poses.clear(),
+        }
+        self.world3d.shadow_casting.poses = poses;
+        self.world3d.shadow_casting.meshes = meshes;
         self.world3d.shadow_casting.still_casters = still_casters;
     }
 

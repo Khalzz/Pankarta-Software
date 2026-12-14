@@ -75,6 +75,11 @@ impl<T: PartialEq> Held<T> {
     pub fn is_still(&self, now: Instant) -> bool {
         now.duration_since(self.since) >= STILL_AFTER
     }
+
+    /// When it counts as still, if it stays the same.
+    pub fn still_at(&self) -> Instant {
+        self.since + STILL_AFTER
+    }
 }
 
 /// The most the slope bias pushes a face back - see create_shadow_pipeline.

@@ -926,6 +926,11 @@ impl ShaderLibrary {
     /// The material `key`'s pipeline for the shadow pass, when its shader
     /// moves vertices (see `Shader::shadow`) - None: it casts with the
     /// shadow pass's own.
+    /// Counts the shaders built - it moves on whenever one is.
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation
+    }
+
     pub fn shadow_pipeline(&self, key: &str) -> Option<&wgpu::RenderPipeline> {
         self.built.get(self.shader_name(key))?.as_ref().ok()?.shadow.as_ref()
     }

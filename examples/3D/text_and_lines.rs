@@ -153,7 +153,7 @@ fn nodes_3d() -> Vec<Node> {
     let tower = cube("tower", Vector3::new(-8.0, 3.0, 2.0), Vector3::new(2.0, 6.0, 2.0), TOWER_TEXTURE)
         .with_child(Node::new("name")
             .with_property(Transform3D { position: Vector3::y() * 4.0, ..Default::default() })
-            .with_property(Text::new("Tower").size(1.2).color(UiColor::Hex("#7CFFB2")).face_camera()));
+            .with_property(Text::new("Tower").size(1.2).color(Color::Hex("#7CFFB2")).face_camera()));
 
     // No transform on the line's node: it sits right at the drone, so the
     // line starts there. Its end is a world point the behaviour keeps on the
@@ -162,20 +162,20 @@ fn nodes_3d() -> Vec<Node> {
         .with_behavior(Drone { angle: 0.0 })
         .with_child(Node::new("name")
             .with_property(Transform3D { position: Vector3::y() * 1.2, ..Default::default() })
-            .with_property(Text::new("Drone").size(0.8).color(UiColor::Hex("#FFD166")).face_camera().always_on_top()))
+            .with_property(Text::new("Drone").size(0.8).color(Color::Hex("#FFD166")).face_camera().always_on_top()))
         .with_child(Node::new("tether")
-            .with_property(Line::new(Vector3::zeros(), Vector3::zeros()).end_in_world().width(3.0).color(UiColor::Hex("#FFD166")))
+            .with_property(Line::new(Vector3::zeros(), Vector3::zeros()).end_in_world().width(3.0).color(Color::Hex("#FFD166")))
             .with_behavior(Tether { target: "tower" }));
 
     // Both points local: the laser turns with the turret.
     let turret = cube("turret", Vector3::new(8.0, 1.0, 4.0), Vector3::new(1.5, 2.0, 1.5), MOVER_TEXTURE)
         .with_behavior(Turret)
-        .with_child(Node::new("laser").with_property(Line::new(Vector3::zeros(), Vector3::z() * 14.0).width(2.0).color(UiColor::Hex("#FF3B3B"))));
+        .with_child(Node::new("laser").with_property(Line::new(Vector3::zeros(), Vector3::z() * 14.0).width(2.0).color(Color::Hex("#FF3B3B"))));
 
     // Both points in the world.
     let marker = Node::new("marker")
         .with_property(Transform3D::default())
-        .with_property(Line::new(Vector3::new(-14.0, 0.2, 10.0), Vector3::new(14.0, 0.2, -12.0)).world().width(4.0).color(UiColor::Hex("#3B82F6")).always_on_top());
+        .with_property(Line::new(Vector3::new(-14.0, 0.2, 10.0), Vector3::new(14.0, 0.2, -12.0)).world().width(4.0).color(Color::Hex("#3B82F6")).always_on_top());
 
     vec![ground, sun, focus, camera, wall, pillar, tower, drone, turret, marker]
 }
@@ -183,44 +183,44 @@ fn nodes_3d() -> Vec<Node> {
 fn nodes_2d() -> Vec<Node> {
     let dot = Node::new("dot")
         .with_property(Transform2D { position: Vector2::new(340.0, 90.0), ..Default::default() })
-        .with_property(Shape2D::circle(10.0).color(UiColor::Hex("#3B82F6")));
+        .with_property(Shape2D::circle(10.0).color(Color::Hex("#3B82F6")));
 
     // The name is on the square's own node, kept level with `upright`. A
     // child with no transform sits on its 2D parent - the line's start.
     let square = Node::new("square")
         .with_property(Transform2D { position: Vector2::new(120.0, 110.0), ..Default::default() })
-        .with_property(Shape2D::square(44.0).color(UiColor::Hex("#F63B3B")))
+        .with_property(Shape2D::square(44.0).color(Color::Hex("#F63B3B")))
         .with_property(Text::new("Stays upright").size(20.0).transform(Transform2D { position: Vector2::new(0.0, -42.0), ..Default::default() }).upright())
         .with_behavior(Rounds { center: Vector2::new(120.0, 110.0), angle: 0.0 })
         .with_child(Node::new("to_dot")
-            .with_property(Line::new(Vector2::zeros(), Vector2::zeros()).end_in_world().width(3.0).color(UiColor::Hex("#3B82F6")))
+            .with_property(Line::new(Vector2::zeros(), Vector2::zeros()).end_in_world().width(3.0).color(Color::Hex("#3B82F6")))
             .with_behavior(Tether2D { target: "dot" }));
 
     // A shape moved off its node turns around it - a second, smaller square
     // in front (z index 1 over the node's).
     let spinner = Node::new("spinner")
         .with_property(Transform2D { position: Vector2::new(540.0, 110.0), ..Default::default() })
-        .with_property(Text::new("Spinning").size(28.0).color(UiColor::Hex("#FFD166")))
-        .with_property(Shape2D::square(14.0).color(UiColor::Hex("#7CFFB2")).transform(Transform2D { position: Vector2::new(80.0, 0.0), z_index: 1, ..Default::default() }))
+        .with_property(Text::new("Spinning").size(28.0).color(Color::Hex("#FFD166")))
+        .with_property(Shape2D::square(14.0).color(Color::Hex("#7CFFB2")).transform(Transform2D { position: Vector2::new(80.0, 0.0), z_index: 1, ..Default::default() }))
         .with_behavior(Spin);
 
     // A 2D line with local points turns with its node.
     let hand = Node::new("hand")
         .with_property(Transform2D { position: Vector2::new(340.0, 190.0), ..Default::default() })
-        .with_property(Line::new(Vector2::zeros(), Vector2::new(50.0, 0.0)).width(4.0).color(UiColor::Hex("#FFFFFF")))
+        .with_property(Line::new(Vector2::zeros(), Vector2::new(50.0, 0.0)).width(4.0).color(Color::Hex("#FFFFFF")))
         .with_behavior(Spin);
 
     // Whatever order they're added in, z index decides: back bar, then the
     // label, then the front bar.
     let front_bar = Node::new("front_bar")
         .with_property(Transform2D { position: Vector2::new(860.0, 100.0), z_index: 2, ..Default::default() })
-        .with_property(Shape2D::rect(40.0, 90.0).color(UiColor::Hex("#3B82F6")));
+        .with_property(Shape2D::rect(40.0, 90.0).color(Color::Hex("#3B82F6")));
     let label = Node::new("between")
         .with_property(Transform2D { position: Vector2::new(800.0, 100.0), z_index: 1, ..Default::default() })
         .with_property(Text::new("Between the bars").size(30.0));
     let back_bar = Node::new("back_bar")
         .with_property(Transform2D { position: Vector2::new(740.0, 100.0), ..Default::default() })
-        .with_property(Shape2D::rect(40.0, 90.0).color(UiColor::Hex("#F63B3B")));
+        .with_property(Shape2D::rect(40.0, 90.0).color(Color::Hex("#F63B3B")));
 
     vec![dot, square, spinner, hand, front_bar, label, back_bar]
 }

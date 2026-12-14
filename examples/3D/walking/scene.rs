@@ -3,7 +3,7 @@ use pankarta_software::prelude::*;
 use pankarta_software::rendering::frame::FramePlan;
 use pankarta_software::rendering::sdf_text::TextFrame;
 use pankarta_software::rendering::thick_lines::LineInstance;
-use pankarta_software::ui::components::label::Font;
+use pankarta_software::common::fonts::Font;
 use pankarta_software::ui::ui_node::UiNode;
 use pankarta_software::ui::ui_transform::SizeValue;
 use pankarta_software::ui::widgets::text;
@@ -225,7 +225,7 @@ impl WalkingScene {
         // Blender's, and colliding with exactly the mesh it's drawn with.
         let barrel = Node::new("barrel")
             .with_property(Transform3D { position: Vector3::new(-2.0, 0.6, -30.0), ..Default::default() })
-            .with_property(Mesh::cylinder_shape(0.5, 1.2, 12).material(Material::standard().color(UiColor::Rgb(170, 90, 40))))
+            .with_property(Mesh::cylinder_shape(0.5, 1.2, 12).material(Material::standard().color(Color::Rgb(170, 90, 40))))
             .with_property(RigidBodyBuilder::dynamic().angular_damping(1.0))
             .with_property(Colliders::new().add(Collider::from_own_mesh(ModelShape::ConvexHull).mass(30.0)));
 
@@ -240,7 +240,7 @@ impl WalkingScene {
             .part("leg_a", leg(90.0))
             .part("leg_b", leg(210.0))
             .part("leg_c", leg(330.0))
-            .material(Material::standard().color(UiColor::Rgb(200, 170, 120)));
+            .material(Material::standard().color(Color::Rgb(200, 170, 120)));
         let stool = Node::new("stool")
             .with_property(Transform3D { position: Vector3::new(2.0, 0.0, -30.0), ..Default::default() })
             .with_property(RigidBodyBuilder::dynamic().angular_damping(1.0))
@@ -267,7 +267,7 @@ impl WalkingScene {
                 .ring(0.05, 0.4)
                 .ring(0.05, 0.3)
                 .ring(0.8, 0.0)
-                .material(Material::standard().color(UiColor::Rgb(255, 120, 20))),
+                .material(Material::standard().color(Color::Rgb(255, 120, 20))),
             ModelShape::ConvexHull,
             3.0,
         );
@@ -279,7 +279,7 @@ impl WalkingScene {
                 .ring(0.0, 0.25)
                 .ring(0.55, 0.35)
                 .ring(0.6, 0.37)
-                .material(Material::standard().color(UiColor::Rgb(90, 140, 200))),
+                .material(Material::standard().color(Color::Rgb(90, 140, 200))),
             ModelShape::ConvexHull,
             2.0,
         );
@@ -294,7 +294,7 @@ impl WalkingScene {
                 .ring(0.45, 0.32)
                 .ring(0.8, 0.12)
                 .ring(1.0, 0.18)
-                .material(Material::standard().color(UiColor::Rgb(170, 90, 160))),
+                .material(Material::standard().color(Color::Rgb(170, 90, 160))),
             ModelShape::ConvexDecomposition,
             4.0,
         );
@@ -314,7 +314,7 @@ impl WalkingScene {
                     .ring(0.8, 0.48).offset(0.0, -0.03).stretch(1.0, 0.85)
                     .ring(1.6, 0.3).offset(0.0, -0.12).stretch(1.0, 0.95)
                     .ring(2.2, 0.0).offset(0.0, -0.3)
-                    .material(Material::standard().color(UiColor::Rgb(150, 155, 165))),
+                    .material(Material::standard().color(Color::Rgb(150, 155, 165))),
             )
             .with_property(Colliders::new().add(Collider::from_own_mesh(ModelShape::ConvexHull)));
 

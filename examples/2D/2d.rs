@@ -7,7 +7,7 @@ use pankarta_software::scene_manager::node::properties::{Shape2D, Transform2D, U
 use pankarta_software::scene_manager::scene::SceneBehaviour;
 use pankarta_software::scene_manager::scene_access::SceneAccess;
 use pankarta_software::ui::TextStyle;
-use pankarta_software::ui::color::UiColor;
+use pankarta_software::common::color::Color;
 use pankarta_software::ui::ui_node::UiNode;
 use pankarta_software::ui::ui_transform::SizeValue;
 use pankarta_software::window::WindowMode;
@@ -22,7 +22,7 @@ impl SceneBehaviour for Test2DScene {
     let node_2d = Node::new("player")
       .with_behavior(Player::new(500.0))
       .with_property(Transform2D { position: Vector2::new(500.0, 500.0), rotation: 0.0, scale: Vector2::new(1.0, 1.0), z_index: 0 })
-      .with_property(Shape2D::square(100.0).color(UiColor::Hex("#f63b3b")));
+      .with_property(Shape2D::square(100.0).color(Color::Hex("#f63b3b")));
 
     scene.spawn_node(app, node_2d).unwrap();
 

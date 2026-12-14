@@ -4,7 +4,7 @@ use crate::app::{App, Size};
 use crate::input::input::Input;
 use crate::scene_manager::node::Node;
 use crate::scene_manager::scene_access::SceneAccess;
-use crate::rendering::ui::ui::UiRendering;
+use crate::ui::render::batch::UiRendering;
 use crate::scene_manager::node::properties::Material;
 use crate::rendering::vertex::{ImageVertex, VertexUi};
 use crate::utils::lerps::lerp;
@@ -12,8 +12,10 @@ use crate::window::CursorIcon;
 use crate::ui::widgets::text_input::TextInputState;
 use crate::ui::widgets::toggle::ToggleState;
 use crate::ui::widgets::dropdown::DropdownState;
-use super::color::{lerp_rgba, Fill, UiColor};
-use super::components::label::{Font, Label, DEFAULT_FONT_SIZE, min_height_for_font_size};
+use crate::common::color::{lerp_rgba, Color};
+use super::fill::Fill;
+use crate::common::fonts::{Font, DEFAULT_FONT_SIZE};
+use super::components::label::{Label, min_height_for_font_size};
 use super::text_style::TextStyle;
 use super::components::container::{Container, Scrollbar};
 use super::components::image::ImageNode;
@@ -83,7 +85,7 @@ pub struct Style {
     /// `.set_corner_radius(...)`).
     pub corner_radius: Option<f32>,
     /// Text only.
-    pub text_color: Option<UiColor>,
+    pub text_color: Option<Color>,
     /// Text only - re-shapes the label's buffer, see `Label::apply_style`.
     pub font_size: Option<f32>,
     /// Text only.
@@ -155,7 +157,7 @@ impl Style {
         self
     }
 
-    pub fn set_text_color(mut self, color: UiColor) -> Self {
+    pub fn set_text_color(mut self, color: Color) -> Self {
         self.text_color = Some(color);
         self
     }
@@ -185,7 +187,7 @@ impl Style {
     }
 
     fn resolve_concrete(&self) -> ResolvedStyle {
-        let background_color = self.background_color.clone().unwrap_or(Fill::Solid(UiColor::TRANSPARENT));
+        let background_color = self.background_color.clone().unwrap_or(Fill::Solid(Color::TRANSPARENT));
         ResolvedStyle {
             // Falls back to the background color, not a hardcoded transparent - the
             // shader (see ui_template.wgsl) always paints a border-width band along
@@ -197,7 +199,7 @@ impl Style {
             background_color,
             border_width: self.border_width.unwrap_or(2.0),
             corner_radius: self.corner_radius.unwrap_or(0.0),
-            text_color: self.text_color.unwrap_or(UiColor::WHITE).into(),
+            text_color: self.text_color.unwrap_or(Color::WHITE).into(),
             font_size: self.font_size.unwrap_or(DEFAULT_FONT_SIZE),
             alpha: self.alpha.unwrap_or(1.0),
             background_blur: self.background_blur.unwrap_or(0.0),
@@ -223,7 +225,7 @@ fn lerp_corners(from: [[f32; 4]; 4], to: [[f32; 4]; 4], t: f32) -> [[f32; 4]; 4]
 // hover accent earlier, just for a background fill instead of a border.
 fn lerp_fill(from: &Fill, to: &Fill, t: f32) -> Fill {
     match (from, to) {
-        (Fill::Solid(a), Fill::Solid(b)) => Fill::Solid(UiColor::from(lerp_rgba((*a).into(), (*b).into(), t))),
+        (Fill::Solid(a), Fill::Solid(b)) => Fill::Solid(Color::from(lerp_rgba((*a).into(), (*b).into(), t))),
         _ => Fill::Corners(lerp_corners(from.corner_colors(), to.corner_colors(), t)),
     }
 }
@@ -451,7 +453,7 @@ impl UiNode {
     pub fn set_alpha(&mut self, alpha: f32) {
         match &mut self.content {
             UiNodeContent::Text(_) => {
-                let base = self.style.text_color.unwrap_or(UiColor::WHITE);
+                let base = self.style.text_color.unwrap_or(Color::WHITE);
                 self.style.text_color = Some(base.with_alpha(alpha));
             }
             UiNodeContent::Image(_) => self.style.alpha = Some(alpha.clamp(0.0, 1.0)),
@@ -620,7 +622,7 @@ impl UiNode {
     /// `None` leaves each label on its own color.
     /// `ancestor_disabled`: an ancestor is disabled (see `set_enabled`) - so
     /// this node is too, whatever its own setting.
-    pub fn node_content_preparation(&mut self, size: &Size, dpi_scale: f32, ui: &mut UiRendering, input: &Input, font_system: &mut FontSystem, text_cache: &mut SwashCache, delta_time: f32, hit_testable: bool, clip_rect: Option<&Rect>, ancestor_hover_text: Option<UiColor>, ancestor_disabled: bool) -> (Vec<TextArea<'_>>, u16, u32) {
+    pub fn node_content_preparation(&mut self, size: &Size, dpi_scale: f32, ui: &mut UiRendering, input: &Input, font_system: &mut FontSystem, text_cache: &mut SwashCache, delta_time: f32, hit_testable: bool, clip_rect: Option<&Rect>, ancestor_hover_text: Option<Color>, ancestor_disabled: bool) -> Vec<TextArea<'_>> {
         // Inactive nodes render nothing and can't be hovered/clicked - their
         // *parent's* layout loop is what skips giving them any space (this alone
         // wouldn't stop them occupying a stacking slot), see the Container branch
@@ -629,7 +631,7 @@ impl UiNode {
             self.is_hovered = false;
             self.is_pressed = false;
             self.is_clicked = false;
-            return (Vec::new(), 0, 0);
+            return Vec::new();
         }
 
         let mut text_areas: Vec<TextArea> = Vec::new();
@@ -1134,7 +1136,7 @@ impl UiNode {
                         child.transform.apply_transformation();
                     }
 
-                    let (child_text_areas, _cv, _ci) = child.node_content_preparation(size, dpi_scale, ui, input, font_system, text_cache, delta_time, hit_testable, child_clip_rect, child_hover_text, disabled);
+                    let child_text_areas = child.node_content_preparation(size, dpi_scale, ui, input, font_system, text_cache, delta_time, hit_testable, child_clip_rect, child_hover_text, disabled);
                     text_areas.extend(child_text_areas);
                 }
 
@@ -1156,8 +1158,8 @@ impl UiNode {
                     let bar_width = scrollbar.width;
                     let bar_left = content_right - bar_width;
 
-                    let track_transform = UiTransform::new(bar_left, content_top, content_h, bar_width, 0.0, false);
-                    let track_visibility = Visibility::new(Fill::Solid(scrollbar.track), Fill::Solid(UiColor::TRANSPARENT), bar_width / 2.0, 0.0, BorderEdges::ALL, 0.0);
+                    let track_transform = UiTransform::new(bar_left, content_top, content_h, bar_width);
+                    let track_visibility = Visibility::new(Fill::Solid(scrollbar.track), Fill::Solid(Color::TRANSPARENT), bar_width / 2.0, 0.0, BorderEdges::ALL, 0.0);
                     let (track_v, track_i) = Self::compute_quad(&track_transform, &track_visibility, size, dpi_scale, ui.num_vertices, Self::NO_CLIP);
                     ui.num_vertices += track_v.len() as u16;
                     ui.num_indices += track_i.len() as u32;
@@ -1169,8 +1171,8 @@ impl UiNode {
                     // much taller than the viewport.
                     let thumb_height = (content_h * content_h / total_children_main).max(24.0).min(content_h);
                     let thumb_top = content_top + (content_h - thumb_height) * (scroll_offset / max_scroll);
-                    let thumb_transform = UiTransform::new(bar_left, thumb_top, thumb_height, bar_width, 0.0, false);
-                    let thumb_visibility = Visibility::new(Fill::Solid(scrollbar.thumb), Fill::Solid(UiColor::TRANSPARENT), bar_width / 2.0, 0.0, BorderEdges::ALL, 0.0);
+                    let thumb_transform = UiTransform::new(bar_left, thumb_top, thumb_height, bar_width);
+                    let thumb_visibility = Visibility::new(Fill::Solid(scrollbar.thumb), Fill::Solid(Color::TRANSPARENT), bar_width / 2.0, 0.0, BorderEdges::ALL, 0.0);
                     let (thumb_v, thumb_i) = Self::compute_quad(&thumb_transform, &thumb_visibility, size, dpi_scale, ui.num_vertices, Self::NO_CLIP);
                     ui.num_vertices += thumb_v.len() as u16;
                     ui.num_indices += thumb_i.len() as u32;
@@ -1191,12 +1193,7 @@ impl UiNode {
                         Orientation::Vertical => end_extent + padding.bottom,
                         Orientation::Horizontal => content_top + horizontal_cross_natural_height + padding.bottom,
                     };
-                    let should_lerp = self.transform.smooth_change && !self.transform.fit.vertical;
-                    self.transform.rect.bottom = if should_lerp {
-                        lerp(self.transform.rect.bottom, target_bottom, delta_time * 20.0)
-                    } else {
-                        target_bottom
-                    };
+                    self.transform.rect.bottom = target_bottom;
                     self.transform.height = self.transform.rect.bottom - self.transform.rect.top;
                 }
             },
@@ -1213,7 +1210,7 @@ impl UiNode {
             },
         }
 
-        (text_areas, 0, 0)
+        text_areas
     }
 
     /// Debug-only: draws an outline (transparent fill, opaque border - reuses the
@@ -1226,7 +1223,7 @@ impl UiNode {
         if !self.is_active {
             return;
         }
-        let outline = Visibility::new(Fill::Solid(UiColor::TRANSPARENT), Fill::Solid(UiColor::Rgb(255, 0, 0)), 0.0, 2.0, BorderEdges::ALL, 0.0);
+        let outline = Visibility::new(Fill::Solid(Color::TRANSPARENT), Fill::Solid(Color::Rgb(255, 0, 0)), 0.0, 2.0, BorderEdges::ALL, 0.0);
         // Deliberately unclipped, even for a node inside a scrollable container -
         // a debug overlay showing exactly where every node's real rect is,
         // including whatever's currently scrolled out of view, is more useful for
@@ -1524,14 +1521,14 @@ impl UiNode {
     /// chain, e.g. `UiNode::label("Play", None, None).set_text_color(...)`.
     /// `widgets::text` is the usual way to make one.
     pub fn label(text: &str, width: Option<f32>, height: Option<f32>) -> Self {
-        Self::label_with(&mut crate::rendering::ui::ui::font_system(), text, width, height)
+        Self::label_with(&mut crate::common::fonts::font_system(), text, width, height)
     }
 
     /// `label`, with the font system already in hand.
     pub(crate) fn label_with(font_system: &mut FontSystem, text: &str, width: Option<f32>, height: Option<f32>) -> Self {
         let auto_width = width.is_none();
         let (width, height) = Label::measure_or(font_system, text, width, height);
-        let transform = UiTransform::new(0.0, 0.0, height, width, 0.0, false);
+        let transform = UiTransform::new(0.0, 0.0, height, width);
         let mut label = Label::new(font_system, text, width, height);
         label.auto_width = auto_width;
         let content = UiNodeContent::Text(label);
@@ -1544,7 +1541,7 @@ impl UiNode {
     /// UI uses it, otherwise the first frame it's drawn (see ImageCache). Chain
     /// `.at(x, y)` for position.
     pub fn image(path: String, width: f32, height: f32) -> Self {
-        let transform = UiTransform::new(0.0, 0.0, height, width, 0.0, false);
+        let transform = UiTransform::new(0.0, 0.0, height, width);
         let content = UiNodeContent::Image(ImageNode::new(path));
         Self::base(transform, Style::default(), content)
     }
@@ -1568,7 +1565,7 @@ impl UiNode {
     /// node came from RON or code, so containers built this way lay out and render
     /// identically either way.
     pub fn container() -> Self {
-        let mut transform = UiTransform::new(0.0, 0.0, 0.0, 0.0, 0.0, false);
+        let mut transform = UiTransform::new(0.0, 0.0, 0.0, 0.0);
         transform.fit.horizontal = true;
         transform.fit.vertical = true;
         let content = UiNodeContent::Container(Container::new(0.0, Vec::new()));
@@ -1706,8 +1703,7 @@ impl UiNode {
     /// over `ms` milliseconds instead of snapping instantly - like Tailwind's
     /// `transition` utility. Approximate rather than a strict linear/eased duration:
     /// each frame moves `delta_time / (ms / 1000)` of the *remaining* gap toward the
-    /// target (an exponential ease-out, same style of smoothing this file already
-    /// uses for auto-height, see `smooth_change`), so `ms` reads as "about how long
+    /// target (an exponential ease-out), so `ms` reads as "about how long
     /// this takes to settle" rather than an exact stopwatch duration - but it means
     /// the target can change again mid-transition (e.g. hovering on/off quickly)
     /// with no jank, since there's no fixed start/end snapshot to invalidate.
@@ -1721,7 +1717,7 @@ impl UiNode {
     /// Where this node's look starts from on the first frame it's drawn - CSS's
     /// `@starting-style`. With `.set_transition(...)` it then eases from there
     /// to its real style, so it fades in instead of popping up:
-    /// `.set_transition(200.0).set_enter(|s| s.set_background_color(UiColor::TRANSPARENT))`.
+    /// `.set_transition(200.0).set_enter(|s| s.set_background_color(Color::TRANSPARENT))`.
     /// Fields it leaves unset start at the real style. Without a transition it
     /// does nothing.
     pub fn set_enter(mut self, build: impl FnOnce(Style) -> Style) -> Self {
@@ -1735,12 +1731,6 @@ impl UiNode {
     pub fn set_material(mut self, material: Material) -> Self {
         self.material = Some(material);
         self
-    }
-
-    /// `set_material`, on a node that's already built - None back to
-    /// engine/ui. The UI is drawn again with it.
-    pub fn replace_material(&mut self, material: Option<Material>) {
-        self.material = material;
     }
 
     /// Runs `f` once on the frame this node is clicked (the left mouse button
@@ -1782,13 +1772,6 @@ impl UiNode {
     /// it isn't one.
     pub fn input_value(&self) -> Option<&str> {
         self.text_input.as_ref().map(|input| input.value.as_str())
-    }
-
-    /// Replaces what's typed in this text input - no-op if it isn't one.
-    pub fn set_input_value(&mut self, value: &str) {
-        if let Some(input) = &mut self.text_input {
-            input.set_value(value);
-        }
     }
 
     /// Makes this node a toggle - see `widgets::toggle`, which builds the
@@ -1843,11 +1826,6 @@ impl UiNode {
         }
     }
 
-    /// Whether this text input has focus (is being typed into).
-    pub fn is_input_focused(&self) -> bool {
-        self.text_input.as_ref().is_some_and(|input| input.focused)
-    }
-
     /// `.set_position(...)` on a node that's already built - a child placed
     /// on its own (out of the stacking flow), moved within its parent.
     pub(crate) fn set_pending_position(&mut self, x: PositionValue, y: PositionValue) {
@@ -1876,7 +1854,7 @@ impl UiNode {
     }
 
     /// Works on any node type - inert on content types other than Text.
-    pub fn set_text_color(mut self, color: UiColor) -> Self {
+    pub fn set_text_color(mut self, color: Color) -> Self {
         self.style.text_color = Some(color);
         self
     }
@@ -1906,7 +1884,7 @@ impl UiNode {
         self.style.font_size = Some(size);
         if let UiNodeContent::Text(label) = &self.content {
             let min_height = min_height_for_font_size(size);
-            let min_width = label.natural_width_at(&mut crate::rendering::ui::ui::font_system(), size);
+            let min_width = label.natural_width_at(&mut crate::common::fonts::font_system(), size);
             if min_height > self.transform.height {
                 self.transform.height = min_height;
             }
@@ -2057,14 +2035,14 @@ impl UiNode {
     }
 
     /// Works on any node type - `style` isn't container-specific. Takes a plain
-    /// `UiColor` for a flat fill, or a `Fill::Gradient`/`Fill::linear(...)` for a
+    /// `Color` for a flat fill, or a `Fill::Gradient`/`Fill::linear(...)` for a
     /// two-stop gradient across this node's own box - see `Fill`'s own doc comment.
     pub fn set_background_color(mut self, color: impl Into<Fill>) -> Self {
         self.style.background_color = Some(color.into());
         self
     }
 
-    /// Works on any node type - `style` isn't container-specific. Same `UiColor`-or-
+    /// Works on any node type - `style` isn't container-specific. Same `Color`-or-
     /// gradient `Fill` as `.set_background_color(...)`.
     pub fn set_border_color(mut self, color: impl Into<Fill>) -> Self {
         self.style.border_color = Some(color.into());

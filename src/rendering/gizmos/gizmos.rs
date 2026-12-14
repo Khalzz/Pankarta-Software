@@ -35,10 +35,10 @@ use nalgebra::{Isometry3, Point3, UnitQuaternion, Vector3};
 
 use crate::rendering::gizmos::icons::{Icon, IconLibrary};
 use crate::scene_manager::node::properties::Transform3D;
-use crate::ui::color::UiColor;
+use crate::common::color::Color;
 
 /// A gizmo's color: red, green, blue, alpha, 0..1 (as the UI's colors are -
-/// not linear). From `[r, g, b]`, `[r, g, b, a]`, a `UiColor`, or one of
+/// not linear). From `[r, g, b]`, `[r, g, b, a]`, a `Color`, or one of
 /// the constants here.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GizmoColor(pub [f32; 4]);
@@ -74,8 +74,8 @@ impl From<[f32; 4]> for GizmoColor {
     }
 }
 
-impl From<UiColor> for GizmoColor {
-    fn from(color: UiColor) -> Self {
+impl From<Color> for GizmoColor {
+    fn from(color: Color) -> Self {
         GizmoColor(color.to_rgba_f32())
     }
 }

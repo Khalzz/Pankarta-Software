@@ -214,8 +214,6 @@ pub struct UiTransform {
     pub y: f32,
     pub height: f32,
     pub width: f32,
-    pub rotation: f32,
-    pub smooth_change: bool,
     pub self_anchor: SelfAnchor,
     pub child_anchor: ChildAnchor,
     pub direction: Orientation,
@@ -224,7 +222,7 @@ pub struct UiTransform {
 }
 
 impl UiTransform {
-    pub fn new(x: f32, y: f32, height: f32, width: f32, rotation: f32, smooth_change: bool) -> Self {
+    pub fn new(x: f32, y: f32, height: f32, width: f32) -> Self {
         let rect = Rect {
             top: y,
             left: x,
@@ -238,8 +236,6 @@ impl UiTransform {
             y,
             height,
             width,
-            rotation,
-            smooth_change,
             self_anchor: SelfAnchor::default(),
             child_anchor: ChildAnchor::default(),
             direction: Orientation::default(),

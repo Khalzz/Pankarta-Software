@@ -5,33 +5,21 @@
 //! every content type without `Label` needing its own copy/restore logic.
 //!
 //! Text is shaped with the engine's one font system (see
-//! `rendering::ui::ui::font_system`), so nothing here needs one passed in:
+//! `common::fonts`), so nothing here needs one passed in:
 //! - `set_text(text)` - changes the displayed text in place (a no-op if it's
 //!   unchanged); `get_text_width` reads back the shaped result.
 //! - `set_font(font)` - which typeface/weight to shape with (see `Font`);
 //!   unlike size/color it lives here, since it's rarely changed and never
 //!   hover-driven.
-//! - `text_width(text, size, font)` - how wide a line of text is, for sizing
-//!   something to fit it.
 //!
 //! The `_with` variants take the font system explicitly - for the UI's own
 //! drawing pass, which already holds it.
 
-use glyphon::{cosmic_text::Align, Attrs, Buffer, Color, Family, FontSystem, Metrics, Shaping, TextArea, TextBounds, Weight};
+use glyphon::{cosmic_text::Align, Buffer, Color, FontSystem, Metrics, Shaping, TextArea, TextBounds};
 
-use crate::app::Size;
-use crate::rendering::vertex::VertexUi;
+use crate::common::fonts::{natural_line_width, Font, DEFAULT_FONT_SIZE, LINE_HEIGHT_RATIO};
 use crate::ui::ui_transform::Rect;
 
-// Used as the fallback when a node's resolved Style has no font_size (see
-// UiNode::node_content_preparation) - not baked into rendering unconditionally,
-// callers change it via `.set_font_size(...)`.
-pub const DEFAULT_FONT_SIZE: f32 = 20.0;
-// Line height is derived from font_size (see Metrics::new calls below) rather than a
-// flat constant, specifically so it scales with whatever size is actually in use -
-// a fixed line height smaller than the glyph size was the previous source of
-// overlapping multi-line text (see AUTO_HEIGHT below).
-const LINE_HEIGHT_RATIO: f32 = 1.2;
 // Deliberately more generous than LINE_HEIGHT_RATIO - purely clip headroom for
 // min_height_for_font_size (below), doesn't touch the actual rendered line
 // spacing (see apply_style). A box sized to exactly one line's rendered height
@@ -40,33 +28,6 @@ const LINE_HEIGHT_RATIO: f32 = 1.2;
 // this label's own TextBounds (see `bounds` below, which is exactly this box) -
 // a bare 1:1 fit isn't actually safe in practice.
 const MIN_HEIGHT_RATIO: f32 = 1.5;
-const BASE_FONT: Family = Family::SansSerif;
-
-/// Which typeface a label shapes its text with. The default - the generic
-/// sans-serif family at regular weight - is what every label used before
-/// this existed (on Windows that resolves to Segoe UI). A named `family` must
-/// be loaded into the `FontSystem` (see `Ui::new`), or it falls back.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Font {
-    pub family: Option<&'static str>,
-    pub weight: Weight,
-}
-
-impl Default for Font {
-    fn default() -> Self {
-        Self { family: None, weight: Weight::NORMAL }
-    }
-}
-
-impl Font {
-    pub(crate) fn attrs(&self) -> Attrs<'static> {
-        let family = match self.family {
-            Some(name) => Family::Name(name),
-            None => BASE_FONT,
-        };
-        Attrs::new().family(family).weight(self.weight)
-    }
-}
 // Auto-height fallback for a single line of text - generous enough for
 // DEFAULT_FONT_SIZE without clipping. A larger custom font_size needs more than
 // this flat value gives, which is what min_height_for_font_size (below) is for
@@ -80,34 +41,6 @@ const AUTO_HEIGHT: f32 = 28.0;
 // this if it's currently smaller, rather than leaving it to clip silently.
 pub fn min_height_for_font_size(font_size: f32) -> f32 {
     font_size * MIN_HEIGHT_RATIO
-}
-
-// Shared by `measure_or` (always measures at DEFAULT_FONT_SIZE) and
-// `Label::natural_width_at` (measures at whatever font_size is passed in) - a
-// scratch buffer, discarded after reading back its shaped, unwrapped line width,
-// so this never disturbs the caller's own buffer/shaping state. Width is left
-// unbounded (`None`) rather than passed through from the real box - wrapping is
-// off (`Wrap::None`) regardless, but an unbounded width is what actually reports
-// the text's true natural size instead of whatever the (possibly wrong, that's
-// the point of calling this) current box width would clip it to.
-/// How wide `text` is on one line at `font_size` in `font` (px) - for
-/// sizing something to fit it.
-pub fn text_width(text: &str, font_size: f32, font: Font) -> f32 {
-    natural_line_width(&mut crate::rendering::ui::ui::font_system(), text, font_size, font)
-}
-
-/// `text_width`, with the font system already in hand.
-pub(crate) fn text_width_with(font_system: &mut FontSystem, text: &str, font_size: f32, font: Font) -> f32 {
-    natural_line_width(font_system, text, font_size, font)
-}
-
-fn natural_line_width(font_system: &mut FontSystem, text: &str, font_size: f32, font: Font) -> f32 {
-    let mut buffer = Buffer::new(font_system, Metrics::new(font_size, font_size * LINE_HEIGHT_RATIO));
-    buffer.set_size(font_system, None, Some(font_size * LINE_HEIGHT_RATIO));
-    buffer.set_text(font_system, text, &font.attrs(), Shaping::Advanced);
-    buffer.set_wrap(font_system, glyphon::Wrap::None);
-    buffer.shape_until_scroll(font_system, true);
-    buffer.layout_runs().fold(0.0f32, |w, run| run.line_w.max(w))
 }
 
 #[derive(Debug)]
@@ -167,7 +100,7 @@ impl Label {
 
     /// Switches the typeface/weight and re-shapes the current text with it.
     pub fn set_font(&mut self, font: Font) {
-        self.set_font_with(&mut crate::rendering::ui::ui::font_system(), font);
+        self.set_font_with(&mut crate::common::fonts::font_system(), font);
     }
 
     /// `set_font`, with the font system already in hand.
@@ -201,18 +134,6 @@ impl Label {
             line.set_align(Some(align));
         });
         self.buffer.shape_until_scroll(font_system, true);
-    }
-
-    /// `color` - the owning UiNode's resolved Style color for this frame (own or
-    /// hover-overridden - see `UiNode::node_content_preparation`). `vertices_slice`/
-    /// `indices_slice` are plain slices, not fixed-size arrays - a node's own
-    /// background/border quad isn't always exactly 4 vertices/6 indices any more,
-    /// see `UiNode::compute_quad`.
-    pub fn ui_node_data_creation(&self, _size: &Size, dpi_scale: f32, vertices: &mut Vec<VertexUi>, vertices_slice: &[VertexUi], indices: &mut Vec<u16>, indices_slice: &[u16], parent_rect: &Rect, color: Color, clip_rect: Option<&Rect>) -> (TextArea<'_>, u16, u32) {
-        vertices.extend_from_slice(vertices_slice);
-        indices.extend_from_slice(indices_slice);
-
-        (self.text_area(parent_rect, dpi_scale, color, clip_rect), vertices_slice.len() as u16, indices_slice.len() as u32)
     }
 
     // `dpi_scale` (pixel_size / points size, see Window) - everything
@@ -285,7 +206,7 @@ impl Label {
     pub fn set_text(&mut self, text: impl AsRef<str>) {
         let text = text.as_ref();
         if text != self.text {
-            self.set_text_with(&mut crate::rendering::ui::ui::font_system(), text);
+            self.set_text_with(&mut crate::common::fonts::font_system(), text);
         }
     }
 

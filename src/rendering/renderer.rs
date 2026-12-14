@@ -282,12 +282,8 @@ impl Renderer {
     // What shaders that `reads: [Depth]` get - see ShaderLibrary::set_depth_copy.
     shaders.set_depth_copy(depth_render.foam_depth_copy.view.clone(), depth_render.foam_depth_copy.sampler.clone());
     shaders.set_screen_inputs(Self::screen_inputs(&blur, &HashMap::new()));
-    // The toasts' icons (see widgets::toast).
     shaders.add(crate::rendering::shader_library::TILED, include_str!("../shaders/materials/tiled.wgsl"), Some(WHITE_BY_DEFAULT));
     shaders.add(crate::rendering::shader_library::COLORED, include_str!("../shaders/materials/colored.wgsl"), Some(WHITE_BY_DEFAULT));
-    crate::ui::widgets::toast::add_icon_shaders(&mut shaders);
-    // The dropdowns' chevron (see widgets::dropdown).
-    crate::ui::widgets::dropdown::add_icon_shaders(&mut shaders);
 
     let line_renderer = LineRenderer::new(&device, config.format, &light.rendering_data.bind_group_layout, &camera_resources.bind_group_layout);
     let face_renderer = crate::rendering::lines::FaceRenderer::new(&device, config.format, &light.rendering_data.bind_group_layout, &camera_resources.bind_group_layout);

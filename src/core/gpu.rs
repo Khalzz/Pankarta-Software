@@ -1,4 +1,21 @@
-use wgpu::RenderPipeline;
+//! Small helpers for the GPU that any system can use.
+
+use wgpu::{Buffer, Device, RenderPipeline};
+
+/// Makes `buffer` (`usage`, written to) at least `needed` bytes - a new one,
+/// twice as big at least, only when it's too small; otherwise kept as it is.
+pub(crate) fn grow_buffer(buffer: &mut Buffer, device: &Device, needed: u64, usage: wgpu::BufferUsages) {
+    if needed <= buffer.size() {
+        return;
+    }
+    *buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: needed.max(buffer.size() * 2),
+        usage: usage | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+}
+
 
 pub fn create_render_pipeline(device: &wgpu::Device, layout: &wgpu::PipelineLayout, color_format: wgpu::TextureFormat, depth_format: Option<wgpu::TextureFormat>, vertex_layouts: &[wgpu::VertexBufferLayout], shader: wgpu::ShaderModuleDescriptor, cull_mode: Option<wgpu::Face>, depth_write_enabled: bool) -> RenderPipeline {
     let shader = device.create_shader_module(shader);

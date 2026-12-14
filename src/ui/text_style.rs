@@ -13,8 +13,8 @@
 
 use glyphon::Weight;
 
-use crate::ui::color::UiColor;
-use crate::ui::components::label::{Font, DEFAULT_FONT_SIZE};
+use crate::common::color::Color;
+use crate::common::fonts::{Font, DEFAULT_FONT_SIZE};
 use crate::ui::Align;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -24,7 +24,7 @@ pub struct TextStyle {
     pub font: Font,
     /// In pixels.
     pub size: f32,
-    pub color: UiColor,
+    pub color: Color,
     /// Where the text sits across its box.
     pub align: Align,
 }
@@ -33,7 +33,7 @@ impl Default for TextStyle {
     /// The engine's base text: the default sans-serif, regular weight, white,
     /// left-aligned, at the default size.
     fn default() -> Self {
-        Self { font: Font::default(), size: DEFAULT_FONT_SIZE, color: UiColor::WHITE, align: Align::Left }
+        Self { font: Font::default(), size: DEFAULT_FONT_SIZE, color: Color::WHITE, align: Align::Left }
     }
 }
 
@@ -60,7 +60,7 @@ impl TextStyle {
         self
     }
 
-    pub fn color(mut self, color: UiColor) -> Self {
+    pub fn color(mut self, color: Color) -> Self {
         self.color = color;
         self
     }

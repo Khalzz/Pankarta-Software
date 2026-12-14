@@ -9,7 +9,8 @@
 //! only the fields you want (`CardStyle { gap: 16.0, ..CardStyle::default() }`
 //! or the builder methods).
 
-use crate::ui::color::{Fill, UiColor};
+use crate::common::color::Color;
+use crate::ui::fill::Fill;
 use crate::ui::ui_node::UiNode;
 use crate::ui::ui_transform::{Anchor, Orientation, Padding};
 
@@ -36,8 +37,8 @@ pub struct CardStyle {
 impl Default for CardStyle {
     fn default() -> Self {
         Self {
-            background: UiColor::Rgba(18, 18, 22, 235).into(),
-            border_color: UiColor::Rgba(255, 255, 255, 200).into(),
+            background: Color::Rgba(18, 18, 22, 235).into(),
+            border_color: Color::Rgba(255, 255, 255, 200).into(),
             border_width: 1.0,
             corner_radius: 10.0,
             padding: Padding::all(16.0),

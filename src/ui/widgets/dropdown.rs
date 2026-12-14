@@ -22,7 +22,8 @@ use crate::rendering::shader_library::ShaderLibrary;
 use crate::scene_manager::node::Node;
 use crate::scene_manager::scene_access::SceneAccess;
 use crate::scene_manager::node::properties::Material;
-use crate::ui::color::{Fill, UiColor};
+use crate::common::color::Color;
+use crate::ui::fill::Fill;
 use crate::ui::text_style::TextStyle;
 use crate::ui::ui_node::{UiNode, UiNodeContent};
 use crate::ui::ui_transform::{Anchor, Orientation, Padding, PositionValue, Rect, SizeValue};
@@ -39,7 +40,7 @@ static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
 
 /// Registers the chevron's shader - once, when the renderer starts.
 pub(crate) fn add_icon_shaders(shaders: &mut ShaderLibrary) {
-    shaders.add(CHEVRON, include_str!("../../shaders/ui/ui_icon_chevron.wgsl"), Some("(kind: Ui)"));
+    shaders.add(CHEVRON, include_str!("../shaders/ui_icon_chevron.wgsl"), Some("(kind: Ui)"));
 }
 
 /// How a `dropdown` and its list look.
@@ -72,15 +73,15 @@ impl Default for DropdownStyle {
             width: 200.0,
             text: TextStyle::default().size(14.0),
             padding: Padding::from((10.0, 3.0)),
-            background: UiColor::Rgba(0, 0, 0, 90).into(),
-            hover_background: UiColor::Rgba(255, 255, 255, 25).into(),
-            border_color: UiColor::Rgba(255, 255, 255, 60).into(),
+            background: Color::Rgba(0, 0, 0, 90).into(),
+            hover_background: Color::Rgba(255, 255, 255, 25).into(),
+            border_color: Color::Rgba(255, 255, 255, 60).into(),
             border_width: 1.0,
             corner_radius: 4.0,
             chevron_size: 10.0,
-            list_background: UiColor::Rgba(18, 18, 22, 245).into(),
-            option_hover: UiColor::Rgba(255, 255, 255, 30).into(),
-            option_selected: UiColor::Rgba(255, 255, 255, 14).into(),
+            list_background: Color::Rgba(18, 18, 22, 245).into(),
+            option_hover: Color::Rgba(255, 255, 255, 30).into(),
+            option_selected: Color::Rgba(255, 255, 255, 14).into(),
             max_visible: 8,
         }
     }
@@ -146,7 +147,7 @@ pub fn dropdown(options: &[&str], selected: usize, style: &DropdownStyle) -> UiN
     let list_key = format!("__dropdown{}", NEXT_ID.fetch_add(1, Ordering::Relaxed));
 
     let shown = options.get(state.selected.get()).map_or("", String::as_str);
-    let faint = UiColor::Rgba(255, 255, 255, 60);
+    let faint = Color::Rgba(255, 255, 255, 60);
     let label = UiNode::label(shown, None, None)
         .set_text_style(&style.text.align(Align::Left))
         .set_size(SizeValue::Grow, SizeValue::Fit)
@@ -154,7 +155,7 @@ pub fn dropdown(options: &[&str], selected: usize, style: &DropdownStyle) -> UiN
     // Drawn by its shader in its own background color.
     let chevron = UiNode::container()
         .set_size(SizeValue::Pixels(style.chevron_size), SizeValue::Pixels(style.chevron_size))
-        .set_background_color(UiColor::Rgb(230, 230, 230))
+        .set_background_color(Color::Rgb(230, 230, 230))
         .set_material(Material::shader(CHEVRON))
         .on_disabled(|disabled| disabled.set_background_color(faint));
 
@@ -194,8 +195,8 @@ fn open_list(app: &mut App, key: &str, options: &Rc<Vec<String>>, selected: &Rc<
     let row_style = ButtonStyle::default()
         .text(|_| style.text.align(Align::Left))
         .padding((8.0, 3.0))
-        .background(UiColor::TRANSPARENT)
-        .border(UiColor::TRANSPARENT, 0.0)
+        .background(Color::TRANSPARENT)
+        .border(Color::TRANSPARENT, 0.0)
         .corner_radius(3.0)
         .on_hover(|_| crate::ui::ui_node::Style::default().set_background_color(style.option_hover.clone()))
         .on_press(|_| crate::ui::ui_node::Style::default().set_background_color(style.option_hover.clone()));

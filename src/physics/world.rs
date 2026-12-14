@@ -649,7 +649,7 @@ impl PhysicsWorld {
     }
 }
 
-fn rgb(color: crate::ui::color::UiColor) -> [f32; 3] {
+fn rgb(color: crate::common::color::Color) -> [f32; 3] {
     let [r, g, b, _] = color.to_rgba_f32();
     [r, g, b]
 }

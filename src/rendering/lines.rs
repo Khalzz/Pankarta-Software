@@ -110,7 +110,7 @@ impl LineRenderer {
             return;
         }
         let segment_size = std::mem::size_of::<[LineVertex; 2]>() as u64;
-        crate::rendering::ui::ui::grow_buffer(&mut self.vertices, device, total as u64 * segment_size, wgpu::BufferUsages::VERTEX);
+        crate::core::gpu::grow_buffer(&mut self.vertices, device, total as u64 * segment_size, wgpu::BufferUsages::VERTEX);
         let mut offset = 0;
         for lines in lines.iter().filter(|lines| !lines.is_empty()) {
             queue.write_buffer(&self.vertices, offset, bytemuck::cast_slice(&lines.segments));
@@ -218,7 +218,7 @@ impl FaceRenderer {
             return;
         }
         let size = std::mem::size_of_val(faces.triangles.as_slice()) as u64;
-        crate::rendering::ui::ui::grow_buffer(&mut self.vertices, device, size, wgpu::BufferUsages::VERTEX);
+        crate::core::gpu::grow_buffer(&mut self.vertices, device, size, wgpu::BufferUsages::VERTEX);
         queue.write_buffer(&self.vertices, 0, bytemuck::cast_slice(&faces.triangles));
         render_pass.set_pipeline(&self.pipeline);
         render_pass.set_bind_group(0, light, &[]);

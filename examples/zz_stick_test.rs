@@ -7,7 +7,7 @@
 use nalgebra::{UnitQuaternion, Vector3};
 use pankarta_software::prelude::*;
 use pankarta_software::rendering::graphics_backend::GraphicsBackend;
-use pankarta_software::ui::color::UiColor;
+use pankarta_software::common::color::Color;
 
 struct S;
 impl S {
@@ -19,13 +19,13 @@ impl S {
         let sun = std::env::var("SUN").ok().map(|v| { let p: Vec<f32> = v.split(',').map(|x| x.parse().unwrap()).collect(); Vector3::new(p[0], p[1], p[2]) }).unwrap_or(Vector3::new(-0.5, -0.6, -0.4));
         let nodes = vec![
             Node::new("console").with_property(Transform3D { position: Vector3::new(0.0, 0.5, 0.0), ..Default::default() })
-                .with_property(Mesh::cube().transform(Transform3D { scale: Vector3::new(0.6, 0.05, 0.6), ..Default::default() }).material(Material::standard().color(UiColor::Rgb(150, 150, 160)))),
+                .with_property(Mesh::cube().transform(Transform3D { scale: Vector3::new(0.6, 0.05, 0.6), ..Default::default() }).material(Material::standard().color(Color::Rgb(150, 150, 160)))),
             Node::new("stick").with_property(Transform3D {
                     position: Vector3::new(0.0, 0.6, 0.0),
                     rotation: UnitQuaternion::from_axis_angle(&Vector3::z_axis(), 0.5),
                     ..Default::default()
                 })
-                .with_property(Mesh::cylinder_shape(0.008, 0.17, sides).material(Material::standard().color(UiColor::Rgb(80, 82, 95)))),
+                .with_property(Mesh::cylinder_shape(0.008, 0.17, sides).material(Material::standard().color(Color::Rgb(80, 82, 95)))),
             Node::new("camera").with_property(Transform3D { position: Vector3::new(0.0, 0.85, 0.35), rotation: UnitQuaternion::from_axis_angle(&Vector3::x_axis(), -0.6), ..Default::default() })
                 .with_property(CameraLens::new(60.0)),
             Node::new("sun").with_property(Transform3D::facing(sun)).with_property(Light::directional([1.0, 1.0, 1.0])),

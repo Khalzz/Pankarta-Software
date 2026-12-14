@@ -1,5 +1,5 @@
-use crate::ui::color::UiColor;
-use crate::ui::components::label::{Font, DEFAULT_FONT_SIZE};
+use crate::common::color::Color;
+use crate::common::fonts::{Font, DEFAULT_FONT_SIZE};
 
 use super::transform::Transform2D;
 
@@ -15,7 +15,7 @@ const DEFAULT_WORLD_SIZE: f32 = 1.0;
 ///
 ///     Node::new("score")
 ///         .with_property(Transform2D { position, ..Default::default() })
-///         .with_property(Text::new("0").size(24.0).color(UiColor::Hex("#3B82F6")))
+///         .with_property(Text::new("0").size(24.0).color(Color::Hex("#3B82F6")))
 ///
 /// `size` is meters in 3D and UI units in 2D, and it scales with the node. In
 /// 3D it's read from the node's +Z side, and hidden by what's in front of it
@@ -27,7 +27,7 @@ pub struct Text {
     pub text: String,
     /// None: 1 m in 3D, the UI's default font size in 2D.
     pub size: Option<f32>,
-    pub color: UiColor,
+    pub color: Color,
     pub font: Font,
     /// Where it sits on a 2D node (see `Transform2D::place_visual`) - on a
     /// 3D node, give it a child with its own `Transform3D` instead.
@@ -46,7 +46,7 @@ impl Text {
         Self {
             text: text.into(),
             size: None,
-            color: UiColor::WHITE,
+            color: Color::WHITE,
             font: Font::default(),
             transform: Transform2D::default(),
             upright: false,
@@ -60,7 +60,7 @@ impl Text {
         self
     }
 
-    pub fn color(mut self, color: UiColor) -> Self {
+    pub fn color(mut self, color: Color) -> Self {
         self.color = color;
         self
     }

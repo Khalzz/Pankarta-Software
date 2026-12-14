@@ -14,7 +14,8 @@
 //! Its nodes are under the layer's root like any other: "card/content/ok".
 //! Whether it's open: `scene.get_node("confirm").is_some()`.
 
-use crate::ui::color::{Fill, UiColor};
+use crate::common::color::Color;
+use crate::ui::fill::Fill;
 use crate::ui::ui_node::UiNode;
 use crate::ui::ui_transform::{Anchor, PositionValue, SizeValue};
 use crate::ui::widgets::card::{card, CardStyle};
@@ -35,7 +36,7 @@ pub struct ModalStyle {
 impl Default for ModalStyle {
     fn default() -> Self {
         Self {
-            backdrop: UiColor::Rgba(0, 0, 0, 200).into(),
+            backdrop: Color::Rgba(0, 0, 0, 200).into(),
             backdrop_blur: 15.0,
             card: CardStyle::default().padding(20.0).gap(14.0),
             fade_in_ms: 200.0,
@@ -81,5 +82,5 @@ pub fn modal(content: UiNode, style: &ModalStyle) -> UiNode {
     // Starts clear and sharp, and eases into the dimmed, blurred look.
     backdrop
         .set_transition(style.fade_in_ms)
-        .set_enter(|enter| enter.set_background_color(UiColor::TRANSPARENT).set_background_blur(0.0))
+        .set_enter(|enter| enter.set_background_color(Color::TRANSPARENT).set_background_blur(0.0))
 }

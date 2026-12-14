@@ -14,7 +14,6 @@ pub mod shape_2d;
 pub mod spawned_live;
 pub mod text;
 pub mod transform;
-pub mod ui_layer;
 
 pub use camera_lens::CameraLens;
 pub use light::{Light, LightKind};
@@ -29,4 +28,4 @@ pub use shape_2d::{Shape2D, ShapeKind};
 pub use spawned_live::SpawnedLive;
 pub use text::Text;
 pub use transform::{degrees_from_rotation, rotation_from_degrees, Transform2D, Transform3D};
-pub use ui_layer::UiLayer;
+pub use crate::ui::layer::UiLayer;

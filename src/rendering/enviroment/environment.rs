@@ -3,15 +3,15 @@ use wgpu::{BindGroupLayout, Device, Queue, SurfaceConfiguration};
 use crate::asset_manager::load_asset_binary;
 use crate::rendering::enviroment::skybox_renderer::SkyboxRender;
 use crate::rendering::models::textures::Texture;
-use crate::ui::color::UiColor;
+use crate::common::color::Color;
 
 /// The clear color of `Environment::default()`.
-pub const DEFAULT_CLEAR_COLOR: UiColor = UiColor::Rgb(89, 124, 149);
+pub const DEFAULT_CLEAR_COLOR: Color = Color::Rgb(89, 124, 149);
 
 /// `color` as the GPU clears to it: made linear first when the screen
 /// stores sRGB (`srgb_target`), so it comes out as the color it names - the
 /// same way UI and 2D colors are.
-pub(crate) fn clear_color(color: UiColor, srgb_target: bool) -> wgpu::Color {
+pub(crate) fn clear_color(color: Color, srgb_target: bool) -> wgpu::Color {
     let [r, g, b, a] = color.to_rgba_f32();
     let channel = |value: f32| f64::from(if srgb_target { crate::rendering::sdf_text::srgb_to_linear(value) } else { value });
     wgpu::Color { r: channel(r), g: channel(g), b: channel(b), a: f64::from(a) }
@@ -34,7 +34,7 @@ pub struct SkyboxFaces {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Environment {
     /// A plain color - nothing drawn, the screen just cleared to it.
-    Color(UiColor),
+    Color(Color),
     Skybox(SkyboxFaces),
     /// Procedural clear-day "sea sky" - a computed atmospheric gradient with a
     /// sun disc and glow, no cubemap needed. See `sky.wgsl` /

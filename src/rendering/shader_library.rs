@@ -219,7 +219,7 @@ impl Overlay {
     /// Its bind group 2's layout - what the renderer drawing it binds there.
     fn bind_group_layout(self, device: &wgpu::Device) -> wgpu::BindGroupLayout {
         match self {
-            Overlay::UiBox => crate::rendering::ui::ui::Ui::box_bind_group_layout(device),
+            Overlay::UiBox => crate::ui::ui::Ui::box_bind_group_layout(device),
             Overlay::UiImage => Texture::create_bind_group_layout(device),
             Overlay::Text => crate::rendering::sdf_text::bind_group_layout(device),
             Overlay::Lines => crate::rendering::thick_lines::bind_group_layout(device),
@@ -1746,7 +1746,7 @@ mod tests {
     #[test]
     fn the_toast_icons_are_valid() {
         let settings = read_settings("(kind: Ui)").unwrap();
-        for hooks in [include_str!("../shaders/ui/ui_icon_alert.wgsl"), include_str!("../shaders/ui/ui_icon_error.wgsl"), include_str!("../shaders/ui/ui_icon_chevron.wgsl")] {
+        for hooks in [include_str!("../ui/shaders/ui_icon_alert.wgsl"), include_str!("../ui/shaders/ui_icon_error.wgsl"), include_str!("../ui/shaders/ui_icon_chevron.wgsl")] {
             for &overlay in Kind::Ui.overlays() {
                 let (program, first_line) = assemble_overlay(overlay, hooks, &surface_declarations(hooks, &settings));
                 check(&program, first_line, hooks.lines().count(), "icon").unwrap();

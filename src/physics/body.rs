@@ -10,7 +10,7 @@ use rapier3d::prelude::{ColliderBuilder, RigidBodyBuilder, RigidBodyType};
 use crate::asset_manager::Meshes;
 use crate::physics::model_shape::{ModelPlaceholder, ModelRef, ModelShape};
 use crate::scene_manager::node::properties::{Mesh, Model};
-use crate::ui::color::UiColor;
+use crate::common::color::Color;
 
 /// One collider of a node's `Colliders`: Rapier's own `ColliderBuilder` -
 /// its shape, where it sits, how it touches things - and what only the
@@ -140,14 +140,14 @@ impl From<ColliderBuilder> for Collider {
 ///     Colliders::new()
 ///         .add(ColliderBuilder::ball(2.0).sensor(true))
 ///             .debug(ColliderDebug::new()
-///                 .edges(UiColor::Rgb(255, 200, 0))
-///                 .faces(UiColor::Rgba(255, 200, 0, 40)))
+///                 .edges(Color::Rgb(255, 200, 0))
+///                 .faces(Color::Rgba(255, 200, 0, 40)))
 #[derive(Debug, Clone, Copy)]
 pub struct ColliderDebug {
-    pub edges: Option<UiColor>,
-    pub faces: Option<UiColor>,
-    pub occupied_edges: Option<UiColor>,
-    pub occupied_faces: Option<UiColor>,
+    pub edges: Option<Color>,
+    pub faces: Option<Color>,
+    pub occupied_edges: Option<Color>,
+    pub occupied_faces: Option<Color>,
 }
 
 impl Default for ColliderDebug {
@@ -155,10 +155,10 @@ impl Default for ColliderDebug {
     /// something inside.
     fn default() -> Self {
         Self {
-            edges: Some(UiColor::Rgb(50, 205, 255)),
-            faces: Some(UiColor::Rgba(50, 205, 255, 40)),
-            occupied_edges: Some(UiColor::Rgb(50, 255, 80)),
-            occupied_faces: Some(UiColor::Rgba(50, 255, 80, 50)),
+            edges: Some(Color::Rgb(50, 205, 255)),
+            faces: Some(Color::Rgba(50, 205, 255, 40)),
+            occupied_edges: Some(Color::Rgb(50, 255, 80)),
+            occupied_faces: Some(Color::Rgba(50, 255, 80, 50)),
         }
     }
 }
@@ -171,7 +171,7 @@ impl ColliderDebug {
 
     /// Its edges in `color` - the alpha is ignored. Also while occupied,
     /// unless `occupied_edges` says otherwise.
-    pub fn edges(mut self, color: UiColor) -> Self {
+    pub fn edges(mut self, color: Color) -> Self {
         self.edges = Some(color);
         self.occupied_edges = Some(color);
         self
@@ -179,20 +179,20 @@ impl ColliderDebug {
 
     /// Its faces in `color` - give it some transparency to see through it.
     /// Also while occupied, unless `occupied_faces` says otherwise.
-    pub fn faces(mut self, color: UiColor) -> Self {
+    pub fn faces(mut self, color: Color) -> Self {
         self.faces = Some(color);
         self.occupied_faces = Some(color);
         self
     }
 
     /// A sensor's edges while something's inside it.
-    pub fn occupied_edges(mut self, color: UiColor) -> Self {
+    pub fn occupied_edges(mut self, color: Color) -> Self {
         self.occupied_edges = Some(color);
         self
     }
 
     /// A sensor's faces while something's inside it.
-    pub fn occupied_faces(mut self, color: UiColor) -> Self {
+    pub fn occupied_faces(mut self, color: Color) -> Self {
         self.occupied_faces = Some(color);
         self
     }
@@ -212,7 +212,7 @@ impl ColliderDebug {
     }
 
     /// The edge and face colors for `occupied` or not.
-    pub fn colors(&self, occupied: bool) -> (Option<UiColor>, Option<UiColor>) {
+    pub fn colors(&self, occupied: bool) -> (Option<Color>, Option<Color>) {
         if occupied { (self.occupied_edges, self.occupied_faces) } else { (self.edges, self.faces) }
     }
 }

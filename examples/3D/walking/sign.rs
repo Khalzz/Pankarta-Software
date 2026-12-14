@@ -67,7 +67,7 @@ fn post_position(side: f32) -> Vector3<f32> {
 fn post(side: f32) -> Mesh {
     Mesh::cylinder(0.05, post_height())
         .transform(Transform3D { position: post_position(side), ..Default::default() })
-        .material(Material::standard().color(UiColor::Hex("#1C1C24")))
+        .material(Material::standard().color(Color::Hex("#1C1C24")))
 }
 
 fn post_collider(side: f32) -> ColliderBuilder {

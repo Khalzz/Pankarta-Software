@@ -60,7 +60,7 @@ impl Behavior for Tether {
 | Call | What it does |
 |---|---|
 | `.width(px)` | Thickness in pixels, the same however far away. 2 by default. |
-| `.color(UiColor)` | White by default. |
+| `.color(Color)` | White by default. |
 | `.always_on_top()` | 3D: seen through what's in front of it. |
 | `.z_index(i32)` | 2D: added to its node's z index (see section 2). |
 | `.upright()` | Its local points move with the node but don't turn with it. |

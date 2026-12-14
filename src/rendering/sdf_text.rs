@@ -28,7 +28,7 @@ use wgpu::util::DeviceExt;
 
 use crate::rendering::thick_lines::MAX_MASK_EDGES;
 use crate::scene_manager::node::properties::Material;
-use crate::ui::components::label::Font;
+use crate::common::fonts::Font;
 
 /// The size glyphs are rasterized at (px) - their distance fields hold the
 /// shape well enough for a few times this on screen.
@@ -299,9 +299,9 @@ impl SdfText {
     /// Adds `text` in `font`, centered on `frame` (see `TextFrame`), in
     /// `color` (sRGB RGBA 0..1, like the UI's colors; alpha blends) - drawn
     /// at the next `draw`. Shaped with the engine's font system (see
-    /// `rendering::ui::ui::font_system`).
+    /// `common::fonts::font_system`).
     pub fn push(&mut self, text: &str, font: Font, frame: TextFrame, color: [f32; 4]) {
-        self.push_with(&mut crate::rendering::ui::ui::font_system(), text, font, frame, color);
+        self.push_with(&mut crate::common::fonts::font_system(), text, font, frame, color);
     }
 
     /// `push`, with the font system already in hand.

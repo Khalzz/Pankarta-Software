@@ -1,4 +1,4 @@
-use crate::ui::color::UiColor;
+use crate::common::color::Color;
 
 use super::transform::Transform2D;
 
@@ -14,13 +14,13 @@ pub enum ShapeKind {
 ///
 ///     Node::new("box")
 ///         .with_property(Transform2D { position, ..Default::default() })
-///         .with_property(Shape2D::square(80.0).color(UiColor::Hex("#3B82F6")))
+///         .with_property(Shape2D::square(80.0).color(Color::Hex("#3B82F6")))
 ///
 /// See docs/shapes_and_lines.md.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Shape2D {
     pub kind: ShapeKind,
-    pub color: UiColor,
+    pub color: Color,
     /// Relative to its node (see `Transform2D::place_visual`).
     pub transform: Transform2D,
     /// Doesn't turn with its node.
@@ -44,10 +44,10 @@ impl Shape2D {
     }
 
     fn new(kind: ShapeKind) -> Self {
-        Self { kind, color: UiColor::WHITE, transform: Transform2D::default(), upright: false }
+        Self { kind, color: Color::WHITE, transform: Transform2D::default(), upright: false }
     }
 
-    pub fn color(mut self, color: UiColor) -> Self {
+    pub fn color(mut self, color: Color) -> Self {
         self.color = color;
         self
     }

@@ -46,7 +46,7 @@ impl Behavior for Tank {
         match (antenna_up, model.get_part("antenna").is_some()) {
             (true, false) => model.add_part("antenna", Mesh::cylinder(0.05, 2.0)
                 .transform(at(Vector3::new(0.6, 2.2, -0.8)))
-                .material(Material::standard().color(UiColor::Hex("#FFD166")))),
+                .material(Material::standard().color(Color::Hex("#FFD166")))),
             (false, true) => {
                 model.remove_part("antenna");
             }
@@ -66,12 +66,12 @@ fn shapes() -> Vec<Node> {
     shapes.into_iter().enumerate().map(|(index, (name, mesh, color))| {
         Node::new(name)
             .with_property(at(Vector3::new(-6.0 + index as f32 * 3.0, 1.0, 6.0)))
-            .with_property(mesh.material(Material::standard().color(UiColor::Hex(color))))
+            .with_property(mesh.material(Material::standard().color(Color::Hex(color))))
     }).collect()
 }
 
 fn tank() -> Node {
-    let green = |hex| Material::standard().color(UiColor::Hex(hex));
+    let green = |hex| Material::standard().color(Color::Hex(hex));
     Node::new("tank")
         .with_property(at(Vector3::new(-5.0, 0.0, -3.0)))
         .with_property(Model::new()
@@ -93,7 +93,7 @@ fn jet() -> Node {
         .with_property(at(Vector3::new(5.0, 3.0, -3.0)))
         .with_property(Model::file("models/f16.glb")
             .transform(Transform3D { scale: Vector3::new(8.0, 8.0, 8.0), ..Default::default() })
-            .part("pod", Mesh::sphere(0.05).transform(at(Vector3::new(0.0, -0.08, 0.0))).material(Material::standard().color(UiColor::Hex("#FF3B3B")))))
+            .part("pod", Mesh::sphere(0.05).transform(at(Vector3::new(0.0, -0.08, 0.0))).material(Material::standard().color(Color::Hex("#FF3B3B")))))
 }
 
 struct MeshesAndModels;

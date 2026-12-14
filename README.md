@@ -69,7 +69,7 @@ impl MainScene {
 
         let cube = Node::new("cube")
             .with_property(Transform3D { position: Vector3::new(0.0, 1.0, 0.0), ..Default::default() })
-            .with_property(Mesh::cube().material(Material::standard().color(UiColor::Hex("#3B82F6"))))
+            .with_property(Mesh::cube().material(Material::standard().color(Color::Hex("#3B82F6"))))
             .with_behavior(Spin { speed: 1.5 });
 
         let sun = Node::new("sun")
@@ -458,7 +458,7 @@ let ship = Node::new("ship")
     .with_property(Model::file("models/ship.glb"))
     .with_child(Node::new("engine_glow")
         .with_property(Transform3D { position: Vector3::new(0.0, 0.0, -3.0), ..Default::default() })   // relative to the ship
-        .with_property(Mesh::sphere(0.3).material(Material::standard().color(UiColor::Hex("#FF8800")))))
+        .with_property(Mesh::sphere(0.3).material(Material::standard().color(Color::Hex("#FF8800")))))
     .with_child(Node::new("chase_camera")
         // A camera looks along its -Z: turned to look along +Z, where the ship's nose is.
         .with_property(Transform3D { position: Vector3::new(0.0, 3.0, -12.0), ..Transform3D::facing(Vector3::z()) })

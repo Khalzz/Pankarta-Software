@@ -30,7 +30,7 @@
 //! shaders are still the engine's, by name.
 
 use crate::app::App;
-use crate::rendering::render_pipeline::render_pass::UiPass;
+use crate::ui::render::pass::UiPass;
 
 /// A step's code, for `FrameStep::Custom`: the app, this frame's encoder,
 /// and the image the plan is drawing into at that point.

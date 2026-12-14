@@ -12,7 +12,7 @@ use pankarta_software::app::App;
 use pankarta_software::prelude::{Node, UiLayer};
 use pankarta_software::rendering::enviroment::environment::Environment;
 use pankarta_software::scene_manager::scene::{Scene, SceneBehaviour};
-use pankarta_software::ui::color::UiColor;
+use pankarta_software::common::color::Color;
 use pankarta_software::ui::ui_node::{Style, UiNode};
 use pankarta_software::ui::ui_transform::{Anchor, BorderEdges, Orientation, Padding, PositionValue, SizeValue};
 use pankarta_software::ui::widgets::{
@@ -40,7 +40,7 @@ fn heading() -> TextStyle {
 }
 
 fn muted() -> TextStyle {
-    body().color(UiColor::Rgb(170, 170, 170))
+    body().color(Color::Rgb(170, 170, 170))
 }
 
 // ── Button styles made from the engine's base one ──
@@ -49,8 +49,8 @@ fn muted() -> TextStyle {
 /// is replaced, not changed, so the base's border color doesn't carry over.
 fn ghost() -> ButtonStyle {
     ButtonStyle {
-        background: UiColor::TRANSPARENT.into(),
-        border_color: UiColor::TRANSPARENT.into(),
+        background: Color::TRANSPARENT.into(),
+        border_color: Color::TRANSPARENT.into(),
         border_width: 3.0,
         corner_radius: 0.0,
         padding: Padding::from((10.0, 2.0)),
@@ -58,15 +58,15 @@ fn ghost() -> ButtonStyle {
     }
     .text(|text| text.align(Align::Left))
     .on_hover(|_| Style::default()
-        .set_border_color(UiColor::WHITE)
+        .set_border_color(Color::WHITE)
         .set_border_edges(BorderEdges::LEFT)
-        .set_background_color(UiColor::Rgba(0, 0, 0, 200))
-        .set_text_color(UiColor::WHITE))
+        .set_background_color(Color::Rgba(0, 0, 0, 200))
+        .set_text_color(Color::WHITE))
     .on_press(|_| Style::default()
-        .set_border_color(UiColor::WHITE)
+        .set_border_color(Color::WHITE)
         .set_border_edges(BorderEdges::LEFT)
-        .set_background_color(UiColor::Rgba(50, 50, 50, 200))
-        .set_text_color(UiColor::WHITE))
+        .set_background_color(Color::Rgba(50, 50, 50, 200))
+        .set_text_color(Color::WHITE))
 }
 
 /// A row of the scrollable list - full width, text on the left, faint.
@@ -74,8 +74,8 @@ fn list_row() -> ButtonStyle {
     ButtonStyle::default()
         .text(|_| body().align(Align::Left))
         .padding((10.0, 5.0))
-        .background(UiColor::TRANSPARENT)
-        .border(UiColor::TRANSPARENT, 0.0)
+        .background(Color::TRANSPARENT)
+        .border(Color::TRANSPARENT, 0.0)
         .corner_radius(4.0)
 }
 
@@ -88,7 +88,7 @@ impl UiShowcase {
         // No camera set up here - the engine gives the scene its default one
         // (at the origin, unrotated). Behind the UI, the procedural sky - a
         // computed clear-day gradient, no images - without its sun.
-        app.renderer.set_environment(Environment::Color(UiColor::Rgb(0, 89, 149)));
+        app.renderer.set_environment(Environment::Color(Color::Rgb(0, 89, 149)));
 
         // A card of buttons - the base style first, then styles made from it.
         let buttons = card(&CardStyle::default())
@@ -143,7 +143,7 @@ impl UiShowcase {
         // A fixed width, so longer messages later still fit.
         let status = text("Click something", &muted().align(Align::Center))
             .set_size(SizeValue::Pixels(600.0), SizeValue::Fit)
-            .set_text_color(UiColor::Rgb(255, 255, 255));
+            .set_text_color(Color::Rgb(255, 255, 255));
 
         let root = UiNode::container()
             .set_position(PositionValue::Center(0.0), PositionValue::Center(0.0))

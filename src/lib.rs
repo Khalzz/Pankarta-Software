@@ -3,6 +3,18 @@
 //! need their own `x.rs` / `mod.rs` file just to list their children.
 
 pub mod app;
+/// What runs the engine - see docs/engine_structure.md.
+pub mod core {
+    pub mod gpu;
+}
+/// Plain types every system speaks: colors, fonts.
+pub mod common {
+    pub mod color;
+    pub mod fonts;
+
+    pub use color::Color;
+    pub use fonts::{text_width, Font, DEFAULT_FONT_SIZE};
+}
 /// Everything the game loads - see `AssetManager` (`app.assets`).
 pub mod asset_manager {
     pub mod collision;
@@ -63,7 +75,7 @@ pub mod prelude {
     pub use crate::asset_manager::DoubleSidedMeshes;
     pub use crate::scene_manager::scene::{FrameContext, Scene, SceneBehaviour};
     pub use crate::scene_manager::scene_access::SceneAccess;
-    pub use crate::ui::color::UiColor;
+    pub use crate::common::color::Color;
     pub use crate::world_origin::WorldOrigin;
 }
 
@@ -121,10 +133,20 @@ pub mod ui {
     /// The mouse cursor over a node - see `UiNode::set_cursor`.
     pub use crate::window::CursorIcon;
     /// How the UI follows the window's size - `app.ui.scaling`.
-    pub use crate::rendering::ui::ui::UiScaling;
+    pub use ui::{Ui, UiScaling};
+    pub use render::pass::UiPass;
 
-    pub mod color;
+    pub mod fill;
+    pub mod frame;
+    pub mod layer;
     pub mod text_style;
+    pub mod ui;
+    /// Turning the UI into draws: its boxes, its text, and its render pass.
+    pub mod render {
+        pub mod batch;
+        pub mod pass;
+        pub mod text;
+    }
     pub mod ui_node;
     pub mod ui_transform;
     pub mod components {
@@ -238,10 +260,6 @@ pub mod rendering {
         pub(crate) mod draw_list;
         pub mod render_pass;
         pub mod shadow_renderer;
-    }
-    pub mod ui {
-                pub mod rendering_utils;
-        pub mod ui;
     }
 }
 

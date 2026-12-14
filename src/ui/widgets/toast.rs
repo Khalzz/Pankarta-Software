@@ -14,9 +14,11 @@
 //! `max_visible`).
 
 use crate::app::App;
-use crate::rendering::ui::ui::Ui;
-use crate::ui::color::{Fill, UiColor};
-use crate::ui::components::label::{min_height_for_font_size, text_width};
+use crate::ui::ui::Ui;
+use crate::common::color::Color;
+use crate::ui::fill::Fill;
+use crate::common::fonts::text_width;
+use crate::ui::components::label::min_height_for_font_size;
 use crate::ui::text_style::TextStyle;
 use crate::ui::ui_node::UiNode;
 use crate::ui::ui_transform::{Anchor, Orientation, Padding, SizeValue};
@@ -33,8 +35,8 @@ const ERROR_ICON: &str = "engine/icon_error";
 
 /// Registers the icons' shaders - once, when the renderer starts.
 pub(crate) fn add_icon_shaders(shaders: &mut ShaderLibrary) {
-    shaders.add(ALERT_ICON, include_str!("../../shaders/ui/ui_icon_alert.wgsl"), Some("(kind: Ui)"));
-    shaders.add(ERROR_ICON, include_str!("../../shaders/ui/ui_icon_error.wgsl"), Some("(kind: Ui)"));
+    shaders.add(ALERT_ICON, include_str!("../shaders/ui_icon_alert.wgsl"), Some("(kind: Ui)"));
+    shaders.add(ERROR_ICON, include_str!("../shaders/ui_icon_error.wgsl"), Some("(kind: Ui)"));
 }
 
 /// What a toast is about - an alert or an error shows an icon before its
@@ -94,12 +96,12 @@ impl Default for ToastStyle {
             kind: ToastKind::Info,
             icon_size: 14.0,
             icon_gap: 7.0,
-            text: TextStyle::default().size(13.0).color(UiColor::WHITE),
+            text: TextStyle::default().size(13.0).color(Color::WHITE),
             padding: Padding::from((10.0, 5.0)),
             width: None,
-            background: UiColor::Rgba(18, 18, 22, 140).into(),
+            background: Color::Rgba(18, 18, 22, 140).into(),
             background_blur: 16.0,
-            border_color: UiColor::Rgba(255, 255, 255, 70).into(),
+            border_color: Color::Rgba(255, 255, 255, 70).into(),
             border_width: 1.0,
             corner_radius: 6.0,
             grow_ms: 250.0,

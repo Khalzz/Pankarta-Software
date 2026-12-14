@@ -16,7 +16,7 @@ use pankarta_software::app::App;
 use pankarta_software::prelude::{Node, UiLayer};
 use pankarta_software::rendering::graphics_backend::GraphicsBackend;
 use pankarta_software::scene_manager::scene::{FrameContext, Scene, SceneBehaviour};
-use pankarta_software::ui::color::UiColor;
+use pankarta_software::common::color::Color;
 use pankarta_software::ui::ui_node::UiNode;
 use pankarta_software::ui::ui_transform::{Anchor, Orientation, PositionValue, SizeValue};
 use pankarta_software::ui::widgets::{button, card, dropdown, text, toggle, ButtonStyle, CardStyle, DropdownStyle, ToggleStyle};
@@ -152,7 +152,7 @@ impl ConfigurableWindow {
 
         let fps = text("-", &body()).set_size(SizeValue::Pixels(80.0), SizeValue::Fit);
         // Which backend is drawing, or which one waits for the next start.
-        let note = text("-", &body().size(13.0).color(UiColor::Rgb(170, 170, 170)))
+        let note = text("-", &body().size(13.0).color(Color::Rgb(170, 170, 170)))
             .set_size(SizeValue::Pixels(NAME_WIDTH + 8.0 + CONTROL_WIDTH), SizeValue::Fit);
 
         // Disabled while there's nothing to apply (see `update`).
@@ -175,7 +175,7 @@ impl ConfigurableWindow {
                 .set_orientation(Orientation::Horizontal)
                 .set_child_anchor(Anchor::Start, Anchor::Center)
                 .set_gap(8.0)
-                .set_child("name", text("FPS", &body().color(UiColor::Rgb(170, 170, 170))).set_size(SizeValue::Pixels(NAME_WIDTH), SizeValue::Fit))
+                .set_child("name", text("FPS", &body().color(Color::Rgb(170, 170, 170))).set_size(SizeValue::Pixels(NAME_WIDTH), SizeValue::Fit))
                 .set_child("value", fps))
             .set_child("note", note)
             .set_child("apply", apply);

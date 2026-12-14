@@ -13,7 +13,7 @@ use std::rc::Rc;
 use crate::app::App;
 use crate::scene_manager::node::Node;
 use crate::scene_manager::scene_access::SceneAccess;
-use crate::ui::color::UiColor;
+use crate::common::color::Color;
 use crate::ui::ui_node::{UiNode, UiNodeContent};
 use crate::ui::ui_transform::{Anchor, SizeValue};
 use crate::ui::CursorIcon;
@@ -27,11 +27,11 @@ pub struct ToggleStyle {
     pub height: f32,
     /// Space between the track's edge and the knob.
     pub padding: f32,
-    pub track_off: UiColor,
-    pub track_on: UiColor,
-    pub knob_off: UiColor,
-    pub knob_on: UiColor,
-    pub border_color: UiColor,
+    pub track_off: Color,
+    pub track_on: Color,
+    pub knob_off: Color,
+    pub knob_on: Color,
+    pub border_color: Color,
     /// In pixels - 0 for no border.
     pub border_width: f32,
     /// How long (ms) its colors take to change when it flips.
@@ -45,11 +45,11 @@ impl Default for ToggleStyle {
             width: 44.0,
             height: 24.0,
             padding: 3.0,
-            track_off: UiColor::Rgba(255, 255, 255, 28),
-            track_on: UiColor::Rgba(255, 255, 255, 225),
-            knob_off: UiColor::Rgb(220, 220, 220),
-            knob_on: UiColor::Rgb(20, 20, 20),
-            border_color: UiColor::Rgba(255, 255, 255, 45),
+            track_off: Color::Rgba(255, 255, 255, 28),
+            track_on: Color::Rgba(255, 255, 255, 225),
+            knob_off: Color::Rgb(220, 220, 220),
+            knob_on: Color::Rgb(20, 20, 20),
+            border_color: Color::Rgba(255, 255, 255, 45),
             border_width: 1.0,
             transition_ms: 120.0,
         }
@@ -63,19 +63,19 @@ impl ToggleStyle {
         self
     }
 
-    pub fn track(mut self, off: UiColor, on: UiColor) -> Self {
+    pub fn track(mut self, off: Color, on: Color) -> Self {
         self.track_off = off;
         self.track_on = on;
         self
     }
 
-    pub fn knob(mut self, off: UiColor, on: UiColor) -> Self {
+    pub fn knob(mut self, off: Color, on: Color) -> Self {
         self.knob_off = off;
         self.knob_on = on;
         self
     }
 
-    pub fn border(mut self, color: UiColor, width: f32) -> Self {
+    pub fn border(mut self, color: Color, width: f32) -> Self {
         self.border_color = color;
         self.border_width = width;
         self
@@ -97,13 +97,13 @@ pub fn toggle(on: bool, style: &ToggleStyle) -> UiNode {
         .set_cursor(CursorIcon::Pointer)
         // Disabled: a faint outline, a grey knob - whichever way it's set.
         .on_disabled(|disabled| disabled
-            .set_background_color(UiColor::Rgba(255, 255, 255, 12))
-            .set_border_color(UiColor::Rgba(255, 255, 255, 30)))
+            .set_background_color(Color::Rgba(255, 255, 255, 12))
+            .set_border_color(Color::Rgba(255, 255, 255, 30)))
         .set_child("knob", UiNode::container()
             .set_size(SizeValue::Pixels(knob_size), SizeValue::Pixels(knob_size))
             .set_corner_radius(knob_size / 2.0)
             .set_transition(style.transition_ms)
-            .on_disabled(|disabled| disabled.set_background_color(UiColor::Rgba(255, 255, 255, 70))))
+            .on_disabled(|disabled| disabled.set_background_color(Color::Rgba(255, 255, 255, 70))))
         // Flips on its own - `on_toggle` replaces this with a flip that also
         // tells the game.
         .on_click_engine(move |_| flipped.set(!flipped.get()))
@@ -121,7 +121,7 @@ impl ToggleState {
     /// Its look for its value - every frame (see UiNode::node_content_preparation):
     /// the knob at the matching end, the track's and knob's colors (eased by
     /// their transitions).
-    pub(crate) fn sync(&self, node_anchor: &mut Anchor, background: &mut Option<crate::ui::color::Fill>, content: &mut UiNodeContent) {
+    pub(crate) fn sync(&self, node_anchor: &mut Anchor, background: &mut Option<crate::ui::fill::Fill>, content: &mut UiNodeContent) {
         let on = self.on.get();
         *node_anchor = if on { Anchor::End } else { Anchor::Start };
         *background = Some((if on { self.style.track_on } else { self.style.track_off }).into());

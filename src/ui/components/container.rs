@@ -15,23 +15,23 @@
 
 use crate::app::Size;
 use crate::rendering::vertex::VertexUi;
-use crate::ui::color::UiColor;
+use crate::common::color::Color;
 use crate::ui::ui_node::UiNode;
 
 /// How a scrollable container's scrollbar looks - see `UiNode::set_scrollbar`.
 #[derive(Clone, Copy, Debug)]
 pub struct Scrollbar {
     /// The bar's whole length - where the thumb can travel.
-    pub track: UiColor,
+    pub track: Color,
     /// The part showing which slice of the content is in view.
-    pub thumb: UiColor,
+    pub thumb: Color,
     /// In pixels.
     pub width: f32,
 }
 
 impl Default for Scrollbar {
     fn default() -> Self {
-        Self { track: UiColor::Rgba(255, 255, 255, 10), thumb: UiColor::Rgba(255, 255, 255, 255), width: 5.0 }
+        Self { track: Color::Rgba(255, 255, 255, 10), thumb: Color::Rgba(255, 255, 255, 255), width: 5.0 }
     }
 }
 

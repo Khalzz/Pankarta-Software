@@ -18,7 +18,7 @@ use pankarta_software::scene_manager::node::Node;
 use pankarta_software::scene_manager::node::properties::{Line, Transform2D};
 use pankarta_software::scene_manager::scene::{Scene, SceneBehaviour};
 use pankarta_software::scene_manager::scene_access::SceneAccess;
-use pankarta_software::ui::color::UiColor;
+use pankarta_software::common::color::Color;
 
 const COLUMNS: [f32; 5] = [130.0, 340.0, 550.0, 760.0, 970.0]; // where each shape's centre is across
 const ROWS: [f32; 2] = [200.0, 480.0]; // the square row and the round row
@@ -51,7 +51,7 @@ fn outline(shape: usize, radius: f32, turn: f32) -> (Vec<Vector2<f32>>, bool) {
 
 fn line(shape: usize, scale: f32, width: f32, color: &'static str, rounded: bool, turn: f32) -> Line {
     let (points, closed) = outline(shape, SIZE * scale, turn);
-    let mut line = Line::path(points).width(width).color(UiColor::Hex(color));
+    let mut line = Line::path(points).width(width).color(Color::Hex(color));
     if closed {
         line = line.closed();
     }

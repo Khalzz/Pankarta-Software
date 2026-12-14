@@ -100,7 +100,7 @@ Node::new("jet").with_property(Model::file("models/f16.glb"))
 
 ```rust
 Node::new("tank").with_property(Model::new()
-    .material(Material::standard().color(UiColor::Hex("#4D7C4A")))
+    .material(Material::standard().color(Color::Hex("#4D7C4A")))
     .part("body",   Mesh::cube().transform(Transform3D { scale: Vector3::new(3.0, 1.0, 4.5), ..Default::default() }))
     .part("turret", Mesh::cylinder(1.0, 0.7).transform(Transform3D { position: Vector3::y() * 1.45, ..Default::default() })))
 ```
@@ -138,7 +138,7 @@ model.part_mut("turret").unwrap().transform.rotation = aim;     // move or turn 
 model.part_mut("barrel").unwrap().visible = false;              // hide it
 model.add_part("antenna", Mesh::cylinder(0.05, 2.0));           // add one (replaces one with the same name)
 model.remove_part("antenna");                                    // take it off
-model.set_part_material("body", Material::standard().color(UiColor::Hex("#F00")));
+model.set_part_material("body", Material::standard().color(Color::Hex("#F00")));
 ```
 
 The engine notices on the next frame and puts parts on the renderer or takes them off. A part whose geometry nothing has loaded yet is loaded on the spot, which can cause a small hitch. To load it with the scene instead, name it beforehand with `scene.will_use(Mesh::cylinder(0.05, 2.0))` (or `will_use(Model::file(..))`).
@@ -183,8 +183,8 @@ A file's materials can give off light of their own: the glTF `emissiveTexture` t
 Color lives in the material:
 
 ```rust
-Mesh::sphere(0.6).material(Material::standard().color(UiColor::Hex("#3B82F6")))
-Mesh::cube().material(Material::standard().texture("textures/grid.png").color(UiColor::Hex("#FFD166")))   // tints the texture
+Mesh::sphere(0.6).material(Material::standard().color(Color::Hex("#3B82F6")))
+Mesh::cube().material(Material::standard().texture("textures/grid.png").color(Color::Hex("#FFD166")))   // tints the texture
 ```
 
 - On engine/standard, `.color(..)` switches the material to a new built-in shader, **engine/colored** (standard with the texture multiplied by the color).

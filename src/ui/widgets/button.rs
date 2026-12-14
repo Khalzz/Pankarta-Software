@@ -7,15 +7,16 @@
 //! update syntax:
 //!
 //!     let primary = ButtonStyle::default()
-//!         .background(UiColor::Rgb(46, 110, 220))
+//!         .background(Color::Rgb(46, 110, 220))
 //!         .text(|text| text.size(16.0).weight(Weight::BOLD))
-//!         .on_hover(|hover| hover.set_background_color(UiColor::Rgb(70, 135, 245)));
+//!         .on_hover(|hover| hover.set_background_color(Color::Rgb(70, 135, 245)));
 //!     let wide = ButtonStyle { width: Some(200.0), ..primary.clone() };
 //!
 //! It's a plain `UiNode` once built, so any `UiNode` builder call still works
 //! on it afterwards (`.set_child`, `.active`, another `.on_hover`...).
 
-use crate::ui::color::{Fill, UiColor};
+use crate::common::color::Color;
+use crate::ui::fill::Fill;
 use crate::ui::text_style::TextStyle;
 use crate::ui::ui_node::{Style, UiNode};
 use crate::ui::{Align, CursorIcon};
@@ -55,23 +56,23 @@ impl Default for ButtonStyle {
     fn default() -> Self {
         Self {
             // At rest: just a white outline and white text, nothing filled in.
-            text: TextStyle::default().size(13.0).color(UiColor::WHITE).align(Align::Center),
+            text: TextStyle::default().size(13.0).color(Color::WHITE).align(Align::Center),
             padding: Padding::from((2.0, 2.0)),
             width: None,
-            background: UiColor::TRANSPARENT.into(),
-            border_color: UiColor::WHITE.into(),
+            background: Color::TRANSPARENT.into(),
+            border_color: Color::WHITE.into(),
             border_width: 1.0,
             corner_radius: 4.0,
             transition_ms: 80.0,
             // Hovered: filled white, the text dark on it.
             hover: Style::default()
-                .set_background_color(UiColor::WHITE)
-                .set_border_color(UiColor::WHITE)
-                .set_text_color(UiColor::Rgb(20, 20, 20)),
+                .set_background_color(Color::WHITE)
+                .set_border_color(Color::WHITE)
+                .set_text_color(Color::Rgb(20, 20, 20)),
             // Held down: a little greyer.
             press: Style::default()
-                .set_background_color(UiColor::Rgb(205, 205, 205))
-                .set_border_color(UiColor::Rgb(205, 205, 205)),
+                .set_background_color(Color::Rgb(205, 205, 205))
+                .set_border_color(Color::Rgb(205, 205, 205)),
             // Disabled: faded, nothing filled in.
             disabled: disabled_look(),
             cursor: CursorIcon::Pointer,
@@ -82,11 +83,11 @@ impl Default for ButtonStyle {
 /// The faded look the widgets use while disabled - faint text and border,
 /// no fill.
 pub(crate) fn disabled_look() -> Style {
-    let faint = UiColor::Rgba(255, 255, 255, 60);
+    let faint = Color::Rgba(255, 255, 255, 60);
     Style::default()
         .set_text_color(faint)
         .set_border_color(faint)
-        .set_background_color(UiColor::TRANSPARENT)
+        .set_background_color(Color::TRANSPARENT)
 }
 
 impl ButtonStyle {
@@ -115,7 +116,7 @@ impl ButtonStyle {
         self
     }
 
-    /// A plain `UiColor` or a gradient (`Fill`).
+    /// A plain `Color` or a gradient (`Fill`).
     pub fn background(mut self, background: impl Into<Fill>) -> Self {
         self.background = background.into();
         self

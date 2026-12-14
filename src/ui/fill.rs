@@ -1,105 +1,8 @@
-//! A single, consistent way to specify a UI color - replaces the previously
-//! inconsistent mix of raw `[f32; 4]` arrays (0.0..=1.0 per channel) and
-//! `glyphon::Color::rgba(...)` (0..=255 per channel) scattered across every UI
-//! definition in `src/game`. `Style` (see `ui_node.rs`) stores colors as `UiColor`
-//! directly; converting to whatever a given call site actually needs - `[f32; 4]`
-//! for background/border/vertex data, `glyphon::Color` for text rendering - happens
-//! via the `From` impls below, at the point it's actually needed (`Style::resolve_concrete`).
-//!
-//! `Fill` (below `UiColor`) is the richer type `Style.background_color`/
-//! `border_color` actually store - either a flat `UiColor` or a multi-stop
-//! `Gradient` - since a gradient doesn't make sense for `text_color` (glyphon
-//! renders a whole `TextArea` in one `default_color`, no per-vertex interpolation
-//! to lean on), that field stays a plain `UiColor`.
+//! `Fill`: what a UI box's background and border are painted with - one
+//! `Color`, or a gradient of several (`GradientStop`s along a
+//! `GradientDirection`). Text has no gradients, so its color is a plain `Color`.
 
-use crate::utils::lerps::lerp;
-use glyphon::Color as GlyphonColor;
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum UiColor {
-    /// 0..=255 per channel, fully opaque.
-    Rgb(u8, u8, u8),
-    /// 0..=255 per channel, including alpha.
-    Rgba(u8, u8, u8, u8),
-    /// `"RRGGBB"` or `"RRGGBBAA"`, with or without a leading `#` - CSS-style hex.
-    /// Parsed on every use (see `to_rgba_u8`) rather than at construction - cheap
-    /// enough at this UI's scale (a handful of nodes, not thousands, re-resolved
-    /// once per frame each) that caching the parsed value isn't worth the
-    /// complexity.
-    Hex(&'static str),
-}
-
-impl UiColor {
-    pub const TRANSPARENT: UiColor = UiColor::Rgba(0, 0, 0, 0);
-    pub const WHITE: UiColor = UiColor::Rgb(255, 255, 255);
-    pub const BLACK: UiColor = UiColor::Rgb(0, 0, 0);
-
-    /// The same color with just the alpha channel replaced - e.g. fading text
-    /// in/out (see `UiNode::set_alpha`) without losing whatever RGB it already
-    /// had, regardless of which variant it was originally specified as.
-    pub fn with_alpha(&self, alpha: f32) -> UiColor {
-        let [r, g, b, _] = self.to_rgba_u8();
-        UiColor::Rgba(r, g, b, (alpha.clamp(0.0, 1.0) * 255.0).round() as u8)
-    }
-
-    /// 0..=1 per channel, alpha last - for shaders that take colors
-    /// straight (see `SdfText::push`).
-    pub fn to_rgba_f32(&self) -> [f32; 4] {
-        self.to_rgba_u8().map(|channel| channel as f32 / 255.0)
-    }
-
-    fn to_rgba_u8(&self) -> [u8; 4] {
-        match *self {
-            UiColor::Rgb(r, g, b) => [r, g, b, 255],
-            UiColor::Rgba(r, g, b, a) => [r, g, b, a],
-            UiColor::Hex(hex) => parse_hex(hex),
-        }
-    }
-}
-
-/// Accepts `"RRGGBB"`/`"RRGGBBAA"`, with or without a leading `#`. Panics on a
-/// malformed literal instead of silently falling back to some placeholder color -
-/// every call site is a hardcoded string literal (there's no user-facing/RON path
-/// into this), so a bad hex string is a typo to fix at the source, not a runtime
-/// condition worth handling gracefully.
-fn parse_hex(hex: &str) -> [u8; 4] {
-    let hex = hex.strip_prefix('#').unwrap_or(hex);
-    let channel = |range: std::ops::Range<usize>| {
-        let digits = hex.get(range.clone()).unwrap_or_else(|| panic!("invalid hex color {hex:?} (missing digits at {range:?})"));
-        u8::from_str_radix(digits, 16).unwrap_or_else(|_| panic!("invalid hex color {hex:?} (bad digits at {range:?})"))
-    };
-    match hex.len() {
-        6 => [channel(0..2), channel(2..4), channel(4..6), 255],
-        8 => [channel(0..2), channel(2..4), channel(4..6), channel(6..8)],
-        other => panic!("invalid hex color {hex:?} - expected 6 or 8 hex digits, got {other}"),
-    }
-}
-
-impl From<UiColor> for [f32; 4] {
-    fn from(color: UiColor) -> Self {
-        let [r, g, b, a] = color.to_rgba_u8();
-        [r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0, a as f32 / 255.0]
-    }
-}
-
-impl From<UiColor> for GlyphonColor {
-    fn from(color: UiColor) -> Self {
-        let [r, g, b, a] = color.to_rgba_u8();
-        GlyphonColor::rgba(r, g, b, a)
-    }
-}
-
-/// A color as `[f32; 4]` in the 0.0..=1.0 range - not the usual way to give
-/// one in code (use `UiColor::Rgb`/`Rgba`/`Hex` for that).
-impl From<[f32; 4]> for UiColor {
-    fn from([r, g, b, a]: [f32; 4]) -> Self {
-        UiColor::Rgba((r * 255.0) as u8, (g * 255.0) as u8, (b * 255.0) as u8, (a * 255.0) as u8)
-    }
-}
-
-pub(crate) fn lerp_rgba(from: [f32; 4], to: [f32; 4], t: f32) -> [f32; 4] {
-    [lerp(from[0], to[0], t), lerp(from[1], to[1], t), lerp(from[2], to[2], t), lerp(from[3], to[3], t)]
-}
+use crate::common::color::{lerp_rgba, Color};
 
 /// CSS's 8 keyword `linear-gradient(to ..., ...)` directions - see `Fill::Gradient`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -153,36 +56,36 @@ impl GradientDirection {
 }
 
 /// One color at one point along a gradient - CSS's `<color> <percentage>?` stop
-/// syntax, just spelled out as a struct: `GradientStop::new(0.5, UiColor::WHITE)`
+/// syntax, just spelled out as a struct: `GradientStop::new(0.5, Color::WHITE)`
 /// is CSS's `white 50%`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GradientStop {
     /// 0.0 (the gradient's own start) to 1.0 (its end) - see `GradientDirection`.
     /// Clamped on construction, not just assumed - see `GradientStop::new`.
     pub position: f32,
-    pub color: UiColor,
+    pub color: Color,
 }
 
 impl GradientStop {
-    pub fn new(position: f32, color: UiColor) -> GradientStop {
+    pub fn new(position: f32, color: Color) -> GradientStop {
         GradientStop { position: position.clamp(0.0, 1.0), color }
     }
 }
 
-impl From<(f32, UiColor)> for GradientStop {
-    fn from((position, color): (f32, UiColor)) -> Self {
+impl From<(f32, Color)> for GradientStop {
+    fn from((position, color): (f32, Color)) -> Self {
         GradientStop::new(position, color)
     }
 }
 
 /// What `Style.background_color`/`border_color` actually store (see `ui_node.rs`)
-/// - either a flat `UiColor`, or a multi-stop gradient across the node's own box.
-/// `text_color` stays a plain `UiColor` - glyphon renders a whole `TextArea` in one
+/// - either a flat `Color`, or a multi-stop gradient across the node's own box.
+/// `text_color` stays a plain `Color` - glyphon renders a whole `TextArea` in one
 /// `default_color`, no per-vertex interpolation for a gradient to ride on the way
 /// background/border quads have.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Fill {
-    Solid(UiColor),
+    Solid(Color),
     /// One or more color stops (see `GradientStop`) blended along one of 8
     /// CSS-style keyword directions - `UiNode::compute_vertices` renders this by
     /// giving vertices along the gradient's axis the right color at each stop and
@@ -220,7 +123,7 @@ pub enum Fill {
 impl Fill {
     /// Sugar for the common 2-stop case - `Fill::linear(black, transparent,
     /// ToRight)` is `Fill::gradient(ToRight, [(0.0, black), (1.0, transparent)])`.
-    pub fn linear(from: UiColor, to: UiColor, direction: GradientDirection) -> Fill {
+    pub fn linear(from: Color, to: Color, direction: GradientDirection) -> Fill {
         Fill::gradient(direction, [GradientStop::new(0.0, from), GradientStop::new(1.0, to)])
     }
 
@@ -315,8 +218,8 @@ impl Fill {
     }
 }
 
-impl From<UiColor> for Fill {
-    fn from(color: UiColor) -> Self {
+impl From<Color> for Fill {
+    fn from(color: Color) -> Self {
         Fill::Solid(color)
     }
 }

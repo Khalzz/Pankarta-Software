@@ -1,212 +1,21 @@
+//! `Ui` (`app.ui`): the UI system's state - the engine's own UI, the GPU
+//! buffers and text renderers, the blur bindings and the UI's scale.
+
 use std::collections::HashMap;
-use std::sync::{LazyLock, Mutex, MutexGuard, TryLockError};
 use crate::app::Size;
 
-use glyphon::{Cache, FontSystem, SwashCache, TextAtlas, TextRenderer};
+use glyphon::{Cache, SwashCache, TextAtlas, TextRenderer};
 use wgpu::{util::DeviceExt, BindGroup, BindGroupLayout, BindGroupLayoutDescriptor, Buffer, Device, Queue, SurfaceConfiguration};
 
 use crate::rendering::models::textures::Texture;
 use crate::rendering::render_pipeline::blur_renderer::BlurRender;
-use crate::rendering::shader_library::UI;
-use crate::scene_manager::node::properties::Material;
-use crate::rendering::vertex::{ImageVertex, VertexUi};
+use crate::rendering::vertex::ImageVertex;
 use crate::ui::ui_node::UiNode;
 use crate::ui::widgets::toast::Toasts;
-use crate::window::CursorIcon;
 
 
-/// The fonts every piece of UI text is shaped with - one for the whole
-/// engine, so building UI (`text("Hi", ..)`, `label.set_text(..)`) needs
-/// nothing passed in. The engine's own fonts are loaded the first time it's
-/// used.
-static FONT_SYSTEM: LazyLock<Mutex<FontSystem>> = LazyLock::new(|| {
-    let mut font_system = FontSystem::new();
-    font_system.db_mut().load_font_data(include_bytes!("../../../assets/fonts/Inter-Thin.ttf").to_vec());
-    // Regular weight of the same family, for labels that ask for it by
-    // name (`Font { family: Some("Inter"), .. }`) - loading it doesn't
-    // change what the default sans-serif labels resolve to.
-    font_system.db_mut().load_font_data(include_bytes!("../../../assets/fonts/Inter-Regular.ttf").to_vec());
-    Mutex::new(font_system)
-});
-
-/// The shared font system (see `FONT_SYSTEM`), for as long as the guard
-/// lives. Taken once per call that shapes text - never while it's already
-/// held (the UI's drawing pass holds it, and hands it down instead): that
-/// would wait on itself forever, so it panics saying so.
-pub(crate) fn font_system() -> MutexGuard<'static, FontSystem> {
-    match FONT_SYSTEM.try_lock() {
-        Ok(guard) => guard,
-        Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
-        Err(TryLockError::WouldBlock) => panic!("the UI's font system is already in use - text was changed from inside the UI's own drawing pass"),
-    }
-}
-
-pub struct TextRendering {
-    pub text_renderer: TextRenderer,
-    // A second, independent TextRenderer for always_on_top content (a modal,
-    // currently) - glyphon's TextRenderer::prepare() clears and rebuilds its
-    // *entire* internal batch on every call (see its own source), so calling it
-    // twice in one frame on the SAME renderer would wipe out the first batch
-    // rather than layering with it. Two renderers, prepared+rendered as two
-    // separate draw calls in the right order (see App::prepare_ui_content /
-    // App::render_ui_pass), is what actually lets a modal's own text render
-    // above a panel's text instead of every node's text always landing in one
-    // shared, unordered-relative-to-quads final pass. Shares text_cache/
-    // font_system/text_atlas with the main renderer - those are just glyph
-    // rasterization/atlas caches, not per-frame batch state, so there's nothing
-    // to duplicate there.
-    pub text_renderer_on_top: TextRenderer,
-    pub text_cache: SwashCache,
-    pub text_atlas: TextAtlas,
-    /// What each renderer (main, on top) was last prepared with - see
-    /// `text_areas_key`. The same again: its prepare is skipped.
-    pub prepared: [Option<u64>; 2],
-}
-pub struct UiRendering {
-    pub vertex_buffer: Buffer,
-    pub index_buffer: Buffer,
-    pub vertices: Vec<VertexUi>,
-    pub indices: Vec<u16>,
-    /// What's in vertex_buffer/index_buffer now - the same again next frame,
-    /// they aren't written (see App::prepare_ui_content).
-    pub uploaded_vertices: Vec<VertexUi>,
-    pub uploaded_indices: Vec<u16>,
-    pub num_vertices: u16,
-    pub num_indices: u32,
-    // Where always_on_top nodes' quads start within indices/vertices (everything
-    // before this index is the main pass, everything from here on is the
-    // on-top pass) - see App::prepare_ui_content (the only writer) and
-    // App::render_ui_pass (the only reader, which draws the two ranges as
-    // separate draw_indexed calls so the on-top quads - and, more importantly,
-    // the on-top *text*, a wholly separate draw pass - land above the main
-    // pass's instead of every node's text piling into one shared final pass
-    // with no z-order relative to any quad drawn after it).
-    pub main_index_count: u32,
-    // Quads queued by UiNodeContent::Image this frame, keyed by material (see
-    // `material_key`) and image path (not a per-node id) - several nodes
-    // referencing the same file with the same material end up in the same
-    // entry, batched into one draw call per distinct pair in prepare_ui_content.
-    pub image_quads: HashMap<(String, String), Vec<ImageVertex>>,
-    /// Where each material's quads start in `indices` - a run lasts until the
-    /// next one (or the end). Drawn one draw call per run.
-    pub runs: Vec<(u32, String)>,
-    /// Every material the quads use, by key - see `material_key`.
-    pub materials: HashMap<String, Material>,
-    /// The cursor asked for by the topmost node under the mouse this frame
-    /// (see `UiNode::set_cursor`) - None: no node there asks for one.
-    pub hover_cursor: Option<CursorIcon>,
-    /// Whether a node drawn so far this frame has `background_blur` - set by
-    /// the nodes, and moved into `main_uses_blur` at the main/on-top
-    /// boundary (see App::prepare_ui_content), so after it, it's only the
-    /// always-on-top layer's. The blur only runs when something uses it.
-    pub uses_blur: bool,
-    /// Whether the main layer has a blurred node.
-    pub main_uses_blur: bool,
-    /// Whether a text input (see widgets::text_input) is being typed into -
-    /// a game should ignore its own keyboard controls while it is.
-    pub text_input_focused: bool,
-    /// Screen points per UI unit - see Ui::scale_factor. Kept here too so the
-    /// layout pass can turn the mouse into UI units (see `mouse`).
-    pub(crate) ui_scale: f32,
-}
-
-impl UiRendering {
-    /// The mouse, in UI units - where the UI's hit-tests compare it.
-    pub(crate) fn mouse(&self, input: &crate::input::input::Input) -> (f32, f32) {
-        let scale = self.ui_scale.max(0.0001);
-        (input.mouse_x() as f32 / scale, input.mouse_y() as f32 / scale)
-    }
-}
-
-impl UiRendering {
-    /// The material key for a node's `material` - its shader, or (with values
-    /// of its own) the shader and those, so nodes setting the same ones share
-    /// it. None: engine/ui. Kept in `materials`.
-    pub fn material_key(&mut self, material: Option<&Material>) -> String {
-        let material = material.cloned().unwrap_or_else(|| Material::shader(UI));
-        let key = if material.params.is_empty() { material.shader.clone() } else { format!("{}@ui{:?}", material.shader, material.params) };
-        self.materials.entry(key.clone()).or_insert(material);
-        key
-    }
-
-    /// The quads pushed from here on are drawn with `material` (see
-    /// `material_key`) - call before pushing a node's own quad.
-    pub fn use_material(&mut self, material: Option<&Material>) {
-        let key = self.material_key(material);
-        match self.runs.last() {
-            Some((_, last)) if *last == key => {}
-            Some((start, _)) if *start == self.num_indices => {
-                // Nothing pushed with the last one - it's replaced.
-                self.runs.last_mut().expect("just matched").1 = key;
-            }
-            _ => self.runs.push((self.num_indices, key)),
-        }
-    }
-
-    /// The runs (see `runs`) within the indices `from..to`: each one's range
-    /// there and its material key.
-    pub fn runs_between(&self, from: u32, to: u32) -> Vec<(std::ops::Range<u32>, &str)> {
-        let mut between = Vec::new();
-        for (index, (start, key)) in self.runs.iter().enumerate() {
-            let end = self.runs.get(index + 1).map_or(self.num_indices, |(next, _)| *next);
-            let (start, end) = ((*start).max(from), end.min(to));
-            if start < end {
-                between.push((start..end, key.as_str()));
-            }
-        }
-        between
-    }
-
-    /// Empties everything for a new frame's quads.
-    pub fn clear(&mut self) {
-        self.vertices.clear();
-        self.num_vertices = 0;
-        self.indices.clear();
-        self.num_indices = 0;
-        self.image_quads.clear();
-        self.runs.clear();
-        self.materials.clear();
-        self.hover_cursor = None;
-        self.uses_blur = false;
-        self.main_uses_blur = false;
-        self.text_input_focused = false;
-    }
-
-    /// Recreates vertex_buffer if `vertices` no longer fits in it - buffers start
-    /// at a fixed initial size (see Ui::new) since most frames don't need more,
-    /// but a UI complex enough to exceed it (e.g. a modal with many rows, see
-    /// main_menu::rebind_modal) would otherwise panic on the write_buffer call
-    /// right after this (Queue::write_buffer validates the copy fits the
-    /// destination buffer - it doesn't grow it). Doubles rather than growing to
-    /// the exact size needed, so a UI that fluctuates near the boundary isn't
-    /// reallocating every single frame.
-    pub fn ensure_vertex_capacity(&mut self, device: &Device) {
-        let needed = (self.vertices.len() * std::mem::size_of::<VertexUi>()) as u64;
-        if needed > self.vertex_buffer.size() {
-            let new_size = needed.max(self.vertex_buffer.size() * 2);
-            self.vertex_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-                label: None,
-                size: new_size,
-                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            });
-        }
-    }
-
-    /// Same idea as ensure_vertex_capacity, for index_buffer/indices.
-    pub fn ensure_index_capacity(&mut self, device: &Device) {
-        let needed = (self.indices.len() * std::mem::size_of::<u16>()) as u64;
-        if needed > self.index_buffer.size() {
-            let new_size = needed.max(self.index_buffer.size() * 2);
-            self.index_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-                label: None,
-                size: new_size,
-                usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            });
-        }
-    }
-}
+use crate::ui::render::batch::UiRendering;
+use crate::ui::render::text::TextRendering;
 
 /// One batched draw call built from UiRendering::image_quads for a single frame -
 /// rebuilt each time prepare_ui_content runs, consumed by render_ui_pass. Its
@@ -305,6 +114,12 @@ impl Default for UiScaling {
 }
 
 impl Ui {
+    /// The UI's own shaders: the toasts' icons and the dropdowns' chevron.
+    pub(crate) fn add_shaders(shaders: &mut crate::rendering::shader_library::ShaderLibrary) {
+        crate::ui::widgets::toast::add_icon_shaders(shaders);
+        crate::ui::widgets::dropdown::add_icon_shaders(shaders);
+    }
+
     /// How many screen points one UI unit is now - see `UiScaling`.
     pub fn scale_factor(&self) -> f32 {
         self.applied_scale
@@ -573,12 +388,12 @@ impl Ui {
         }
 
         let vertex_bytes: &[u8] = bytemuck::cast_slice(&all_vertices);
-        grow_buffer(&mut self.image_vertex_buffer, device, vertex_bytes.len() as u64, wgpu::BufferUsages::VERTEX);
+        crate::core::gpu::grow_buffer(&mut self.image_vertex_buffer, device, vertex_bytes.len() as u64, wgpu::BufferUsages::VERTEX);
         queue.write_buffer(&self.image_vertex_buffer, 0, vertex_bytes);
         // 6 indices of 2 bytes a quad - always a multiple of the 4 bytes
         // write_buffer needs.
         let index_bytes: &[u8] = bytemuck::cast_slice(&all_indices);
-        grow_buffer(&mut self.image_index_buffer, device, index_bytes.len() as u64, wgpu::BufferUsages::INDEX);
+        crate::core::gpu::grow_buffer(&mut self.image_index_buffer, device, index_bytes.len() as u64, wgpu::BufferUsages::INDEX);
         queue.write_buffer(&self.image_index_buffer, 0, index_bytes);
     }
 
@@ -595,86 +410,3 @@ impl Ui {
     }
 }
 
-/// Makes `buffer` (`usage`, written to) at least `needed` bytes - a new one,
-/// twice as big at least, only when it's too small; otherwise kept as it is.
-pub(crate) fn grow_buffer(buffer: &mut Buffer, device: &Device, needed: u64, usage: wgpu::BufferUsages) {
-    if needed <= buffer.size() {
-        return;
-    }
-    *buffer = device.create_buffer(&wgpu::BufferDescriptor {
-        label: None,
-        size: needed.max(buffer.size() * 2),
-        usage: usage | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    });
-}
-
-/// Everything glyphon's `prepare` reads from `areas` that can change between
-/// frames - each buffer's text, font, size and layout settings, and where and
-/// how it's drawn - hashed. Two frames with the same key prepare the same
-/// glyphs, so the second one's prepare can be skipped (see docs/ui_rendering.md).
-pub(crate) fn text_areas_key(areas: &[glyphon::TextArea]) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    let float = |hasher: &mut std::collections::hash_map::DefaultHasher, value: f32| value.to_bits().hash(hasher);
-    areas.len().hash(&mut hasher);
-    for area in areas {
-        let buffer = area.buffer;
-        let metrics = buffer.metrics();
-        float(&mut hasher, metrics.font_size);
-        float(&mut hasher, metrics.line_height);
-        let (width, height) = buffer.size();
-        width.map(f32::to_bits).hash(&mut hasher);
-        height.map(f32::to_bits).hash(&mut hasher);
-        let scroll = buffer.scroll();
-        scroll.line.hash(&mut hasher);
-        float(&mut hasher, scroll.vertical);
-        float(&mut hasher, scroll.horizontal);
-        std::mem::discriminant(&buffer.wrap()).hash(&mut hasher);
-        buffer.lines.len().hash(&mut hasher);
-        for line in &buffer.lines {
-            line.text().hash(&mut hasher);
-            line.align().map(|align| std::mem::discriminant(&align)).hash(&mut hasher);
-            let attrs = line.attrs_list();
-            attrs.defaults().hash(&mut hasher);
-            for (range, span) in attrs.spans_iter() {
-                range.hash(&mut hasher);
-                span.hash(&mut hasher);
-            }
-        }
-        float(&mut hasher, area.left);
-        float(&mut hasher, area.top);
-        float(&mut hasher, area.scale);
-        let bounds = area.bounds;
-        (bounds.left, bounds.top, bounds.right, bounds.bottom).hash(&mut hasher);
-        area.default_color.0.hash(&mut hasher);
-        area.custom_glyphs.len().hash(&mut hasher);
-    }
-    hasher.finish()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::text_areas_key;
-    use glyphon::{Attrs, Buffer, Color, FontSystem, Metrics, Shaping, TextArea, TextBounds};
-
-    fn area(buffer: &Buffer, left: f32) -> TextArea<'_> {
-        TextArea { buffer, left, top: 0.0, scale: 1.0, bounds: TextBounds::default(), default_color: Color::rgb(255, 255, 255), custom_glyphs: &[] }
-    }
-
-    #[test]
-    fn text_areas_key_changes_with_what_is_drawn() {
-        // Its own font system, with one font - the UI's is shared by tests running at once.
-        let mut database = glyphon::fontdb::Database::new();
-        database.load_font_data(include_bytes!("../../../assets/fonts/Inter-Regular.ttf").to_vec());
-        let mut fonts = FontSystem::new_with_locale_and_db("en-US".into(), database);
-        let mut buffer = Buffer::new(&mut fonts, Metrics::new(16.0, 20.0));
-        buffer.set_text(&mut fonts, "shadows 0.4 ms", &Attrs::new(), Shaping::Advanced);
-        let key = text_areas_key(&[area(&buffer, 10.0)]);
-        assert_eq!(key, text_areas_key(&[area(&buffer, 10.0)]));
-        assert_ne!(key, text_areas_key(&[area(&buffer, 11.0)]));
-        assert_ne!(key, text_areas_key(&[]));
-        buffer.set_text(&mut fonts, "shadows 0.5 ms", &Attrs::new(), Shaping::Advanced);
-        assert_ne!(key, text_areas_key(&[area(&buffer, 10.0)]));
-    }
-}

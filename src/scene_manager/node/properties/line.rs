@@ -1,6 +1,6 @@
 use nalgebra::{Vector2, Vector3};
 
-use crate::ui::color::UiColor;
+use crate::common::color::Color;
 
 use super::transform::{Transform2D, Transform3D};
 
@@ -96,7 +96,7 @@ pub struct Line {
     pub end_cap: LineCap,
     /// In pixels.
     pub width: f32,
-    pub color: UiColor,
+    pub color: Color,
     /// Added to its node's z index - 2D.
     pub z_index: i32,
     /// Its local points don't turn with its node.
@@ -133,7 +133,7 @@ impl Line {
             start_cap: LineCap::Square,
             end_cap: LineCap::Square,
             width: 2.0,
-            color: UiColor::WHITE,
+            color: Color::WHITE,
             z_index: 0,
             upright: false,
             on_top: false,
@@ -218,7 +218,7 @@ impl Line {
         self
     }
 
-    pub fn color(mut self, color: UiColor) -> Self {
+    pub fn color(mut self, color: Color) -> Self {
         self.color = color;
         self
     }

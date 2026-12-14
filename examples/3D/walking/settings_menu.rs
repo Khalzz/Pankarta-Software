@@ -56,7 +56,7 @@ fn heading() -> TextStyle {
 }
 
 fn muted() -> TextStyle {
-    body().color(UiColor::Rgb(170, 170, 170))
+    body().color(Color::Rgb(170, 170, 170))
 }
 
 /// Each setting's values, as the dropdowns show them.

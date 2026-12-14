@@ -23,8 +23,9 @@ use glyphon::FontSystem;
 
 use crate::input::clipboard::{clipboard, set_clipboard};
 use crate::input::input::{Input, TypedInput};
-use crate::ui::color::{Fill, UiColor};
-use crate::ui::components::label::{text_width_with as text_width, Font, DEFAULT_FONT_SIZE};
+use crate::common::color::Color;
+use crate::ui::fill::Fill;
+use crate::common::fonts::{text_width_with as text_width, Font, DEFAULT_FONT_SIZE};
 use crate::ui::text_style::TextStyle;
 use crate::ui::ui_node::{Style, UiNode, UiNodeContent};
 use crate::ui::ui_transform::{Padding, PositionValue, SizeValue};
@@ -43,7 +44,7 @@ pub struct TextInputStyle {
     /// How the typed text looks.
     pub text: TextStyle,
     /// The color of the placeholder, shown while it's empty.
-    pub placeholder_color: UiColor,
+    pub placeholder_color: Color,
     pub padding: Padding,
     pub background: Fill,
     /// Blurs what's behind it, in pixels. 0: off.
@@ -54,9 +55,9 @@ pub struct TextInputStyle {
     /// In pixels - 0 for no border.
     pub border_width: f32,
     pub corner_radius: f32,
-    pub caret_color: UiColor,
+    pub caret_color: Color,
     /// Behind the selected text.
-    pub selection_color: UiColor,
+    pub selection_color: Color,
     /// The most characters it takes - None: no limit.
     pub max_length: Option<usize>,
 }
@@ -66,16 +67,16 @@ impl Default for TextInputStyle {
         Self {
             width: 220.0,
             text: TextStyle::default().size(14.0),
-            placeholder_color: UiColor::Rgba(255, 255, 255, 110),
+            placeholder_color: Color::Rgba(255, 255, 255, 110),
             padding: Padding::from((8.0, 2.0)),
-            background: UiColor::Rgba(0, 0, 0, 90).into(),
+            background: Color::Rgba(0, 0, 0, 90).into(),
             background_blur: 0.0,
-            border_color: UiColor::Rgba(255, 255, 255, 60).into(),
-            focus_border_color: UiColor::WHITE.into(),
+            border_color: Color::Rgba(255, 255, 255, 60).into(),
+            focus_border_color: Color::WHITE.into(),
             border_width: 1.0,
             corner_radius: 4.0,
-            caret_color: UiColor::WHITE,
-            selection_color: UiColor::Rgba(90, 150, 255, 120),
+            caret_color: Color::WHITE,
+            selection_color: Color::Rgba(90, 150, 255, 120),
             max_length: None,
         }
     }
@@ -92,7 +93,7 @@ impl TextInputStyle {
         self
     }
 
-    pub fn placeholder_color(mut self, color: UiColor) -> Self {
+    pub fn placeholder_color(mut self, color: Color) -> Self {
         self.placeholder_color = color;
         self
     }
@@ -129,12 +130,12 @@ impl TextInputStyle {
         self
     }
 
-    pub fn caret_color(mut self, color: UiColor) -> Self {
+    pub fn caret_color(mut self, color: Color) -> Self {
         self.caret_color = color;
         self
     }
 
-    pub fn selection_color(mut self, color: UiColor) -> Self {
+    pub fn selection_color(mut self, color: Color) -> Self {
         self.selection_color = color;
         self
     }
@@ -151,7 +152,7 @@ pub fn text_input(placeholder: &str, style: &TextInputStyle) -> UiNode {
         .set_text_style(&style.text)
         .set_text_color(style.placeholder_color)
         .set_size(SizeValue::Grow, SizeValue::Fit)
-        .on_disabled(|disabled| disabled.set_text_color(UiColor::Rgba(255, 255, 255, 60)));
+        .on_disabled(|disabled| disabled.set_text_color(Color::Rgba(255, 255, 255, 60)));
     let caret_height = style.text.size * 1.2;
     let caret = UiNode::container()
         .set_size(SizeValue::Pixels(CARET_WIDTH), SizeValue::Pixels(caret_height))
@@ -189,7 +190,7 @@ pub fn text_input(placeholder: &str, style: &TextInputStyle) -> UiNode {
         .set_corner_radius(style.corner_radius)
         .set_clip_children(true)
         .set_cursor(CursorIcon::Text)
-        .on_disabled(|disabled| disabled.set_border_color(UiColor::Rgba(255, 255, 255, 30)))
+        .on_disabled(|disabled| disabled.set_border_color(Color::Rgba(255, 255, 255, 30)))
         .set_child("selection", selection)
         .set_child("text", label)
         .set_child("caret", caret)
@@ -209,8 +210,8 @@ pub struct TextInputState {
     dragging: bool,
     placeholder: String,
     max_length: Option<usize>,
-    text_color: UiColor,
-    placeholder_color: UiColor,
+    text_color: Color,
+    placeholder_color: Color,
     /// Layered over its style while it has focus.
     pub(crate) focus: Style,
     pub(crate) focused: bool,
@@ -219,16 +220,6 @@ pub struct TextInputState {
 }
 
 impl TextInputState {
-    /// Replaces the text, the caret going to its end.
-    pub(crate) fn set_value(&mut self, value: &str) {
-        self.value = match self.max_length {
-            Some(max) => value.chars().take(max).collect(),
-            None => value.to_owned(),
-        };
-        self.caret = self.value.chars().count();
-        self.anchor = None;
-    }
-
     /// One frame: focus and the mouse (`clicked_inside`: the left button went
     /// down over the box), this frame's typing if it has focus, then its text,
     /// caret and selection into its children. `mouse_x`: the mouse from where

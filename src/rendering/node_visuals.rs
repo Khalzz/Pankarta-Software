@@ -21,7 +21,7 @@ use crate::rendering::shader_library::Overlay;
 use crate::rendering::shapes_2d::ShapeInstance;
 use crate::rendering::thick_lines::{LineInstance, ThickLines};
 use crate::scene_manager::node::properties::{Line, LineCap, LineJoin, Shape2D, ShapeKind, Text};
-use crate::ui::color::UiColor;
+use crate::common::color::Color;
 
 /// The material all nodes' lines are drawn with (see App::set_up_materials).
 pub(crate) const NODE_LINES: &str = "node_lines";
@@ -154,7 +154,7 @@ impl App {
         if let Some(content) = self.scene_manager.content() {
             let pixels_per_unit = self.window.pixel_size.width as f32 / self.ui.layout_size().width as f32;
             let srgb = config.format.is_srgb();
-            let line_color = |color: &UiColor| {
+            let line_color = |color: &Color| {
                 let [r, g, b, a] = color.to_rgba_f32();
                 if srgb { [srgb_to_linear(r), srgb_to_linear(g), srgb_to_linear(b), a] } else { [r, g, b, a] }
             };

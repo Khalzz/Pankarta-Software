@@ -22,7 +22,7 @@ use crate::rendering::render_pipeline::render_pass::{color_attachment, depth_att
 use crate::rendering::renderer::Renderer;
 use crate::rendering::sdf_text::{srgb_to_linear, SdfText, TextFrame};
 use crate::rendering::shader_library::Overlay;
-use crate::ui::components::label::Font;
+use crate::common::fonts::Font;
 
 /// The material the gizmos' text is drawn with (see App::set_up_materials).
 pub(crate) const GIZMO_TEXT: &str = "gizmo_text";

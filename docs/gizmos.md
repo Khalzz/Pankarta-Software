@@ -71,7 +71,7 @@ Text is centered on the point and always drawn on top. Settings: `.size(px)` (de
 
 ### Colors
 
-`GizmoColor::WHITE`, `RED`, `GREEN`, `BLUE`, `YELLOW`, `ORANGE`, `CYAN`, `MAGENTA`, `GRAY` and `BLACK`, or any `[r, g, b]`, `[r, g, b, a]` (0..1) or `UiColor`. `GizmoColor::RED.alpha(0.5)` makes a color half see-through.
+`GizmoColor::WHITE`, `RED`, `GREEN`, `BLUE`, `YELLOW`, `ORANGE`, `CYAN`, `MAGENTA`, `GRAY` and `BLACK`, or any `[r, g, b]`, `[r, g, b, a]` (0..1) or `Color`. `GizmoColor::RED.alpha(0.5)` makes a color half see-through.
 
 ---
 

@@ -9,7 +9,8 @@
 //! It has to have a fixed height (the default is 240px) - one that grew to fit
 //! its children would have nothing to scroll.
 
-use crate::ui::color::{Fill, UiColor};
+use crate::common::color::Color;
+use crate::ui::fill::Fill;
 use crate::ui::components::container::Scrollbar;
 use crate::ui::ui_node::UiNode;
 use crate::ui::ui_transform::{Anchor, Orientation, Padding, SizeValue};
@@ -41,7 +42,7 @@ impl Default for ScrollableStyle {
             padding: Padding::from([4.0, 4.0, 4.0, 4.0]),
             gap: 4.0,
             align: Anchor::Start,
-            background: UiColor::Rgba(0, 0, 0, 60).into(),
+            background: Color::Rgba(0, 0, 0, 60).into(),
             corner_radius: 6.0,
             scrollbar: Scrollbar::default(),
         }

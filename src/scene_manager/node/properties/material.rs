@@ -100,7 +100,7 @@ impl Material {
     /// Builder: multiplies its texture by `color` - on its own, a plain
     /// colored surface. Works on engine/standard (drawn with engine/colored
     /// then), engine/tiled, and any shader with a `color: vec4<f32>` param.
-    pub fn color(mut self, color: crate::ui::color::UiColor) -> Self {
+    pub fn color(mut self, color: crate::common::color::Color) -> Self {
         if self.shader == crate::rendering::shader_library::STANDARD {
             self.shader = crate::rendering::shader_library::COLORED.to_owned();
         }

@@ -16,7 +16,7 @@ use pankarta_software::input::source::{InputSource, Key};
 use pankarta_software::prelude::{FrameContext, Node, Scene, SceneBehaviour, UiLayer};
 use pankarta_software::rendering::enviroment::environment::Environment;
 use pankarta_software::scene_manager::node::properties::{CameraLens, Light, LookAt, Model, Transform3D};
-use pankarta_software::ui::color::UiColor;
+use pankarta_software::common::color::Color;
 use pankarta_software::ui::ui_node::UiNode;
 use pankarta_software::ui::ui_transform::{PositionValue, SizeValue};
 use pankarta_software::ui::widgets::{button, card, text, ButtonStyle, CardStyle};
@@ -40,7 +40,7 @@ struct Splash {
 
 impl Splash {
     fn new(scene: &mut Scene, app: &mut App) -> Self {
-        app.renderer.set_environment(Environment::Color(UiColor::Rgb(0, 0, 0)));
+        app.renderer.set_environment(Environment::Color(Color::Rgb(0, 0, 0)));
         centered_text(scene, app, "logo", "PANKARTA", &TextStyle::default().size(48.0).weight(Weight::BOLD));
         Self { shown_for: 0.0 }
     }
@@ -69,7 +69,7 @@ struct Menu;
 
 impl Menu {
     fn new(scene: &mut Scene, app: &mut App) -> Self {
-        app.renderer.set_environment(Environment::Color(UiColor::Rgb(0, 89, 149)));
+        app.renderer.set_environment(Environment::Color(Color::Rgb(0, 89, 149)));
         let style = ButtonStyle::default().width(220.0);
         let menu = card(&CardStyle::default().gap(10.0))
             .set_position(PositionValue::Center(0.0), PositionValue::Center(0.0))
@@ -93,7 +93,7 @@ struct Loading {
 impl Loading {
     fn new(scene: &mut Scene, app: &mut App, target: &'static str) -> Self {
         app.scene_manager.preload(target);
-        app.renderer.set_environment(Environment::Color(UiColor::Rgb(10, 10, 14)));
+        app.renderer.set_environment(Environment::Color(Color::Rgb(10, 10, 14)));
 
         let root = UiNode::container()
             .set_size(SizeValue::Percent(100.0), SizeValue::Percent(100.0))
@@ -147,7 +147,7 @@ impl SceneBehaviour for Level {
 }
 
 fn hangar(scene: &mut Scene, app: &mut App) -> Level {
-    app.renderer.set_environment(Environment::Color(UiColor::Rgb(40, 44, 52)));
+    app.renderer.set_environment(Environment::Color(Color::Rgb(40, 44, 52)));
     scene.spawn_node(app, Node::new("plane")
         .with_property(Model::file("models/f16.glb").transform(Transform3D { scale: Vector3::new(15.0, 15.0, 15.0), ..Default::default() }))
         .with_property(Transform3D::default())).unwrap();
@@ -163,7 +163,7 @@ fn hangar(scene: &mut Scene, app: &mut App) -> Level {
 }
 
 fn empty(scene: &mut Scene, app: &mut App) -> Level {
-    app.renderer.set_environment(Environment::Color(UiColor::Rgb(90, 30, 60)));
+    app.renderer.set_environment(Environment::Color(Color::Rgb(90, 30, 60)));
     centered_text(scene, app, "hint", "An empty room. Esc: back to the menu", &TextStyle::default());
     Level
 }

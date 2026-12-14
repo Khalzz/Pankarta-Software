@@ -60,15 +60,15 @@ pub fn sensor_gallery() -> Vec<Node> {
         ColliderBuilder::ball(1.2).translation(up(1.2)),
     ];
     let colors = [
-        UiColor::Rgb(255, 80, 80),
-        UiColor::Rgb(240, 240, 120),
-        UiColor::Rgb(200, 160, 255),
-        UiColor::Rgb(255, 220, 60),
-        UiColor::Rgb(255, 140, 40),
-        UiColor::Rgb(80, 230, 110),
-        UiColor::Rgb(40, 220, 200),
-        UiColor::Rgb(255, 110, 200),
-        UiColor::Rgb(120, 170, 255),
+        Color::Rgb(255, 80, 80),
+        Color::Rgb(240, 240, 120),
+        Color::Rgb(200, 160, 255),
+        Color::Rgb(255, 220, 60),
+        Color::Rgb(255, 140, 40),
+        Color::Rgb(80, 230, 110),
+        Color::Rgb(40, 220, 200),
+        Color::Rgb(255, 110, 200),
+        Color::Rgb(120, 170, 255),
     ];
 
     let mut nodes = Vec::new();
@@ -90,8 +90,8 @@ pub fn sensor_gallery() -> Vec<Node> {
         let look = ColliderDebug::new()
             .edges(color)
             .faces(color.with_alpha(0.15))
-            .occupied_edges(UiColor::WHITE)
-            .occupied_faces(UiColor::WHITE.with_alpha(0.3));
+            .occupied_edges(Color::WHITE)
+            .occupied_faces(Color::WHITE.with_alpha(0.3));
         let node = Node::new(id)
             .with_property(transform)
             .with_property(Colliders::new()

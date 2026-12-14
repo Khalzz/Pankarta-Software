@@ -9,9 +9,9 @@ use crate::core::app::App;
 use crate::asset_manager::gltf::{load_model_with, DoubleSided};
 use crate::asset_manager::normalize;
 use crate::asset_manager::primitives::{build_capsule_mesh, build_cube_mesh, build_cylinder_mesh, build_cylinder_shape_mesh, build_mesh_model, build_plane_mesh, build_profile_shape_mesh, build_sphere_mesh};
-use crate::rendering::instance_management::ModelDataInstance;
+use crate::world3d::instance_management::ModelDataInstance;
 use crate::scene_manager::node::properties::ProfileRing;
-use crate::rendering::models::model::{self, Mesh, Model, ModelVertex};
+use crate::world3d::models::model::{self, Mesh, Model, ModelVertex};
 use crate::scene_manager::node::properties::Transform3D;
 
 /// Every model in memory, by key (see ModelSource::key).

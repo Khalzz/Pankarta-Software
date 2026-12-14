@@ -194,7 +194,7 @@ impl Packer {
 }
 
 pub struct SdfText {
-    /// What it's drawn with - a Text shader (see engine::rendering::
+    /// What it's drawn with - a Text shader (see core::
     /// shader_library), engine/sdf_text unless set otherwise.
     pub material: Material,
     uniform_buffer: wgpu::Buffer,

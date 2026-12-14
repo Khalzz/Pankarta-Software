@@ -1,4 +1,4 @@
-// The template every Surface shader is built from (see engine::rendering::
+// The template every Surface shader is built from (see core::
 // shader_library): the engine's inputs, the vertex and fragment work, and
 // two hooks the shader fills in - pasted where the HOOKS line is. A hook it
 // leaves out gets the default: `vertex` changes nothing, `fragment` returns

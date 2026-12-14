@@ -13,8 +13,8 @@ use std::ops::Range;
 use nalgebra::Matrix4;
 use wgpu::util::DeviceExt;
 
-use crate::rendering::instance_management::{InstanceRaw, ModelDataInstance};
-use crate::rendering::render_pipeline::render_pass::material_runs;
+use crate::world3d::instance_management::{InstanceRaw, ModelDataInstance};
+use crate::world3d::render_pipeline::render_pass::material_runs;
 
 #[repr(C)]
 #[derive(Copy, Clone, Default, bytemuck::Pod, bytemuck::Zeroable)]
@@ -52,13 +52,13 @@ const WORKGROUP_SIZE: u32 = 64;
 /// its instance count - with only a few, drawing them all is far cheaper.
 pub(crate) const CULL_FROM: u32 = 64;
 
-/// The culling passes' pipelines and the frustum - `Renderer::culling`.
+/// The culling passes' pipelines and the frustum - `World3D::culling`.
 pub struct Culling {
     layout: wgpu::BindGroupLayout,
     cull_pipeline: wgpu::ComputePipeline,
     count_pipeline: wgpu::ComputePipeline,
     frustum: wgpu::Buffer,
-    /// Off: everything counts as seen (see `Renderer::set_frustum_culling`).
+    /// Off: everything counts as seen (see `World3D::set_frustum_culling`).
     pub(crate) enabled: bool,
 }
 
@@ -292,7 +292,7 @@ mod tests {
     #[test]
     fn a_sphere_is_seen_only_when_it_reaches_into_the_view() {
         // Made like Projection::calc_matrix.
-        let to_wgpu = crate::rendering::camera::projection::OPENGL_TO_WGPU_MATRIX;
+        let to_wgpu = crate::world3d::camera::projection::OPENGL_TO_WGPU_MATRIX;
         let frustum = frustum_planes(&(to_wgpu * Perspective3::new(1.0, 90f32.to_radians(), 0.1, 100.0).to_homogeneous()));
         assert!(sees(&frustum, Vector3::new(0.0, 0.0, -10.0), 1.0), "ahead");
         assert!(!sees(&frustum, Vector3::new(0.0, 0.0, 10.0), 1.0), "behind");

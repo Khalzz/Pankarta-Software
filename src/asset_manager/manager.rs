@@ -10,7 +10,7 @@ use super::images::ImageCache;
 use super::models::{DoubleSidedMeshes, MeshData, ModelCache, ModelLoad, ModelSource};
 use super::sounds::SoundCache;
 use super::textures::TextureCache;
-use crate::rendering::models::model::ModelVertex;
+use crate::world3d::models::model::ModelVertex;
 
 /// Reads a file inside the assets folder (see `AssetFolder::set_root`) - UI
 /// images, particle textures, skybox faces...

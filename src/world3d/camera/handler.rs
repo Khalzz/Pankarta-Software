@@ -1,12 +1,11 @@
 use std::collections::HashMap;
 use nalgebra::{Matrix4, Point3, UnitQuaternion, Vector3};
 use sdl2::rect::Point;
-use wgpu::{util::DeviceExt, BindGroup, BindGroupLayout, BindGroupLayoutDescriptor, Buffer, Device, Queue};
 use crate::scene_manager::node::properties::{CameraLens, Transform3D};
 
 use super::camera::Camera;
 use super::projection::Projection;
-use super::uniform::{CameraUniform, NearFarUniform};
+use crate::core::frame::camera::CameraUniform;
 
 // Stands in for "no real camera exists" - `SceneCameras::new` selects this
 // instead of a scene starting with no active camera at all. A real, if
@@ -19,8 +18,7 @@ const NO_CAMERA_SENTINEL: &str = "__no_camera";
 /// other: found, moved and selected by this name. A camera node the scene
 /// spawns later takes over from it.
 pub const DEFAULT_CAMERA: &str = "default_camera";
-/// A camera's far plane unless its lens says otherwise (meters) - kept in
-/// sync with CameraResources::new's.
+/// A camera's far plane unless its lens says otherwise (meters).
 const DEFAULT_FAR: f32 = 4_000_000.0;
 
 /// A camera as the renderer sees it this frame - read-only. It's copied
@@ -66,115 +64,34 @@ impl CameraInstance {
     pub fn projection_matrix(&self) -> Matrix4<f32> {
         self.projection.calc_matrix()
     }
-}
 
-/// The persistent, app-level half of the camera system - the one shared set
-/// of GPU resources (uniform/buffer/bind group) that actually feeds the
-/// renderer each frame, created once and reused across every scene switch.
-/// Lives on `App` as `app.camera_resources`. Doesn't hold any camera data
-/// itself (no cameras, no "active" concept) - that's scene-scoped (see
-/// `SceneCameras`, on `Scene::cameras`); this just uploads whatever
-/// `CameraInstance` it's handed (`update_buffer`) and answers screen-space
-/// queries against whatever it last uploaded (`world_to_screen`).
-pub struct CameraResources {
-    // Remembered so SceneCameras::new/create_camera never need width/height
-    // passed in explicitly - every camera's aspect ratio is always just
-    // "whatever the screen currently is". Kept current by `resize`.
-    width: u32,
-    height: u32,
-    pub(crate) uniform: CameraUniform,
-    pub(crate) buffer: Buffer,
-    pub(crate) bind_group_layout: BindGroupLayout,
-    pub(crate) bind_group: BindGroup,
-}
-
-impl CameraResources {
-    pub(crate) fn new(device: &Device, config: &wgpu::SurfaceConfiguration) -> Self {
-        let near_far_uniform = NearFarUniform {
-            near: 0.1,
-            // Pushed way out - reversed-Z keeps near/mid depth precision fine
-            // regardless of how far this goes. Only until the first frame:
-            // from then on the active camera's own (see update_view_proj).
-            far: 4_000_000.0,
-        };
-
-        let uniform = CameraUniform::new(near_far_uniform);
-
-        let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("Camera Buffer"),
-            contents: bytemuck::cast_slice(&[uniform]),
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-        });
-
-        let bind_group_layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
-            label: Some("camera_bind_group_layout"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            }],
-        });
-
-        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("camera_bind_group"),
-            layout: &bind_group_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: buffer.as_entire_binding(),
-            }],
-        });
-
-        CameraResources {
-            width: config.width,
-            height: config.height,
-            uniform,
-            buffer,
-            bind_group_layout,
-            bind_group,
-        }
+    /// Projection times view, camera at the origin - what shaders draw with.
+    pub fn view_proj(&self) -> Matrix4<f32> {
+        self.projection.calc_matrix() * self.camera.calc_matrix()
     }
 
-    pub(crate) fn width(&self) -> u32 {
-        self.width
+    /// What the camera slot is set to while this camera is drawn from.
+    pub(crate) fn uniform(&self) -> CameraUniform {
+        let view = self.camera.calc_matrix();
+        // The view matrix's third row is the camera's back (it looks down -Z).
+        let forward = -Vector3::new(view[(2, 0)], view[(2, 1)], view[(2, 2)]);
+        CameraUniform::new(self.projection.calc_matrix() * view, self.projection.znear, self.projection.zfar(), self.projection.is_orthographic(), forward)
     }
 
-    pub(crate) fn height(&self) -> u32 {
-        self.height
-    }
-
-    // Only remembers the new size for future SceneCameras::new/create_camera
-    // calls - resizing every already-registered camera's own aspect is
-    // scene-scoped now (see SceneCameras::resize), since the cameras
-    // themselves live there, not here.
-    pub(crate) fn resize(&mut self, width: u32, height: u32) {
-        self.width = width;
-        self.height = height;
-    }
-
-    // Recomputes the view_proj uniform from `active` and uploads it - called
-    // once per frame from App, replacing what used to be two lines inlined
-    // at every call site.
-    pub(crate) fn update_buffer(&mut self, queue: &Queue, active: &CameraInstance) {
-        self.uniform.update_view_proj(&active.camera, &active.projection);
-        queue.write_buffer(&self.buffer, 0, bytemuck::cast_slice(&[self.uniform]));
-    }
-
-    pub fn world_to_screen(&self, active: &CameraInstance, pos_world: Point3<f32>, screen_width: u32, screen_height: u32) -> Option<Point> {
-        // view_proj now assumes the camera sits at the origin, so every
-        // position fed into it must first be made camera-relative.
-        let camera_to_point = pos_world - active.camera.position();
-        let forward = active.camera.calc_forward_direction();
+    /// Where world point `pos_world` lands on a `screen_width` x
+    /// `screen_height` view through this camera, in pixels - `None` behind
+    /// it or off the view.
+    pub fn world_to_screen(&self, pos_world: Point3<f32>, screen_width: u32, screen_height: u32) -> Option<Point> {
+        // view_proj has the camera at the origin: the point is made
+        // camera-relative first.
+        let camera_to_point = pos_world - self.camera.position();
+        let forward = self.camera.calc_forward_direction();
 
         if camera_to_point.dot(&forward) < 0.0 {
             return None;
         }
 
-        let view_proj = Matrix4::from(self.uniform.view_proj);
+        let view_proj = self.view_proj();
         let pos_homogeneous = view_proj * Point3::from(camera_to_point).to_homogeneous();
 
         if pos_homogeneous.w != 0.0 {
@@ -198,8 +115,8 @@ impl CameraResources {
     /// an orthographic lens, the pixel's own point on the near plane: every
     /// pixel's ray runs the same way, from a different place) and direction
     /// (unit length). `None` if the projection can't be inverted.
-    pub fn screen_ray(&self, active: &CameraInstance, x: f32, y: f32, screen_width: u32, screen_height: u32) -> Option<(Point3<f32>, Vector3<f32>)> {
-        let inverse = Matrix4::from(self.uniform.view_proj).try_inverse()?;
+    pub fn screen_ray(&self, x: f32, y: f32, screen_width: u32, screen_height: u32) -> Option<(Point3<f32>, Vector3<f32>)> {
+        let inverse = self.view_proj().try_inverse()?;
         let ndc_x = x / screen_width.max(1) as f32 * 2.0 - 1.0;
         let ndc_y = 1.0 - y / screen_height.max(1) as f32 * 2.0;
         // Two points along the pixel's ray (depths inside the view either
@@ -211,18 +128,17 @@ impl CameraResources {
         let (near, far) = (unproject(0.25)?, unproject(0.75)?);
         let mut direction = (far - near).try_normalize(1e-9)?;
         // Pointing away from the camera, whichever way the depth runs.
-        if direction.dot(&active.camera.calc_forward_direction()) < 0.0 {
+        if direction.dot(&self.camera.calc_forward_direction()) < 0.0 {
             direction = -direction;
         }
-        if active.projection.is_orthographic() {
+        if self.projection.is_orthographic() {
             // Reversed depth: 1 is the near plane.
             let start = unproject(1.0)?;
-            return Some((active.camera.position() + start, direction));
+            return Some((self.camera.position() + start, direction));
         }
-        Some((active.camera.position(), direction))
+        Some((self.camera.position(), direction))
     }
 }
-
 
 /// The scene-scoped half of the camera system - every camera the currently
 /// active scene has registered and which one's active. Lives on `Scene` as
@@ -236,9 +152,8 @@ impl CameraResources {
 pub struct SceneCameras {
     cameras: HashMap<String, CameraInstance>,
     active: String,
-    // Copied from CameraResources at construction (see `Scene::new`) - kept
-    // here too so create_camera never needs width/height passed in
-    // explicitly. Stays in sync with CameraResources via `resize`.
+    // The surface's size (see `Scene::new`), kept current by `resize` - so
+    // create_camera never needs width/height passed in.
     width: u32,
     height: u32,
 }

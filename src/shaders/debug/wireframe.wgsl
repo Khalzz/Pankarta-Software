@@ -1,4 +1,4 @@
-// The wireframe debug view (see rendering::debug_views) - a mesh's edges,
+// The wireframe debug view (see world3d::debug_views) - a mesh's edges,
 // read straight from its model's own vertex and index buffers. Drawn as a
 // line list of two points an edge, three edges a triangle: the vertex's
 // number says which triangle, which edge and which end, and the index

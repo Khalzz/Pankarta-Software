@@ -1,4 +1,4 @@
-// The template every Lines shader is built from (see engine::rendering::
+// The template every Lines shader is built from (see core::
 // shader_library): thick lines - one instance per segment, widened to a fixed
 // width in pixels on screen (see engine::visuals::thick_lines). Each
 // instance draws 6 vertices: a quad from `start` to `end`, `width` pixels

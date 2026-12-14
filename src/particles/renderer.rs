@@ -212,7 +212,7 @@ pub struct ParticleFrameInfo {
     /// Toward the sun.
     pub sun_direction: Vector3<f32>,
     pub sun_color: Vector3<f32>,
-    /// The light from the whole sky (`Renderer::ambient_light`) - on lit
+    /// The light from the whole sky (`Environment::ambient_light`) - on lit
     /// particles, on top of the sun's.
     pub ambient: Vector3<f32>,
     /// The world height of the scene's local Y = 0 (see `WorldOrigin`) -

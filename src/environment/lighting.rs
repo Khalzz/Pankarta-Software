@@ -36,7 +36,7 @@ impl App {
         if self.environment.sky() != &self.environment.prepared_from && !self.scene_manager.is_switching() {
             let _timed = crate::core::tooling::profile::scope("build environment (sky)");
             let environment = self.environment.sky().clone();
-            self.environment.prepared_sky = prepare_sky(&self.gpu.device, &self.gpu.queue, &self.renderer.camera_resources.bind_group_layout, &self.gpu.config, environment.clone());
+            self.environment.prepared_sky = prepare_sky(&self.gpu.device, &self.gpu.queue, &self.frame.camera.bind_group_layout, &self.gpu.config, environment.clone());
             self.environment.prepared_from = environment;
         }
         // New shadow maps when the settings need others (see

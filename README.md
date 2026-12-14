@@ -152,7 +152,7 @@ Moving code written for the old +Z-forward cameras: [docs/axes_migration.md](doc
 | `app.environment` | Sky (`set_sky`), ambient light, shadows (`set_shadows`), their debug views |
 | `app.frame` | The frame plan, the game's own images (`add_target`), frame times (`stats`) |
 | `app.shaders` | Every shader and material |
-| `app.renderer` | The 3D world's drawing: frustum culling, debug views (wireframe, depth) |
+| `app.world3d` | The 3D world's drawing: frustum culling, debug views (wireframe, depth) |
 | `app.physics` | Gravity (`set_gravity`), timestep, the bodies (`body_mut(id)`) |
 | `app.input` | Keys, mouse, controllers, named actions (see [Input](#input)) |
 | `app.time` | `delta_time` (seconds since last frame), `unscaled_delta_time` |

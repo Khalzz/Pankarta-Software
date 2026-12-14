@@ -829,7 +829,7 @@ impl Input {
     }
 
     // Raw left-button-down state, distinct from any bound action - for feeding
-    // egui::RawInput (see engine::rendering::egui_overlay), which needs the
+    // egui::RawInput (see core::tooling::egui_overlay), which needs the
     // literal button state rather than a game action.
     pub fn mouse_left_button_down(&self) -> bool {
         self.raw.mouse_buttons_down.contains(&sdl2::mouse::MouseButton::Left)

@@ -1,7 +1,7 @@
-//! The engine's debug views - `app.renderer.debug`, each off by default:
+//! The engine's debug views - `app.world3d.debug`, each off by default:
 //!
-//!     app.renderer.debug.wireframe = true; // every model's edges
-//!     app.renderer.debug.depth = true;     // the depth buffer, near dark to far light
+//!     app.world3d.debug.wireframe = true; // every model's edges
+//!     app.world3d.debug.depth = true;     // the depth buffer, near dark to far light
 //!
 //! The shadow views are the environment's (see `EnvironmentDebug`). A view
 //! that's off costs nothing.
@@ -10,8 +10,8 @@ use std::collections::{HashMap, HashSet};
 
 use wgpu::util::DeviceExt;
 
-use crate::rendering::instance_management::{InstanceRaw, ModelDataInstance};
-use crate::rendering::models::model::Mesh;
+use crate::world3d::instance_management::{InstanceRaw, ModelDataInstance};
+use crate::world3d::models::model::Mesh;
 use crate::core::texture::Texture;
 
 /// Which debug views are on - see the module doc.
@@ -63,7 +63,7 @@ impl WireframeRenderer {
         });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Wireframe shader"),
-            source: wgpu::ShaderSource::Wgsl(crate::rendering::models::model::with_part_poses(include_str!("../shaders/debug/wireframe.wgsl")).into()),
+            source: wgpu::ShaderSource::Wgsl(crate::world3d::models::model::with_part_poses(include_str!("../shaders/debug/wireframe.wgsl")).into()),
         });
         let transform_layout = Mesh::create_bind_group_layout(device);
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {

@@ -292,8 +292,7 @@ impl App {
         let screen = [self.window.pixel_size.width as f32, self.window.pixel_size.height as f32];
         let crate::core::gpu::Gpu { device, queue, .. } = &self.gpu;
         let shaders = &mut self.shaders;
-        let crate::core::frame::Frame { overlay_materials, depth: depth_render, light, .. } = &mut self.frame;
-        let camera_resources = &self.renderer.camera_resources;
+        let crate::core::frame::Frame { overlay_materials, depth: depth_render, light, camera: camera_slot, .. } = &mut self.frame;
         let crate::visuals::Visuals { node_visuals: visuals, .. } = &mut self.visuals;
 
         let mut line_count = 0;
@@ -310,7 +309,7 @@ impl App {
         let hidden_glyphs = if on_target { 0 } else { visuals.hidden_glyphs };
         let line_key = overlay_materials.get(NODE_LINES);
         let text_key = overlay_materials.get(NODE_TEXT);
-        let camera = &camera_resources.bind_group;
+        let camera = &camera_slot.bind_group;
         let light = &light.rendering_data.bind_group;
 
         if hidden_lines > 0 || hidden_glyphs > 0 {
@@ -351,8 +350,7 @@ impl App {
         let screen = [self.window.pixel_size.width as f32, self.window.pixel_size.height as f32];
         let crate::core::gpu::Gpu { device, queue, .. } = &self.gpu;
         let shaders = &mut self.shaders;
-        let crate::core::frame::Frame { overlay_materials, light, .. } = &mut self.frame;
-        let camera_resources = &self.renderer.camera_resources;
+        let crate::core::frame::Frame { overlay_materials, light, camera: camera_slot, .. } = &mut self.frame;
         let crate::visuals::Visuals { node_visuals: visuals, shapes_2d, .. } = &mut self.visuals;
         if visuals.runs_2d.is_empty() {
             return;
@@ -365,7 +363,7 @@ impl App {
         }
         let line_material = overlay_materials.get(NODE_LINES).and_then(|key| shaders.overlay(key, Overlay::Lines));
         let text_material = overlay_materials.get(NODE_TEXT).and_then(|key| shaders.overlay(key, Overlay::Text));
-        let camera = &camera_resources.bind_group;
+        let camera = &camera_slot.bind_group;
         let light = &light.rendering_data.bind_group;
 
         let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {

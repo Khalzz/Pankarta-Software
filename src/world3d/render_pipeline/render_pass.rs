@@ -6,9 +6,9 @@ use gltf::material::AlphaMode;
 use crate::core::app::App;
 use crate::core::frame::run::{hash_of, hash_step};
 use crate::core::gpu::{color_attachment, depth_attachment};
-use crate::rendering::renderer::Renderer;
+use crate::world3d::World3D;
 use crate::core::frame::{FramePlan, FrameStep};
-use crate::rendering::instance_management::{mesh_material, ModelDataInstance};
+use crate::world3d::instance_management::{mesh_material, ModelDataInstance};
 use crate::environment::shadows::Cascade;
 use crate::visuals::render_sets::RenderSets;
 use crate::gizmos::renderer::GIZMO_TEXT;
@@ -121,11 +121,11 @@ impl App {
         let culling = crate::core::tooling::profile::scope("rec culling");
         // What the camera sees of every model, for the scene passes' draws
         // (see render_pipeline::culling).
-        if let (Some(list), true) = (&self.renderer.draw_list, self.scene_manager.cameras().is_some_and(|c| c.has_active_camera())) {
-            let view_proj = nalgebra::Matrix4::from(self.renderer.camera_resources.uniform.view_proj);
+        if let (Some(list), true) = (&self.world3d.draw_list, self.scene_manager.cameras().is_some_and(|c| c.has_active_camera())) {
+            let view_proj = self.frame.camera.view_proj();
             let drawn = &self.assets.models.drawn;
             let timestamps = self.frame.gpu_timer.compute_passes(crate::core::tooling::gpu_timer::Span::Cull);
-            if !self.renderer.culling.run(&self.gpu.queue, encoder, view_proj, &list.culls, |model_ref| drawn.get(model_ref).map(|model| model.model.radius()), timestamps) {
+            if !self.world3d.culling.run(&self.gpu.queue, encoder, view_proj, &list.culls, |model_ref| drawn.get(model_ref).map(|model| model.model.radius()), timestamps) {
                 self.frame.gpu_timer.unmark(crate::core::tooling::gpu_timer::Span::Cull);
             }
         }
@@ -176,7 +176,7 @@ impl App {
         // it as a small square. It gets the clear color behind it instead.
         let orthographic = self.scene_manager.cameras().is_some_and(|c| c.active().projection.is_orthographic());
         if let Some(skybox) = self.current_sky().skybox.as_ref().filter(|_| !orthographic) {
-            skybox.render(&mut render_pass, &self.renderer.camera_resources.bind_group);
+            skybox.render(&mut render_pass, &self.frame.camera.bind_group);
         }
 
         // A shader that reads this pass's depth (the ocean) draws in a later
@@ -445,7 +445,7 @@ impl App {
     /// Draws, into `render_pass`, everything in the scene pass `pass` (see
     /// render_pipeline::draw_list).
     fn draw_materials(&self, render_pass: &mut wgpu::RenderPass<'_>, pass: &str) {
-        render_pass.execute_bundles(self.renderer.draw_list.as_ref().and_then(|list| list.bundle(pass)));
+        render_pass.execute_bundles(self.world3d.draw_list.as_ref().and_then(|list| list.bundle(pass)));
     }
 
     /// The sun's shadow maps (see environment::shadows) - when
@@ -460,7 +460,7 @@ impl App {
         // What the still casters' maps show - which casters, and what they're
         // drawn with - besides where each cascade is.
         let still = hash_of(|hasher| {
-            self.renderer.shadow_casting.still_casters.hash(hasher);
+            self.world3d.shadow_casting.still_casters.hash(hasher);
             self.shaders.changes().hash(hasher);
             self.still_caster_materials().hash(hasher);
         });
@@ -541,7 +541,7 @@ impl App {
     /// it moves vertices, else the shadow pass's own (leaving out what a
     /// cut-out one's texture leaves out).
     fn draw_shadow_casters(&self, render_pass: &mut wgpu::RenderPass<'_>, cascade: &Cascade, still: bool) {
-        let shadows = &self.renderer.shadow_casting;
+        let shadows = &self.world3d.shadow_casting;
         // Drawn from the sun - bound where the camera goes; and the light
         // without the maps being drawn into.
         render_pass.set_bind_group(1, &cascade.bind_group, &[]);
@@ -600,16 +600,16 @@ impl App {
         }
     }
 
-    /// The debug views that are on (see `Renderer::debug`), over the world
+    /// The debug views that are on (see `World3D::debug`), over the world
     /// drawn so far: its models' edges, then - in place of the world - its
     /// depth.
     pub(crate) fn draw_debug_views(&mut self, encoder: &mut wgpu::CommandEncoder) {
         let crate::core::gpu::Gpu { device, config, .. } = &self.gpu;
-        let crate::core::frame::Frame { blur, depth: depth_render, .. } = &mut self.frame;
-        let Renderer { debug, wireframe, camera_resources, .. } = &mut self.renderer;
+        let crate::core::frame::Frame { blur, depth: depth_render, camera, .. } = &mut self.frame;
+        let World3D { debug, wireframe, .. } = &mut self.world3d;
         let environment = &self.environment;
         if debug.wireframe && self.scene_manager.cameras().is_some_and(|cameras| cameras.has_active_camera()) {
-            wireframe.draw(device, encoder, &blur.scene_color.view, &depth_render.texture.view, &camera_resources.bind_group, &self.assets.models.drawn);
+            wireframe.draw(device, encoder, &blur.scene_color.view, &depth_render.texture.view, &camera.bind_group, &self.assets.models.drawn);
         }
         if debug.depth {
             depth_render.render(&blur.scene_color.view, encoder);

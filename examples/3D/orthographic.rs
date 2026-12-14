@@ -8,7 +8,7 @@
 //!
 //! The scroll wheel zooms: the field of view for perspective, and how many
 //! meters fit on screen for orthographic. Right click drops a red marker on
-//! the ground under the cursor (`CameraResources::screen_ray`). In the
+//! the ground under the cursor (`CameraInstance::screen_ray`). In the
 //! orthographic views every pixel's ray runs the same way from a different
 //! point, so the marker still lands exactly under the cursor.
 //!
@@ -152,7 +152,7 @@ impl OrthographicScene {
     fn drop_marker(&self, scene: &mut Scene, app: &mut App) {
         let config = &app.gpu.config;
         let (x, y) = (app.input.mouse_x() as f32, app.input.mouse_y() as f32);
-        let Some((start, direction)) = app.renderer.camera_resources.screen_ray(scene.cameras.active(), x, y, config.width, config.height) else { return };
+        let Some((start, direction)) = scene.cameras.active().screen_ray(x, y, config.width, config.height) else { return };
         if direction.y.abs() < 1e-6 {
             return; // along the ground: never meets it
         }

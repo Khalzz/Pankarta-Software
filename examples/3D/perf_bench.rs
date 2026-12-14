@@ -236,7 +236,7 @@ async fn main() {
     app.window.set_title("Performance bench");
     app.gpu.set_vsync(false);
     if std::env::var_os("BENCH_NO_CULLING").is_some() {
-        app.renderer.set_frustum_culling(false);
+        app.world3d.set_frustum_culling(false);
         println!("[bench] frustum culling off");
     }
 

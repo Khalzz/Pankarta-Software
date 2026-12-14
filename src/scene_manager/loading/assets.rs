@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use crate::asset_manager::models::ModelLoad;
 use crate::environment::sky::{Sky, PreparedSky};
-use crate::rendering::models::model::Model as LoadedModel;
+use crate::world3d::models::model::Model as LoadedModel;
 use crate::asset_manager::collision::FileMeshes;
 
 /// What a built scene needs loaded before it starts - see `Scene::assets_to_load`.

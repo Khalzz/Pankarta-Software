@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::core::app::App;
-use crate::rendering::camera::handler::SceneCameras;
+use crate::world3d::camera::handler::SceneCameras;
 use crate::scene_manager::loading::thread::PendingSceneLoad;
 use crate::scene_manager::scene::{Scene, SceneBehaviour, SceneContent};
 

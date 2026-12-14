@@ -11,6 +11,7 @@ pub mod core {
     /// (`blur`, `depth`), and the frame's timing log - `app.frame`.
     pub mod frame {
         pub mod blur;
+        pub mod camera;
         pub mod depth;
         pub mod frame;
         pub mod light;
@@ -77,7 +78,7 @@ pub mod asset_manager {
     pub(crate) use textures::load_texture_file;
     /// What `AssetManager::add_mesh` takes - one vertex: position, texture
     /// coordinates, normal.
-    pub use crate::rendering::models::model::ModelVertex;
+    pub use crate::world3d::models::model::ModelVertex;
 }
 
 // Libraries whose types are part of the engine's own API - a game uses them
@@ -242,19 +243,23 @@ pub mod environment {
     pub use sky::{Sky, SkyboxFaces};
 }
 
-pub mod rendering {
+/// The 3D world and how it's drawn - `app.world3d` (see `world3d::World3D`):
+/// cameras, models, instances, culling, what casts shadows, the draw list
+/// and its debug views.
+pub mod world3d {
     pub mod debug_views;
     pub mod instance_management;
-    pub mod renderer;
+    pub mod world3d;
+
+    pub use world3d::World3D;
     /// What a game reads here: `handler::CameraInstance` (through
-    /// `scene.cameras`), `handler::SceneCameras` and
-    /// `handler::CameraResources::{world_to_screen, screen_ray}`. Cameras
+    /// `scene.cameras`, with `world_to_screen` and `screen_ray`) and
+    /// `handler::SceneCameras`. Cameras
     /// themselves are made with camera nodes (`CameraLens`).
     pub mod camera {
         pub(crate) mod camera;
         pub mod handler;
         pub(crate) mod projection;
-        pub(crate) mod uniform;
     }
     pub mod models {
         pub mod model;

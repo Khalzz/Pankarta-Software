@@ -92,7 +92,7 @@ struct LineUniform {
 }
 
 pub struct ThickLines {
-    /// What it's drawn with - a Lines shader (see engine::rendering::
+    /// What it's drawn with - a Lines shader (see core::
     /// shader_library), engine/thick_lines unless set otherwise.
     pub material: Material,
     uniform_buffer: wgpu::Buffer,

@@ -5,7 +5,7 @@ use nalgebra::{UnitQuaternion, Vector3};
 use crate::asset_manager::models::{self, DoubleSidedMeshes, ModelSource};
 use crate::asset_manager::Meshes;
 use crate::asset_manager::normalize;
-use crate::rendering::models::model as loaded;
+use crate::world3d::models::model as loaded;
 
 use super::material::Material;
 use super::mesh::Mesh;

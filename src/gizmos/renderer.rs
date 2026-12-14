@@ -473,13 +473,13 @@ impl App {
     fn prepare_gizmos_with(&mut self, renderer: &mut GizmoRenderer) {
         let crate::core::gpu::Gpu { device, queue, config, .. } = &self.gpu;
         let shaders = &mut self.shaders;
-        let camera_resources = &self.renderer.camera_resources;
+        let camera_slot = &self.frame.camera;
         renderer.clear();
         let view = self.scene_manager.cameras().filter(|cameras| cameras.has_active_camera()).map(|cameras| {
             let active = cameras.active();
             View {
                 camera_position: active.camera.position().coords,
-                view_proj: Matrix4::from(camera_resources.uniform.view_proj),
+                view_proj: camera_slot.view_proj(),
                 focal: active.projection.calc_matrix()[(1, 1)].abs(),
                 forward: active.camera.calc_forward_direction(),
                 orthographic: active.projection.is_orthographic(),
@@ -571,13 +571,12 @@ impl App {
         let screen = [self.window.pixel_size.width as f32, self.window.pixel_size.height as f32];
         let crate::core::gpu::Gpu { device, queue, .. } = &self.gpu;
         let shaders = &mut self.shaders;
-        let crate::core::frame::Frame { overlay_materials, depth: depth_render, light, .. } = &mut self.frame;
-        let camera_resources = &self.renderer.camera_resources;
+        let crate::core::frame::Frame { overlay_materials, depth: depth_render, light, camera: camera_slot, .. } = &mut self.frame;
         if renderer.drawn || renderer.is_empty() {
             return;
         }
         renderer.drawn = true;
-        let camera = &camera_resources.bind_group;
+        let camera = &camera_slot.bind_group;
         let (lines, icons) = (&renderer.line_batch, &renderer.icon_batch);
         let hideable = on_screen && (lines.hideable > 0 || icons.hideable > 0);
         if hideable {
@@ -640,7 +639,7 @@ mod tests {
 
     fn view() -> View {
         // A camera at the origin looking down -Z, 90 degrees tall, 800 x 600.
-        let projection = crate::rendering::camera::projection::Projection::new(800, 600, 90.0, 0.1, 100.0);
+        let projection = crate::world3d::camera::projection::Projection::new(800, 600, 90.0, 0.1, 100.0);
         let look = Matrix4::look_at_rh(&nalgebra::Point3::origin(), &nalgebra::Point3::new(0.0, 0.0, -1.0), &Vector3::y());
         let matrix = projection.calc_matrix();
         View { camera_position: Vector3::zeros(), view_proj: matrix * look, focal: matrix[(1, 1)].abs(), forward: -Vector3::z(), orthographic: false, screen: [800.0, 600.0] }

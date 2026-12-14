@@ -17,7 +17,7 @@
 //! while they're being walked) - then they happen on their own, the same
 //! frame.
 
-use crate::rendering::camera::handler::SceneCameras;
+use crate::world3d::camera::handler::SceneCameras;
 
 use super::node::Node;
 use super::scene_nodes::{child_id, SceneNodes};

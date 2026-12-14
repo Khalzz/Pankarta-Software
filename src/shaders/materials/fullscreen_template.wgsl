@@ -1,4 +1,4 @@
-// The template every Fullscreen shader is built from (see engine::rendering::
+// The template every Fullscreen shader is built from (see core::
 // shader_library): one triangle covering the target, and a `fragment` hook
 // the shader fills in - pasted where the HOOKS line is - run for every pixel.
 // Its inputs (the images it names in its .ron's `inputs` - "scene", "hud",

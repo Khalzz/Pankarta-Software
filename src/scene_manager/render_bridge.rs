@@ -9,8 +9,8 @@ use std::hash::Hasher;
 
 use crate::core::app::App;
 use crate::asset_manager::models::{self, DoubleSidedMeshes, ModelSource};
-use crate::rendering::instance_management::{create_instance_buffer, instance_capacity, InstanceData, InstanceRaw, MeshMaterials, ModelDataInstance};
-use crate::rendering::models::model::object_name as loaded_object_name;
+use crate::world3d::instance_management::{create_instance_buffer, instance_capacity, InstanceData, InstanceRaw, MeshMaterials, ModelDataInstance};
+use crate::world3d::models::model::object_name as loaded_object_name;
 use crate::common::hash::hash_floats;
 use crate::core::shader_library::STANDARD;
 
@@ -458,7 +458,7 @@ mod tests {
 
 /// The meshes node `node`'s `Model` hides (see `Model::hide_meshes`) hidden
 /// on `model`, a copy of its file of its own.
-fn hide_meshes(scene: &Scene, node: &str, model: &mut crate::rendering::models::model::Model) {
+fn hide_meshes(scene: &Scene, node: &str, model: &mut crate::world3d::models::model::Model) {
     let Some(hidden) = scene.content.nodes.get(node).and_then(|node| node.get_property::<Model>()).and_then(Model::hidden_meshes) else { return };
     for (key, mesh) in model.mesh_lists.values_mut().flat_map(|meshes| meshes.iter_mut()) {
         if hidden.matches(loaded_object_name(key)) {

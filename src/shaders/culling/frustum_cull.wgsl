@@ -1,5 +1,5 @@
 // Frustum culling for the scene passes - see
-// engine::rendering::render_pipeline::culling. Two entry points, run in two
+// world3d::render_pipeline::culling. Two entry points, run in two
 // passes one after the other for every model:
 //
 // - `cull`: each instance's bounding sphere against the camera's frustum.

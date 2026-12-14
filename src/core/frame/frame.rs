@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 use wgpu::{Device, SurfaceConfiguration};
 
 use crate::core::frame::blur::{offscreen_texture, BlurRender};
+use crate::core::frame::camera::CameraSlot;
 use crate::core::frame::depth::DepthRender;
 use crate::core::frame::light::LightSlot;
 use crate::core::frame::plan::FramePlan;
@@ -28,6 +29,9 @@ pub struct Frame {
   pub depth: DepthRender,
   /// The world drawn this frame, and blurred - see core::frame::blur.
   pub blur: BlurRender,
+  /// This frame's view, read by everything drawn in the world - see
+  /// core::frame::camera.
+  pub camera: CameraSlot,
   /// This frame's light, read by everything lit - see core::frame::light.
   pub light: LightSlot,
   /// The game's own images to draw into - see `add_target`.
@@ -57,7 +61,7 @@ pub struct Frame {
 
 impl Frame {
   /// `light`: the light slot, bound to the environment's shadow maps.
-  pub(crate) fn new(gpu: &Gpu, light: LightSlot) -> Self {
+  pub(crate) fn new(gpu: &Gpu, camera: CameraSlot, light: LightSlot) -> Self {
     let Gpu { device, queue, config, .. } = gpu;
     Self {
       plan: FramePlan::engine_default(),
@@ -65,6 +69,7 @@ impl Frame {
       depth_texture: Texture::create_depth_texture(device, config, "depth_texture"),
       depth: DepthRender::new(device, config),
       blur: BlurRender::new(device, config),
+      camera,
       light,
       targets: HashMap::new(),
       material_placements: HashMap::new(),

@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
 use crate::core::app::App;
-use crate::rendering::camera::handler::SceneCameras;
+use crate::world3d::camera::handler::SceneCameras;
 
 use nalgebra::{UnitQuaternion, Vector3};
 

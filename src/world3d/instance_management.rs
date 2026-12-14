@@ -1,7 +1,7 @@
 use nalgebra::{Matrix3, Vector3};
 use wgpu::{Buffer, Device};
 
-use crate::{rendering::{models::model::Model, render_pipeline::shadow_casting::Held}, scene_manager::node::properties::Transform3D};
+use crate::{world3d::{models::model::Model, render_pipeline::shadow_casting::Held}, scene_manager::node::properties::Transform3D};
 
 /// A node drawn with a model (see scene_manager::render_bridge).
 pub struct InstanceData {

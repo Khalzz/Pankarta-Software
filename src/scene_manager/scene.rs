@@ -4,8 +4,8 @@ use sdl2::EventPump;
 
 use crate::core::app::{App, AppState};
 use crate::physics::physics_resources::PhysicsObjectDef;
-use crate::rendering::camera::handler::{SceneCameras, DEFAULT_CAMERA};
-use crate::rendering::instance_management::InstanceData;
+use crate::world3d::camera::handler::{SceneCameras, DEFAULT_CAMERA};
+use crate::world3d::instance_management::InstanceData;
 use crate::scene_manager::node::properties::{
     CameraLens, Model as NodeModelProperty, Parent, Space, SpawnedLive, Transform2D,
     Transform3D,
@@ -146,14 +146,13 @@ pub struct Scene {
 
 impl Scene {
     // Takes &App (not width/height directly) so a fresh scene's cameras
-    // start at the real current screen size (see CameraResources::width/
-    // height) without every caller needing to know where that comes from.
+    // start at the real current screen size (the surface's) without every caller needing to know where that comes from.
     pub fn new(app: &App) -> Self {
         Self {
             content: SceneContent::default(),
             cameras: SceneCameras::new(
-                app.renderer.camera_resources.width(),
-                app.renderer.camera_resources.height(),
+                app.gpu.config.width,
+                app.gpu.config.height,
             ),
             behaviour: None,
             started: false,

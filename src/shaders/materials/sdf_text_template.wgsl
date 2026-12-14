@@ -1,6 +1,6 @@
-// The template every Text shader is built from (see engine::rendering::
+// The template every Text shader is built from (see core::
 // shader_library): SDF text - one instance per glyph, a quad on its string's
-// plane, filled from the glyph's distance field (see engine::rendering::
+// plane, filled from the glyph's distance field (see visuals::
 // sdf_text). Each instance draws 6 vertices. The `fragment` hook, pasted
 // where the HOOKS line is, gets each pixel's color. Group 0 is the
 // material's own, 1 the camera, 2 the text's (below), 3 the light.

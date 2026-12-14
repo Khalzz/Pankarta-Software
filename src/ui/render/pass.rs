@@ -71,20 +71,20 @@ impl App {
         if lines {
             let crate::core::gpu::Gpu { device, queue, config, .. } = &self.gpu;
             let light = &self.frame.light;
-            let camera_resources = &self.renderer.camera_resources;
+            let camera_slot = &self.frame.camera;
             let crate::gizmos::Gizmos { line_renderer, lines, .. } = &mut self.gizmos;
             let target = DebugTarget {
                 device,
                 queue,
                 color_format: config.format,
                 light_layout: &light.rendering_data.bind_group_layout,
-                camera_layout: &camera_resources.bind_group_layout,
+                camera_layout: &camera_slot.bind_group_layout,
                 light: &light.rendering_data.bind_group,
-                camera: &camera_resources.bind_group,
+                camera: &camera_slot.bind_group,
             };
             self.physics.draw_debug(&target, &mut render_pass);
             if let Some(line_renderer) = line_renderer {
-                line_renderer.draw(device, queue, &mut render_pass, &light.rendering_data.bind_group, &camera_resources.bind_group, &[lines]);
+                line_renderer.draw(device, queue, &mut render_pass, &light.rendering_data.bind_group, &camera_slot.bind_group, &[lines]);
             }
         }
 
@@ -116,7 +116,7 @@ impl App {
                 if let (Some(image), Some((pipeline, material))) = (self.assets.images.get(&draw.path), material) {
                     render_pass.set_pipeline(pipeline);
                     render_pass.set_bind_group(0, material, &[]);
-                    render_pass.set_bind_group(1, &self.renderer.camera_resources.bind_group, &[]);
+                    render_pass.set_bind_group(1, &self.frame.camera.bind_group, &[]);
                     render_pass.set_bind_group(2, &image.bind_group, &[]);
                     render_pass.set_bind_group(3, &self.frame.light.rendering_data.bind_group, &[]);
                     render_pass.draw_indexed(draw.indices.clone(), draw.base_vertex, 0..1);
@@ -144,7 +144,7 @@ impl App {
     fn draw_ui_boxes(&self, render_pass: &mut wgpu::RenderPass<'_>, from: u32, to: u32, backdrop: bool) {
         render_pass.set_vertex_buffer(0, self.ui.ui_rendering.vertex_buffer.slice(..));
         render_pass.set_index_buffer(self.ui.ui_rendering.index_buffer.slice(..), wgpu::IndexFormat::Uint16);
-        render_pass.set_bind_group(1, &self.renderer.camera_resources.bind_group, &[]);
+        render_pass.set_bind_group(1, &self.frame.camera.bind_group, &[]);
         let blur = if backdrop { &self.ui.blur_bind_group_on_top } else { &self.ui.blur_bind_group };
         render_pass.set_bind_group(2, blur, &[]);
         render_pass.set_bind_group(3, &self.frame.light.rendering_data.bind_group, &[]);

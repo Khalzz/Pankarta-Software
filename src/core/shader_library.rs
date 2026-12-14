@@ -73,10 +73,13 @@ use std::time::{Duration, Instant, SystemTime};
 
 use serde::{Deserialize, Serialize};
 
-use crate::rendering::instance_management::InstanceRaw;
-use crate::rendering::models::model::{self, Vertex};
+use crate::world3d::instance_management::InstanceRaw;
+use crate::world3d::models::model::{self, Vertex};
+
+/// Makes a shadow pipeline: device, label, layout, module, fragment entry
+/// point (none for depth only), depth bias.
+pub(crate) type ShadowPipeline = fn(&wgpu::Device, &str, &wgpu::PipelineLayout, &wgpu::ShaderModule, Option<&str>, wgpu::DepthBiasState) -> wgpu::RenderPipeline;
 use crate::core::texture::Texture;
-use crate::rendering::render_pipeline::shadow_casting::{create_shadow_pipeline, shadow_bias};
 
 pub const STANDARD: &str = "engine/standard";
 pub const ERROR: &str = "engine/error";
@@ -542,8 +545,10 @@ pub struct ShaderLibrary {
     /// Problems already said, so each is said once.
     reported: HashSet<String>,
     last_watch: Instant,
-    /// The shadow pipelines' depth bias (see render_pipeline::shadow_casting::shadow_bias) -
-    /// set by the Renderer for its GPU.
+    /// How a shader's shadow pipeline is made, and with what depth bias -
+    /// handed in by world3d (see World3D::shader_library). Without it, a
+    /// shader whose vertex() hook moves it casts its plain shape.
+    pub(crate) shadow_pipeline: Option<ShadowPipeline>,
     pub(crate) shadow_bias: wgpu::DepthBiasState,
 }
 
@@ -576,7 +581,8 @@ impl ShaderLibrary {
             built: HashMap::new(),
             reported: HashSet::new(),
             last_watch: Instant::now(),
-            shadow_bias: shadow_bias(true),
+            shadow_pipeline: None,
+            shadow_bias: wgpu::DepthBiasState::default(),
         }
     }
 
@@ -1384,7 +1390,7 @@ impl ShaderLibrary {
         // Its shadow - drawn by its own vertex code, so it moves with it. One
         // the GPU won't take casts its plain shape instead (said once).
         let _timed = crate::core::tooling::profile::named_scope(|| format!("shadow pipeline \"{name}\""));
-        let shadow = if shadow_missing {
+        let shadow = if let (true, Some(create_shadow_pipeline)) = (shadow_missing, self.shadow_pipeline) {
             match caught(&self.device, || create_shadow_pipeline(&self.device, name, &layout, &module, None, self.shadow_bias)) {
                 Ok(pipeline) => Some(pipeline),
                 Err(error) => {

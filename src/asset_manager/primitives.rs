@@ -10,7 +10,7 @@ use nalgebra::Vector3;
 use wgpu::util::DeviceExt;
 
 use crate::asset_manager::models::{MeshData, ModelGeometry, ModelSource};
-use crate::rendering::models::model::{self, Model, ModelVertex};
+use crate::world3d::models::model::{self, Model, ModelVertex};
 use crate::core::texture::Texture;
 use crate::scene_manager::node::properties::{ProfileRing, Transform3D};
 

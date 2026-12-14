@@ -9,7 +9,7 @@ use crate::core::app::App;
 use crate::asset_manager::models::ModelLoad;
 use crate::environment::sky::{prepare_sky, Sky};
 use crate::core::frame::FramePlan;
-use crate::rendering::models::model::Mesh;
+use crate::world3d::models::model::Mesh;
 use crate::visuals::render_sets::RenderSets;
 use crate::scene_manager::scene::Scene;
 
@@ -94,7 +94,7 @@ impl LoadList {
 pub(crate) fn start_loading(app: &App, name: &str, scene: Scene, settings: SettingsChange, uses: UsedAssets, frame: SceneFrame, list: LoadList) -> PendingSceneLoad {
     let device = app.gpu.device.clone();
     let queue = app.gpu.queue.clone();
-    let camera_bind_group_layout = app.renderer.camera_resources.bind_group_layout.clone();
+    let camera_bind_group_layout = app.frame.camera.bind_group_layout.clone();
     let image_layout = app.assets.images.layout().clone();
     let texture_layout = app.assets.textures.layout().clone();
     let config = app.gpu.config.clone();

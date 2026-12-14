@@ -11,10 +11,10 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 use crate::core::app::App;
 use crate::core::frame::{FramePlan, FrameStep};
-use crate::rendering::instance_management::InstanceRaw;
+use crate::world3d::instance_management::InstanceRaw;
 use crate::core::texture::Texture;
-use crate::rendering::render_pipeline::culling::{ArgList, ModelCull, CULL_FROM};
-use crate::rendering::render_pipeline::render_pass::{material_runs, run_mesh_material};
+use crate::world3d::render_pipeline::culling::{ArgList, ModelCull, CULL_FROM};
+use crate::world3d::render_pipeline::render_pass::{material_runs, run_mesh_material};
 use crate::core::shader_library::{Blend, Cull, PipelineKey, Placement};
 
 const INSTANCE_SIZE: u64 = std::mem::size_of::<InstanceRaw>() as u64;
@@ -30,7 +30,7 @@ struct BundleCount<'a> {
     buffers: u32,
 }
 
-/// Every scene pass's draws - `Renderer::draw_list`.
+/// Every scene pass's draws - `World3D::draw_list`.
 pub(crate) struct DrawList {
     made_from: MadeFrom,
     passes: HashMap<String, PassDraws>,
@@ -83,13 +83,13 @@ impl App {
         let made_from = MadeFrom {
             setup: self.frame.material_setup,
             models: self.drawn_models_key(),
-            camera: self.renderer.camera_resources.bind_group.clone(),
+            camera: self.frame.camera.bind_group.clone(),
             light: light.bind_group.clone(),
             // See-through meshes unshadowed, unless shadows fall on them
             // (Shadows::on_transparent).
             transparent_light: if self.environment.shadows().on_transparent { &light.bind_group } else { &light.no_shadows_bind_group }.clone(),
         };
-        if self.renderer.draw_list.as_ref().is_some_and(|list| list.made_from == made_from) {
+        if self.world3d.draw_list.as_ref().is_some_and(|list| list.made_from == made_from) {
             return;
         }
         let device = &self.gpu.device;
@@ -109,9 +109,9 @@ impl App {
         }
         for (model_ref, cull) in culls.iter_mut() {
             let Some(model) = self.assets.models.drawn.get(model_ref) else { continue };
-            cull.finish(&self.gpu.device, &self.gpu.queue, &self.renderer.culling, &model.instance_buffer, args.remove(model_ref).unwrap_or_default());
+            cull.finish(&self.gpu.device, &self.gpu.queue, &self.world3d.culling, &model.instance_buffer, args.remove(model_ref).unwrap_or_default());
         }
-        self.renderer.draw_list = Some(DrawList { made_from, passes, culls });
+        self.world3d.draw_list = Some(DrawList { made_from, passes, culls });
         self.frame.log.draw_lists += 1;
     }
 

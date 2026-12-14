@@ -62,7 +62,7 @@ impl App {
         // no pass after it needs. "opaque" always runs: it clears the frame
         // and draws the sky.
         let has_camera = self.scene_manager.cameras().is_some_and(|c| c.has_active_camera());
-        let list = self.renderer.draw_list.as_ref().filter(|_| has_camera);
+        let list = self.world3d.draw_list.as_ref().filter(|_| has_camera);
         let draws: Vec<bool> = plan.steps.iter().map(|step| matches!(step, FrameStep::Scene { pass } if list.is_some_and(|list| list.bundle(pass).is_some()))).collect();
         let last_depth_reader = plan.steps.iter().rposition(|step| matches!(step, FrameStep::Scene { pass } if pass != "opaque" && list.is_some_and(|list| list.reads_depth(pass))));
         // The debug views go over the world once it's all drawn - after its
@@ -101,7 +101,7 @@ impl App {
                         }
                         target = Some(view);
                     }
-                    None => missing.push(format!("target \"{name}\" doesn't exist (see Renderer::add_target)")),
+                    None => missing.push(format!("target \"{name}\" doesn't exist (see Frame::add_target)")),
                 },
                 FrameStep::EndTarget => target = None,
                 FrameStep::Lines { set } => {
@@ -164,7 +164,7 @@ impl App {
         render_pass.draw(0..3, 0..1);
     }
 
-    /// Clears one of the game's targets (see Renderer::add_target) to
+    /// Clears one of the game's targets (see Frame::add_target) to
     /// transparent, before this frame's steps draw into it.
     fn clear_target(&self, encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView) {
         let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {

@@ -17,10 +17,10 @@ use crate::physics::PhysicsWorld;
 use crate::core::tooling::egui_overlay::DebugUi;
 use crate::gizmos::Gizmos;
 use crate::core::graphics_backend::GraphicsBackend;
-use crate::rendering::instance_management::{InstanceRaw, MeshMaterials, PoseSlot, ShadowRun};
+use crate::world3d::instance_management::{InstanceRaw, MeshMaterials, PoseSlot, ShadowRun};
 use crate::common::hash::hash_floats;
-use crate::rendering::render_pipeline::shadow_casting::Held;
-use crate::rendering::renderer::Renderer;
+use crate::world3d::render_pipeline::shadow_casting::Held;
+use crate::world3d::World3D;
 use crate::core::gpu::Gpu;
 use crate::core::frame::Frame;
 use crate::core::frame::light::LightSlot;
@@ -68,7 +68,7 @@ pub struct Size {
     - frame: the frame plan, the images it draws into, frame times (see Frame).
     - environment: the sky, the ambient light, the sun's shadows (see
       Environment).
-    - renderer: the 3D world and how it's drawn.
+    - world3d: the 3D world and how it's drawn.
     - scene_manager: the scenes, and the one open now.
     - physics: the open scene's physics world, and the gravity and timestep
       every scene runs with (see PhysicsWorld).
@@ -96,7 +96,7 @@ pub struct App {
     pub frame: Frame,
     /// The sky, the ambient light, the sun's shadows - see environment.
     pub environment: Environment,
-    pub renderer: Renderer,
+    pub world3d: World3D,
     /// 2D shapes, node text and lines, the line and text sets - see visuals.
     pub visuals: Visuals,
     pub assets: AssetManager,
@@ -131,17 +131,18 @@ impl App {
         GraphicsBackend::available();
 
         let gpu = Gpu::new(&window, backend).await?;
-        let renderer = Renderer::new(&gpu);
-        let mut shaders = renderer.shader_library(&gpu);
-        let environment = Environment::new(&gpu, &renderer.camera_resources.bind_group_layout);
+        let camera = crate::core::frame::camera::CameraSlot::new(&gpu.device);
+        let world3d = World3D::new(&gpu, &camera.bind_group_layout);
+        let mut shaders = world3d.shader_library(&gpu, &camera.bind_group_layout);
+        let environment = Environment::new(&gpu, &camera.bind_group_layout);
         let light = LightSlot::new(&gpu.device, &environment.shadows.map);
-        let mut frame = Frame::new(&gpu, light);
+        let mut frame = Frame::new(&gpu, camera, light);
         let visuals = Visuals::new(&gpu);
         let mut gizmos = Gizmos::new();
-        gizmos.renderer = Some(crate::gizmos::renderer::GizmoRenderer::new(&gpu.device, gpu.config.format, &renderer.camera_resources.bind_group_layout));
-        gizmos.line_renderer = Some(crate::gizmos::lines::LineRenderer::new(&gpu.device, gpu.config.format, &frame.light.rendering_data.bind_group_layout, &renderer.camera_resources.bind_group_layout));
+        gizmos.renderer = Some(crate::gizmos::renderer::GizmoRenderer::new(&gpu.device, gpu.config.format, &frame.camera.bind_group_layout));
+        gizmos.line_renderer = Some(crate::gizmos::lines::LineRenderer::new(&gpu.device, gpu.config.format, &frame.light.rendering_data.bind_group_layout, &frame.camera.bind_group_layout));
         frame.hand_to_shaders(&mut shaders);
-        let particles = ParticleRenderer::new(&gpu.device, &gpu.queue, gpu.config.format, &renderer.camera_resources.bind_group_layout, &frame.depth.foam_depth_copy.view);
+        let particles = ParticleRenderer::new(&gpu.device, &gpu.queue, gpu.config.format, &frame.camera.bind_group_layout, &frame.depth.foam_depth_copy.view);
 
         Ui::add_shaders(&mut shaders);
         let ui = Ui::new(
@@ -160,7 +161,7 @@ impl App {
             shaders,
             frame,
             environment,
-            renderer,
+            world3d,
             visuals,
             assets,
             scene_manager: SceneManager::new(),
@@ -206,7 +207,6 @@ impl App {
         self.gpu.resize(width, height);
         self.frame.resize(&self.gpu);
         self.frame.hand_to_shaders(&mut self.shaders);
-        self.renderer.resize(&self.gpu);
         // The depth copy particles fade against was just rebuilt.
         self.particles.rebuild_depth_bind_group(&self.gpu.device, &self.frame.depth.foam_depth_copy.view);
         if let Some(cameras) = self.scene_manager.cameras_mut() {
@@ -337,7 +337,7 @@ impl App {
         let submitting = crate::core::tooling::profile::scope("submit");
         self.gpu.queue.submit(std::iter::once(encoder.finish()));
         drop(submitting);
-        self.renderer.instance_belt.recall();
+        self.world3d.instance_belt.recall();
         if marked {
             self.frame.gpu_timer.after_submit_marks();
         }
@@ -470,7 +470,7 @@ impl App {
             }
 
             if let Some(cameras) = self.scene_manager.cameras() {
-                self.renderer.camera_resources.update_buffer(&self.gpu.queue, cameras.active());
+                self.frame.camera.set(&self.gpu.queue, cameras.active().uniform());
             }
             let started = std::time::Instant::now();
             self.update_particles();
@@ -621,13 +621,13 @@ impl App {
     /// This frame's instance data into the models' buffers, ahead of
     /// everything that reads it.
     fn upload_instances(&mut self, encoder: &mut wgpu::CommandEncoder) {
-        let renderer = &mut self.renderer;
-        for (buffer, raws) in renderer.instance_uploads.drain(..) {
+        let world3d = &mut self.world3d;
+        for (buffer, raws) in world3d.instance_uploads.drain(..) {
             let bytes: &[u8] = bytemuck::cast_slice(&raws);
             let Some(size) = wgpu::BufferSize::new(bytes.len() as u64) else { continue };
-            renderer.instance_belt.write_buffer(encoder, &buffer, 0, size, &self.gpu.device).copy_from_slice(bytes);
+            world3d.instance_belt.write_buffer(encoder, &buffer, 0, size, &self.gpu.device).copy_from_slice(bytes);
         }
-        renderer.instance_belt.finish();
+        world3d.instance_belt.finish();
     }
 
     /// Every model's instance buffer from its nodes' poses - grouped by
@@ -653,7 +653,7 @@ impl App {
         let mut model_instances: FxHashMap<&str, Vec<Placed>> = FxHashMap::default();
         // Updated in place - every instance has its entry, so one left over
         // (its instance gone) makes there more entries than instances.
-        let mut poses = std::mem::take(&mut self.renderer.shadow_casting.poses);
+        let mut poses = std::mem::take(&mut self.world3d.shadow_casting.poses);
         // Whether a material's shader (an instance's, or one of its meshes')
         // moves vertices in the shadow pass - asked once a frame each, not
         // per instance.
@@ -661,9 +661,9 @@ impl App {
         let now = std::time::Instant::now();
         // Every drawn model's meshes' places on it, which an animation moves
         // while its nodes stay where they are.
-        let last_meshes = std::mem::take(&mut self.renderer.shadow_casting.meshes);
+        let last_meshes = std::mem::take(&mut self.world3d.shadow_casting.meshes);
         // A frame that wasn't drawn left its own.
-        self.renderer.instance_uploads.clear();
+        self.world3d.instance_uploads.clear();
         let hashing = crate::core::tooling::profile::scope("inst hash meshes");
         let meshes: HashMap<String, Held<u64>> = self.assets.models.drawn.iter()
             .filter(|(_, model)| model.instance_count > 0)
@@ -756,8 +756,8 @@ impl App {
         } else {
             poses.clear();
         }
-        self.renderer.shadow_casting.poses = poses;
-        self.renderer.shadow_casting.meshes = meshes;
+        self.world3d.shadow_casting.poses = poses;
+        self.world3d.shadow_casting.meshes = meshes;
 
         drop(gathering);
         let _grouping = crate::core::tooling::profile::scope("inst runs");
@@ -817,10 +817,10 @@ impl App {
             }
             let raws: Vec<InstanceRaw> = instances.iter().map(|placed| placed.raw).collect();
             if !raws.is_empty() {
-                self.renderer.instance_uploads.push((model.instance_buffer.clone(), raws));
+                self.world3d.instance_uploads.push((model.instance_buffer.clone(), raws));
             }
         }
-        self.renderer.shadow_casting.still_casters = still_casters;
+        self.world3d.shadow_casting.still_casters = still_casters;
     }
 
     /// The game's debug windows (see DebugUi): its toggle key, the mouse

@@ -10,7 +10,7 @@ use wgpu::util::DeviceExt;
 
 use crate::asset_manager::load_asset_binary;
 use crate::asset_manager::models::ModelGeometry;
-use crate::rendering::models::model::{self, Mesh, Model, ModelVertex};
+use crate::world3d::models::model::{self, Mesh, Model, ModelVertex};
 use crate::core::texture::Texture;
 use crate::scene_manager::node::properties::Transform3D;
 

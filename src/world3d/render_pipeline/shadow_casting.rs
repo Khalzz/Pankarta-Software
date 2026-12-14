@@ -7,8 +7,8 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use crate::core::texture::Texture;
-use crate::rendering::instance_management::InstanceRaw;
-use crate::rendering::models::model::{ModelVertex, Vertex};
+use crate::world3d::instance_management::InstanceRaw;
+use crate::world3d::models::model::{ModelVertex, Vertex};
 
 /// What models cast shadows with, and which of them held still.
 pub(crate) struct ShadowCasting {
@@ -34,7 +34,7 @@ impl ShadowCasting {
     pub(crate) fn new(device: &wgpu::Device, model_layout: &wgpu::PipelineLayout, bias: wgpu::DepthBiasState) -> Self {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("shadow_depth"),
-            source: wgpu::ShaderSource::Wgsl(crate::rendering::models::model::with_part_poses(include_str!("../../shaders/materials/shadow_depth.wgsl")).into()),
+            source: wgpu::ShaderSource::Wgsl(crate::world3d::models::model::with_part_poses(include_str!("../../shaders/materials/shadow_depth.wgsl")).into()),
         });
         Self {
             depth_pipeline: create_shadow_pipeline(device, "shadow_depth", model_layout, &module, None, bias),

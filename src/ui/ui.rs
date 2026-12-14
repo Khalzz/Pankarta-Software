@@ -346,7 +346,7 @@ impl Ui {
         })
     }
 
-    // Called from App::resize, after Renderer::resize has already rebuilt
+    // Called from App::resize, after Frame::resize has already rebuilt
     // BlurRender's textures at the new resolution - their view identities change
     // on every resize (BlurRender::resize fully recreates them), so the bind
     // group has to be rebuilt to point at them; screen_size has to be rewritten

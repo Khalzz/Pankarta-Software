@@ -24,6 +24,6 @@ impl App {
             occlusion_query_set: None,
             timestamp_writes: None,
         });
-        self.particles.draw(&mut render_pass, &self.renderer.camera_resources.bind_group);
+        self.particles.draw(&mut render_pass, &self.frame.camera.bind_group);
     }
 }

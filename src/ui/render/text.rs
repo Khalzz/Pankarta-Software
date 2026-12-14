@@ -6,7 +6,7 @@ use glyphon::{SwashCache, TextAtlas, TextRenderer};
 
 pub struct TextRendering {
     pub text_renderer: TextRenderer,
-    // A second, independent TextRenderer for always_on_top content (a modal,
+    // A second, independent TextRenderer for the on-top pass (a modal,
     // currently) - glyphon's TextRenderer::prepare() clears and rebuilds its
     // *entire* internal batch on every call (see its own source), so calling it
     // twice in one frame on the SAME renderer would wipe out the first batch

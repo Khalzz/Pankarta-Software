@@ -2,6 +2,7 @@
 //! buffers and text renderers, the blur bindings and the UI's scale.
 
 use std::collections::HashMap;
+
 use crate::app::Size;
 
 use glyphon::{Cache, SwashCache, TextAtlas, TextRenderer};
@@ -10,7 +11,7 @@ use wgpu::{util::DeviceExt, BindGroup, BindGroupLayout, BindGroupLayoutDescripto
 use crate::rendering::models::textures::Texture;
 use crate::rendering::render_pipeline::blur_renderer::BlurRender;
 use crate::rendering::vertex::ImageVertex;
-use crate::ui::ui_node::UiNode;
+use crate::ui::layer::UiLayer;
 use crate::ui::widgets::toast::Toasts;
 
 
@@ -42,8 +43,10 @@ pub struct ImageDraw {
 ///     - the UI's global settings: `scaling`, `scale`, `debug_bounds`, `toasts`
 
 pub struct Ui {
-    /// The engine's own UI, by key - a game's is in its scene's `UiLayer`s.
-    pub(crate) renderizable_elements: HashMap<String, UiNode>,
+    /// The engine's own layers (a dropdown's open list, toasts), by key -
+    /// drawn and clicked with the scene's, by z index (see `LIST_Z`,
+    /// `TOAST_Z`). A game's are in its scene's nodes.
+    pub(crate) layers: Vec<(String, UiLayer)>,
     pub ui_rendering: UiRendering,
     pub text: TextRendering,
     pub has_changed: bool,
@@ -54,7 +57,7 @@ pub struct Ui {
     blur_bind_group_layout: BindGroupLayout,
     pub(crate) blur_bind_group: BindGroup,
     // The same, sampling BlurRender::backdrop (the frame with the HUD already
-    // drawn) - what always_on_top nodes blur, so a modal's blurred backdrop
+    // drawn) - what the on-top pass blurs, so a modal's blurred backdrop
     // shows the HUD behind it instead of painting over it with the world.
     pub(crate) blur_bind_group_on_top: BindGroup,
     screen_size_buffer: Buffer,
@@ -69,14 +72,6 @@ pub struct Ui {
     // node's resolved rect, recursively, so layout bugs (like a hover hit-test not
     // lining up with what's visually drawn) can be seen directly.
     pub debug_bounds: bool,
-    // Engine UI keys drawn over every scene layer, in this order - a
-    // dropdown's open list. Like a modal, while one is
-    // up nothing under it takes input (see App::prepare_ui_content).
-    pub(crate) always_on_top: Vec<String>,
-    // Engine UI keys drawn over everything, always_on_top included - but
-    // they don't block input to the rest of the UI (a toast, see
-    // widgets::toast).
-    pub(crate) overlay: Vec<String>,
     /// The toasts showing now, and where they stack - see widgets::toast.
     pub toasts: Toasts,
     /// How the UI follows the window's size - see `UiScaling`.
@@ -114,6 +109,11 @@ impl Default for UiScaling {
 }
 
 impl Ui {
+    /// Where a dropdown's open list stacks: over every scene layer.
+    pub(crate) const LIST_Z: i32 = i32::MAX - 1;
+    /// Where toasts stack: over everything, a dropdown's list included.
+    pub(crate) const TOAST_Z: i32 = i32::MAX;
+
     /// The UI's own shaders: the toasts' icons and the dropdowns' chevron.
     pub(crate) fn add_shaders(shaders: &mut crate::rendering::shader_library::ShaderLibrary) {
         crate::ui::widgets::toast::add_icon_shaders(shaders);
@@ -142,9 +142,8 @@ impl Ui {
     /// `size`) - after a resize or a change of scale. Scene layers notice the
     /// new room on their own (see `UiLayer::lay_out`).
     pub(crate) fn relayout(&mut self) {
-        let (width, height) = self.size();
-        for node in self.renderizable_elements.values_mut() {
-            node.resolve(width, height);
+        for (_, layer) in &mut self.layers {
+            layer.relayout();
         }
         self.has_changed = true;
     }
@@ -290,7 +289,7 @@ impl Ui {
                 prepared: [None; 2],
             },
             ui_rendering,
-            renderizable_elements: HashMap::new(),
+            layers: Vec::new(),
             has_changed: true,
             blur_bind_group_layout,
             blur_bind_group,
@@ -310,8 +309,6 @@ impl Ui {
                 mapped_at_creation: false,
             }),
             debug_bounds: false,
-            always_on_top: Vec::new(),
-            overlay: Vec::new(),
             toasts: Toasts::default(),
             scaling: UiScaling::default(),
             scale: 1.0,
@@ -353,8 +350,8 @@ impl Ui {
     /// with the scene's (see `SceneManager::apply_open`).
     pub(crate) fn image_paths(&self) -> Vec<String> {
         let mut paths = Vec::new();
-        for node in self.renderizable_elements.values() {
-            node.collect_image_paths(&mut paths);
+        for (_, layer) in &self.layers {
+            layer.root.collect_image_paths(&mut paths);
         }
         paths
     }
@@ -397,16 +394,25 @@ impl Ui {
         queue.write_buffer(&self.image_index_buffer, 0, index_bytes);
     }
 
-    /// Adds a node to the engine's own UI under `id`.
-    pub(crate) fn add_to_ui(&mut self, id: String, element_to_add: UiNode) {
-        self.renderizable_elements.insert(id, element_to_add);
+    /// Adds one of the engine's own layers under `key`, replacing one
+    /// already there.
+    pub(crate) fn add_layer(&mut self, key: impl Into<String>, layer: UiLayer) {
+        let key = key.into();
+        self.remove_layer(&key);
+        self.layers.push((key, layer));
+        self.has_changed = true;
     }
 
-    /// A node of the engine's own UI by path - "loading_panel/label" is the
-    /// child "label" of the node added as "loading_panel".
-    pub(crate) fn get_ui_node<'a>(elements: &'a mut HashMap<String, UiNode>, path: &str) -> Option<&'a mut UiNode> {
-        let (root_key, rest) = path.split_once('/').unwrap_or((path, ""));
-        elements.get_mut(root_key)?.find_mut(rest)
+    pub(crate) fn remove_layer(&mut self, key: &str) {
+        let before = self.layers.len();
+        self.layers.retain(|(layer_key, _)| layer_key != key);
+        if self.layers.len() != before {
+            self.has_changed = true;
+        }
+    }
+
+    pub(crate) fn layer_mut(&mut self, key: &str) -> Option<&mut UiLayer> {
+        self.layers.iter_mut().find(|(layer_key, _)| layer_key == key).map(|(_, layer)| layer)
     }
 }
 

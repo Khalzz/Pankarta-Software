@@ -746,7 +746,7 @@ impl UiNode {
     // ── Rendering ──
 
     /// `hit_testable` is false for everything behind a modal (see
-    /// `Ui::always_on_top`/`App::prepare_ui_content`, the only caller that ever
+    /// `App::prepare_ui_content`, the only caller that ever
     /// passes false) - a node processed with it false still renders and lays out
     /// completely normally, it just can't be hovered/pressed/clicked, so a modal
     /// visually sitting on top of the rest of the UI also actually blocks input
@@ -835,7 +835,7 @@ impl UiNode {
             _ => effective_style,
         };
         self.is_clicked = mouse_over && input.mouse_left_button_just_pressed();
-        // Parents run before their children and always_on_top nodes last, so
+        // Parents run before their children and higher layers after lower ones, so
         // the last node to write here is the one drawn on top.
         if mouse_over && self.cursor.is_some() {
             ui.hover_cursor = self.cursor;

@@ -1,75 +1,32 @@
-//! The UI's part of each frame, run by `App::render`: the engine's own
-//! "add a camera" message, laying out and building every layer
-//! (`prepare_ui_content`), the mouse cursor, and running what was clicked.
+//! The UI's part of each frame, run by `App::render`: laying out and
+//! building every layer (`prepare_ui_content`), the mouse cursor, and
+//! running what was clicked.
 
 use glyphon::TextArea;
 
 use crate::app::App;
 use crate::ui::layer::UiLayer;
-use crate::ui::ui::Ui;
 use crate::scene_manager::node::Node;
 use crate::scene_manager::scene_access::{SceneAccess, SceneChanges};
 use crate::scene_manager::scene::Scene;
-use crate::common::color::Color;
 use crate::ui::ui_node::{ClickHandler, UiNode};
-use crate::ui::ui_transform::PositionValue;
 
 impl App {
-    // Reserved UI key for the message below - never something a scene should
-    // add/remove itself.
-    const NO_CAMERA_MESSAGE_KEY: &str = "__no_camera_message";
-
-    // Ensures/removes the "Add a camera to the scene" label to match the
-    // active scene's SceneCameras::has_active_camera() each frame -
-    // render_pass.rs's own render_opaque_pass already clears to black and
-    // skips every draw in that case (see its own comment); this is the other
-    // half, the actual visible text, via the ordinary UI pass, which runs
-    // unconditionally on top regardless of what the 3D passes did.
-    pub(crate) fn sync_no_camera_message(&mut self) {
-        // Suppressed while: a real camera exists; a scene is being opened;
-        // or no scene has opened yet at all.
-        if self.scene_manager.cameras().is_some_and(|c| c.has_active_camera()) || self.scene_manager.is_switching() || self.scene_manager.active_scene.is_none() {
-            if self.ui.renderizable_elements.remove(Self::NO_CAMERA_MESSAGE_KEY).is_some() {
-                self.ui.has_changed = true;
-            }
-            return;
-        }
-
-        if self.ui.renderizable_elements.contains_key(Self::NO_CAMERA_MESSAGE_KEY) {
-            return;
-        }
-
-        let (screen_width, screen_height) = self.ui.size();
-        let mut label = UiNode::label("Add a camera to the scene", Some(500.0), Some(40.0))
-            .set_position(PositionValue::Center(0.0), PositionValue::Center(0.0))
-            .set_text_color(Color::Rgb(255, 255, 255))
-            // set_position alone only centers the label's own box on screen -
-            // text inside it defaults to left-aligned (see ui_node.rs's
-            // effective_style.align.unwrap_or(Align::Left)), which reads as
-            // visibly off-center since the box (500px) is wider than the text.
-            .set_align(glyphon::cosmic_text::Align::Center);
-        label.resolve(screen_width, screen_height);
-        self.ui.add_to_ui(Self::NO_CAMERA_MESSAGE_KEY.to_owned(), label);
-        self.ui.has_changed = true;
-    }
-
     // Rebuilds UI vertex/index/text buffers from this frame's UI - every frame
     // while there's any: this pass is also where hover, press, clicks,
     // scrolling and style transitions are worked out, so it has to run for
     // them to respond. With none, only when something marked it changed (the
-    // last node removed, say) - then it's cleared once and skipped after.
+    // last layer removed, say) - then it's cleared once and skipped after.
     //
-    // What's drawn, bottom to top: the engine's own UI (the "add a camera"
-    // message), the active scene's `UiLayer`s by z index, the engine's
-    // always_on_top UI (a dropdown's open list), then its
-    // overlay (toasts). Something that blocks input - a layer with
-    // `blocks_input`, or any active always_on_top node - keeps hover and
-    // clicks from everything under it. Text is drawn after the boxes of its
-    // pass, so there are two passes: everything from the lowest blocking
-    // layer up goes in the second, so a modal's box covers the text under it.
+    // Every visible layer is drawn, the scene's and the engine's (a
+    // dropdown's list, toasts), bottom to top by z index (see `layer_order`).
+    // A layer that blocks input keeps hover and clicks from every layer under
+    // it. Text is drawn after the boxes of its pass, so there are two passes:
+    // the second starts at the lowest blocking layer or the first engine
+    // layer, so a modal's box covers the text under it.
     pub(crate) fn prepare_ui_content(&mut self) {
-        let has_layers = self.scene_manager.active_scene.as_ref().is_some_and(|scene| !scene_layer_order(scene).is_empty());
-        if !self.ui.has_changed && self.ui.renderizable_elements.is_empty() && !has_layers {
+        let scene_layers = self.scene_manager.active_scene.as_ref().is_some_and(|scene| !scene_layer_order(scene).is_empty());
+        if !self.ui.has_changed && self.ui.layers.is_empty() && !scene_layers {
             self.ui.ui_rendering.hover_cursor = None;
             return;
         }
@@ -81,23 +38,6 @@ impl App {
 
         self.ui.ui_rendering.clear();
 
-        // Taken out up front: this function's TextAreas borrow from inside
-        // the nodes for its whole remaining duration, so the map can't be
-        // borrowed again for them partway through. Put back once text_areas
-        // has been consumed.
-        let mut on_top_nodes: Vec<(String, UiNode)> = Vec::new();
-        for key in &self.ui.always_on_top {
-            if let Some(node) = self.ui.renderizable_elements.remove(key) {
-                on_top_nodes.push((key.clone(), node));
-            }
-        }
-        let mut overlay_nodes: Vec<(String, UiNode)> = Vec::new();
-        for key in &self.ui.overlay {
-            if let Some(node) = self.ui.renderizable_elements.remove(key) {
-                overlay_nodes.push((key.clone(), node));
-            }
-        }
-
         // UI units -> real backing pixels: the display's own (see
         // Window::pixel_size's own doc comment) times the UI's scale (see
         // UiScaling) - node_content_preparation needs this to place glyphon
@@ -107,34 +47,29 @@ impl App {
         let dpi_scale = self.window.pixel_size.width as f32 / ui_size.width as f32;
         let (room_width, room_height) = self.ui.size();
 
-        // The scene's layers, bottom to top (the same order as
-        // scene_layer_order), each laid out in the window's room - again
-        // whenever that changes.
-        let mut layers: Vec<(String, &mut UiLayer)> = match self.scene_manager.active_scene.as_mut() {
-            Some(scene) => scene.content.nodes.iter_mut()
-                .filter_map(|node| {
-                    let id = node.id.clone();
-                    node.get_property_mut::<UiLayer>().filter(|layer| layer.visible).map(|layer| (id, layer))
-                })
-                .collect(),
-            None => Vec::new(),
-        };
-        layers.sort_by(|(a_id, a), (b_id, b)| a.z_index.cmp(&b.z_index).then_with(|| a_id.cmp(b_id)));
+        // Every visible layer, bottom to top (as `layer_order`), each laid out
+        // in the window's room - again whenever that changes.
+        let scene_nodes = self.scene_manager.active_scene.as_mut().map(|scene| scene.content.nodes.iter_mut());
+        let mut layers: Vec<(LayerKey, &mut UiLayer)> = scene_nodes.into_iter().flatten()
+            .filter_map(|node| {
+                let id = node.id.clone();
+                node.get_property_mut::<UiLayer>().map(|layer| (LayerKey::Scene(id), layer))
+            })
+            .chain(self.ui.layers.iter_mut().map(|(key, layer)| (LayerKey::Engine(key.clone()), layer)))
+            .filter(|(_, layer)| layer.visible)
+            .collect();
+        layers.sort_by(|(a_key, a), (b_key, b)| (a.z_index, a_key).cmp(&(b.z_index, b_key)));
         for (_, layer) in &mut layers {
             layer.lay_out(room_width, room_height);
         }
 
-        // Each thing drawn has an index, bottom to top: the engine's own UI,
-        // then the layers, then always_on_top, then the overlay.
-        let layers_start = self.ui.renderizable_elements.len();
-        let on_top_start = layers_start + layers.len();
-        // The topmost thing that blocks input - nothing under it takes any.
-        let topmost_blocking = on_top_nodes.iter().rposition(|(_, node)| node.is_active).map(|index| on_top_start + index)
-            .or_else(|| layers.iter().rposition(|(_, layer)| layer.blocks_input).map(|index| layers_start + index));
+        // The topmost layer that blocks input - nothing under it takes any.
+        let topmost_blocking = layers.iter().rposition(|(_, layer)| layer.blocks_input);
         let hit_testable = |index: usize| topmost_blocking.map_or(true, |topmost| index >= topmost);
-        // Where the second pass starts - the lowest blocking layer, or the
-        // engine's always_on_top UI.
-        let second_pass_start = layers.iter().position(|(_, layer)| layer.blocks_input).map_or(on_top_start, |index| layers_start + index);
+        // Where the second pass starts.
+        let second_pass_start = layers.iter()
+            .position(|(key, layer)| layer.blocks_input || matches!(key, LayerKey::Engine(_)))
+            .unwrap_or(layers.len());
 
         // The engine's one font system, held for the whole pass (and handed
         // down) - text shaped in here can't take it again.
@@ -172,17 +107,8 @@ impl App {
             };
         }
 
-        for (_key, ui_node) in &mut self.ui.renderizable_elements {
-            prepare_node!(ui_node);
-        }
-        for (_id, layer) in &mut layers {
+        for (_, layer) in &mut layers {
             prepare_node!(layer.root);
-        }
-        for (_key, ui_node) in &mut on_top_nodes {
-            prepare_node!(ui_node);
-        }
-        for (_key, ui_node) in &mut overlay_nodes {
-            prepare_node!(ui_node);
         }
         if !first_pass_closed {
             self.ui.ui_rendering.main_index_count = self.ui.ui_rendering.num_indices;
@@ -224,15 +150,7 @@ impl App {
         drop(preparing_text);
         drop(fonts);
 
-        // Puts the engine's always_on_top and overlay nodes back now that
-        // text_areas (the last thing that held any borrow into them) is
-        // fully consumed - see where they were taken out, above.
-        for (key, node) in on_top_nodes {
-            self.ui.renderizable_elements.insert(key, node);
-        }
-        for (key, node) in overlay_nodes {
-            self.ui.renderizable_elements.insert(key, node);
-        }
+        drop(layers);
 
         // An image that turned up while the scene runs loads now. Not while
         // a scene loads - its images are on the loading thread.
@@ -287,51 +205,39 @@ impl App {
         }
 
         // Everything clicked, in the order it's drawn (see prepare_ui_content).
-        enum Clicked {
-            Engine(String),
-            Layer { node: String, path: String },
-        }
-        let mut clicked: Vec<Clicked> = Vec::new();
+        let mut clicked: Vec<(LayerKey, String)> = Vec::new();
         let mut paths = Vec::new();
-        let ui = &self.ui;
-        let layered = |key: &String| ui.always_on_top.contains(key) || ui.overlay.contains(key);
-        for (key, node) in ui.renderizable_elements.iter().filter(|(key, _)| !layered(key)) {
-            node.clicked_paths(key, &mut paths);
-            clicked.extend(paths.drain(..).map(Clicked::Engine));
-        }
-        if let Some(scene) = self.scene_manager.active_scene.as_ref() {
-            for id in scene_layer_order(scene) {
-                if let Some(layer) = scene.content.nodes.get(&id).and_then(|node| node.get_property::<UiLayer>()) {
-                    layer.root.clicked_paths("", &mut paths);
-                    clicked.extend(paths.drain(..).map(|path| Clicked::Layer { node: id.clone(), path }));
-                }
-            }
-        }
-        for key in ui.always_on_top.iter().chain(&ui.overlay) {
-            if let Some(node) = ui.renderizable_elements.get(key) {
-                node.clicked_paths(key, &mut paths);
-                clicked.extend(paths.drain(..).map(Clicked::Engine));
+        for key in self.layer_order() {
+            let layer = match &key {
+                LayerKey::Scene(id) => self.scene_manager.active_scene.as_ref()
+                    .and_then(|scene| scene.content.nodes.get(id))
+                    .and_then(|node| node.get_property::<UiLayer>()),
+                LayerKey::Engine(key) => self.ui.layers.iter().find(|(layer_key, _)| layer_key == key).map(|(_, layer)| layer),
+            };
+            if let Some(layer) = layer {
+                layer.root.clicked_paths("", &mut paths);
+                clicked.extend(paths.drain(..).map(|path| (key.clone(), path)));
             }
         }
 
         match clicked.pop() {
-            Some(Clicked::Engine(path)) => {
-                if let Some(handler) = Ui::get_ui_node(&mut self.ui.renderizable_elements, &path).and_then(|node| node.take_click_handler()) {
-                    // A game's handler has no node to be given in the
-                    // engine's own UI - only the engine's own run there.
-                    let handler = match handler {
-                        ClickHandler::Engine(mut on_click) => {
-                            on_click(self);
-                            ClickHandler::Engine(on_click)
-                        }
-                        game => game,
-                    };
-                    if let Some(node) = Ui::get_ui_node(&mut self.ui.renderizable_elements, &path) {
-                        node.restore_click_handler(handler);
+            Some((LayerKey::Engine(key), path)) => {
+                let Some(handler) = self.ui.layer_mut(&key).and_then(|layer| layer.get_mut(&path)).and_then(|node| node.take_click_handler()) else { return };
+                // A game's handler has no node to be given in the
+                // engine's own UI - only the engine's own run there.
+                let handler = match handler {
+                    ClickHandler::Engine(mut on_click) => {
+                        on_click(self);
+                        ClickHandler::Engine(on_click)
                     }
+                    game => game,
+                };
+                // Unless the click took the layer away (a dropdown's list closing).
+                if let Some(node) = self.ui.layer_mut(&key).and_then(|layer| layer.get_mut(&path)) {
+                    node.restore_click_handler(handler);
                 }
             }
-            Some(Clicked::Layer { node, path }) => {
+            Some((LayerKey::Scene(node), path)) => {
                 self.with_layer_node(&node, |node, scene, app| {
                     let Some(handler) = layer_node(node, &path).and_then(|ui_node| ui_node.take_click_handler()) else { return };
                     let handler = match handler {
@@ -374,6 +280,20 @@ impl App {
         }
     }
 
+    /// Every visible layer, the scene's and the engine's, bottom to top: by
+    /// z index, then by key - the order they're drawn and clicked in.
+    fn layer_order(&self) -> Vec<LayerKey> {
+        let scene_layers = self.scene_manager.active_scene.iter().flat_map(|scene| scene.content.nodes.iter())
+            .filter_map(|node| node.get_property::<UiLayer>().map(|layer| (layer, LayerKey::Scene(node.id.clone()))));
+        let engine_layers = self.ui.layers.iter().map(|(key, layer)| (layer, LayerKey::Engine(key.clone())));
+        let mut layers: Vec<(i32, LayerKey)> = scene_layers.chain(engine_layers)
+            .filter(|(layer, _)| layer.visible)
+            .map(|(layer, key)| (layer.z_index, key))
+            .collect();
+        layers.sort();
+        layers.into_iter().map(|(_, key)| key).collect()
+    }
+
     /// Runs `run` with the active scene's node `id` - taken out of the scene
     /// while it runs, like a behavior's node (see `SceneAccess`) - then does
     /// what it spawned and despawned.
@@ -387,6 +307,14 @@ impl App {
         scene.apply_changes(self, changes);
         self.scene_manager.active_scene = Some(scene);
     }
+}
+
+/// A layer: on a scene's node (its id), or one of the engine's own (its key).
+/// Scene layers sort before engine ones at the same z index.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum LayerKey {
+    Scene(String),
+    Engine(String),
 }
 
 /// The ids of the scene's visible `UiLayer` nodes, bottom to top: by z

@@ -21,9 +21,9 @@ pub enum UiPass {
 impl App {
     // Physics debug lines and UI/text share this pass since they're both drawn on top,
     // without a depth buffer, gated on there being UI geometry to draw at all.
-    // `which` splits the main layer from the always-on-top one (see UiPass).
+    // `which` splits the main layer from the on-top pass (see UiPass).
     // `frame` is the texture behind `view`, when it's the screen: with an
-    // always-on-top layer to draw (a modal), what's been drawn so far - world
+    // on-top pass to draw (a modal), what's been drawn so far - world
     // and HUD - is copied and blurred first, so that layer's blur shows the
     // HUD behind it instead of painting the bare world over it.
     pub(crate) fn render_ui_pass(&mut self, encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView, which: UiPass, frame: Option<&wgpu::Texture>) {
@@ -76,7 +76,7 @@ impl App {
             line_renderer.draw(device, queue, &mut render_pass, &light.rendering_data.bind_group, &camera_resources.bind_group, &[lines, physics]);
         }
 
-        // Main-pass quads, then main-pass text, THEN always_on_top's quads and
+        // Main-pass quads, then main-pass text, THEN the on-top pass's quads and
         // text (see UiRendering::main_index_count / TextRendering::
         // text_renderer_on_top's own doc comments) - text is a wholly separate
         // draw pass from these quads (glyphon, not the Ui shaders below), so
@@ -92,7 +92,7 @@ impl App {
         }
 
         // One draw call per distinct image - see Ui::build_image_draws. Not
-        // itself split into a main/on-top pair (nothing always_on_top uses
+        // itself split into a main/on-top pair (nothing on top uses
         // Image content today), so it renders as one batch here, same relative
         // position (after the main pass's quads, before the on-top pass) it
         // always has.

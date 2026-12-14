@@ -25,6 +25,8 @@ use crate::scene_manager::node::properties::Material;
 use crate::common::color::Color;
 use crate::ui::fill::Fill;
 use crate::ui::text_style::TextStyle;
+use crate::ui::layer::UiLayer;
+use crate::ui::ui::Ui;
 use crate::ui::ui_node::{UiNode, UiNodeContent};
 use crate::ui::ui_transform::{Anchor, Orientation, Padding, PositionValue, Rect, SizeValue};
 use crate::ui::widgets::button::{button, ButtonStyle};
@@ -238,30 +240,23 @@ fn open_list(app: &mut App, key: &str, options: &Rc<Vec<String>>, selected: &Rc<
     };
 
     // Under the box - over it when there's no room left below.
-    let (screen_width, screen_height) = app.ui.size();
+    let (_, screen_height) = app.ui.size();
     let y = if bottom + LIST_GAP + height <= screen_height { bottom + LIST_GAP } else { (top - LIST_GAP - height).max(0.0) };
     let list = list.set_position(PositionValue::Start(left), PositionValue::Start(y));
 
     let close_key = key.to_owned();
-    let mut catcher = UiNode::container()
+    let catcher = UiNode::container()
         .set_size(SizeValue::Percent(100.0), SizeValue::Percent(100.0))
         .set_position(PositionValue::Start(0.0), PositionValue::Start(0.0))
         .on_click_engine(move |app| close_list(app, &close_key))
         .set_child("list", list);
-    catcher.resolve(screen_width, screen_height);
-    app.ui.add_to_ui(key.to_owned(), catcher);
-    // Over everything, modals included - and like a modal, nothing under it
-    // can be hovered or clicked while it's open (see App::prepare_ui_content).
-    if !app.ui.always_on_top.iter().any(|top_key| top_key == key) {
-        app.ui.always_on_top.push(key.to_owned());
-    }
-    app.ui.has_changed = true;
+    // Over every scene layer, modals included - and like a modal, nothing
+    // under it can be hovered or clicked while it's open.
+    app.ui.add_layer(key, UiLayer::new(catcher).z_index(Ui::LIST_Z).blocks_input(true));
 }
 
 fn close_list(app: &mut App, key: &str) {
-    app.ui.renderizable_elements.remove(key);
-    app.ui.always_on_top.retain(|top_key| top_key != key);
-    app.ui.has_changed = true;
+    app.ui.remove_layer(key);
 }
 
 /// What a dropdown holds - kept on its `UiNode` (see

@@ -22,7 +22,7 @@ pub struct UiRendering {
     pub uploaded_indices: Vec<u16>,
     pub num_vertices: u16,
     pub num_indices: u32,
-    // Where always_on_top nodes' quads start within indices/vertices (everything
+    // Where on-top pass's quads start within indices/vertices (everything
     // before this index is the main pass, everything from here on is the
     // on-top pass) - see App::prepare_ui_content (the only writer) and
     // App::render_ui_pass (the only reader, which draws the two ranges as
@@ -47,7 +47,7 @@ pub struct UiRendering {
     /// Whether a node drawn so far this frame has `background_blur` - set by
     /// the nodes, and moved into `main_uses_blur` at the main/on-top
     /// boundary (see App::prepare_ui_content), so after it, it's only the
-    /// always-on-top layer's. The blur only runs when something uses it.
+    /// on-top pass's. The blur only runs when something uses it.
     pub uses_blur: bool,
     /// Whether the main layer has a blurred node.
     pub main_uses_blur: bool,

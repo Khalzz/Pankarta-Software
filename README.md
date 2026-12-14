@@ -269,7 +269,7 @@ if let Some(transform) = node.get_property_mut::<Transform3D>() {
 | `Model` | A 3D object made of named parts: from a file (`Model::file("models/ship.glb")`), from meshes, or both |
 | `RigidBodyBuilder` | Rapier's rigid body, as a property: `RigidBodyBuilder::dynamic()`, `fixed()`, `kinematic_position_based()` (follows its node) |
 | `Colliders` | Its colliders: `Colliders::new().add(ColliderBuilder::..)`, shapes from a model's meshes with `Collider::from_model`, trigger zones with `.sensor(true)` and `.detects([..])`. Without a body: static, or following the node if all are sensors |
-| `CameraLens` | Makes the node a camera (field of view, near plane). A scene without one gets a default camera. |
+| `CameraLens` | Makes the node a camera (field of view, near plane). Nothing in the world is drawn without a camera: a scene that starts without one gets `default_camera` at the origin, and if every camera is despawned the world isn't drawn (the screen shows the environment's clear color, and the UI still draws) until a new one spawns. |
 | `LookAt` | Turns the node to face another node every frame |
 | `Light` | The sun: `Light::directional(color)`, shining along the node's -Z (its forward) |
 | `Shape2D` | A rectangle, square or circle on a 2D node |

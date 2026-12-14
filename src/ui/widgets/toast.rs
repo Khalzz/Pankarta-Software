@@ -14,6 +14,7 @@
 //! `max_visible`).
 
 use crate::app::App;
+use crate::ui::layer::UiLayer;
 use crate::ui::ui::Ui;
 use crate::common::color::Color;
 use crate::ui::fill::Fill;
@@ -285,9 +286,7 @@ pub fn show_toast(app: &mut App, message: &str, style: &ToastStyle) {
     if let Some(icon) = icon {
         toast = toast.set_child("icon", icon);
     }
-    let mut toast = toast.set_child("text", label);
-    let (screen_width, screen_height) = app.ui.size();
-    toast.resolve(screen_width, screen_height);
+    let toast = toast.set_child("text", label);
 
     let toasts = &mut app.ui.toasts;
     let key = format!("__toast{}", toasts.next_id);
@@ -301,9 +300,8 @@ pub fn show_toast(app: &mut App, message: &str, style: &ToastStyle) {
         duration_ms: style.duration_ms,
         age_ms: 0.0,
     });
-    app.ui.add_to_ui(key.clone(), toast);
-    app.ui.overlay.push(key);
-    app.ui.has_changed = true;
+    // Over everything - but it doesn't keep input from the UI under it.
+    app.ui.add_layer(key, UiLayer::new(toast).z_index(Ui::TOAST_Z));
 }
 
 /// Grows, holds, shrinks, places and removes the toasts - every frame, by
@@ -327,8 +325,7 @@ pub(crate) fn update_toasts(ui: &mut Ui, delta_seconds: f32, screen_height: f32)
         !done
     });
     for key in finished {
-        ui.renderizable_elements.remove(&key);
-        ui.overlay.retain(|overlay_key| *overlay_key != key);
+        ui.remove_layer(&key);
     }
 
     let Toasts { margin, gap, max_visible, active, .. } = &mut ui.toasts;
@@ -356,12 +353,13 @@ pub(crate) fn update_toasts(ui: &mut Ui, delta_seconds: f32, screen_height: f32)
         toast.y = Some(y);
     }
 
+    let layers = &mut ui.layers;
     active.retain(|toast| {
         // Gone with the rest of the UI (a scene change).
-        let Some(node) = ui.renderizable_elements.get_mut(&toast.key) else { return false };
+        let Some((_, layer)) = layers.iter_mut().find(|(key, _)| *key == toast.key) else { return false };
         // Never 0 - a container 0 wide sizes itself to its children.
-        node.transform.width = (toast.full_width * toast.shown()).max(1.0);
-        node.move_to(*margin, toast.y.unwrap_or_default());
+        layer.root.set_width((toast.full_width * toast.shown()).max(1.0));
+        layer.root.move_to(*margin, toast.y.unwrap_or_default());
         true
     });
     ui.has_changed = true;

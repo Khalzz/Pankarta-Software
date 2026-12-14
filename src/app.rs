@@ -352,7 +352,6 @@ impl App {
     }
 
     pub(crate) fn render(&mut self) -> Result<(), wgpu::SurfaceError> {
-        self.sync_no_camera_message();
         let ui_height = self.ui.size().1;
         crate::ui::widgets::toast::update_toasts(&mut self.ui, self.time.unscaled_delta_time, ui_height);
         let started = std::time::Instant::now();

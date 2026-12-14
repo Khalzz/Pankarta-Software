@@ -132,7 +132,7 @@ pub struct BlurRender {
     /// The world drawn this frame - what the frame plan's Fullscreen step
     /// copies onto the screen (its "scene" input, see shader_library).
     pub scene_color: Texture,
-    /// The frame as it is right before the always-on-top UI (a modal) -
+    /// The frame as it is right before the on-top UI (a modal) -
     /// world and HUD both - so that layer's blur shows the HUD behind it
     /// instead of only the world. See `blur_backdrop`.
     pub backdrop: Texture,
@@ -345,7 +345,7 @@ impl BlurRender {
     }
 
     /// Copies `frame` (what's been drawn so far - the screen) into `backdrop`
-    /// and rebuilds the blur levels from it, for the always-on-top UI to
+    /// and rebuilds the blur levels from it, for the on-top UI to
     /// blur. False (nothing done) when `frame` can't be copied from or isn't
     /// the same size and format.
     pub fn blur_backdrop(&self, encoder: &mut wgpu::CommandEncoder, frame: &wgpu::Texture) -> bool {

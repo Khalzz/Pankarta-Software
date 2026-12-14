@@ -123,9 +123,7 @@ impl SceneManager {
         let loaded = load.ready.take().unwrap_or_else(LoadedAssets::nothing);
 
         app.scene_manager.active_scene = None;
-        app.ui.renderizable_elements.clear();
-        app.ui.always_on_top.clear();
-        app.ui.overlay.clear();
+        app.ui.layers.clear();
         app.ui.has_changed = true;
         app.physics.stop();
         app.origin.reset();

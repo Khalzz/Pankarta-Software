@@ -158,10 +158,6 @@ impl App {
         // No real camera to render from (see SceneCameras::has_active_camera)
         // - skip every model/skybox draw below, but still clear to the
         // environment's clear color rather than hardcoding black.
-        // App::sync_no_camera_message puts the actual "Add a camera to the
-        // scene" text up via the separate UI pass, which still runs normally
-        // on top of whatever this clears to (and suppresses itself while a
-        // scene loads - see its own comment).
         let has_camera = self.scene_manager.cameras().is_some_and(|c| c.has_active_camera());
         let clear_color = self.current_environment().clear_color;
         let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {

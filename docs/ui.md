@@ -52,3 +52,18 @@ directly. `UiNode::take_changes` gathers and clears every flag in a tree.
 The layer update will use this to lay out and rebuild a layer only when
 something in it changed. Until then, the flags are kept but nothing reads them
 outside the tests.
+
+## The engine's own layers
+
+The engine's own UI is made of ordinary `UiLayer`s that `app.ui` keeps itself:
+
+- **A dropdown's open list** is a layer at `Ui::LIST_Z` that blocks input, so
+  nothing under it can be clicked while it's open.
+- **Each toast** is a layer at `Ui::TOAST_Z`, above everything, and it doesn't
+  block input.
+
+They're drawn and clicked together with the scene's layers, ordered by z index.
+At the same z index, a scene layer goes under an engine one. The second text
+pass (`UiPass::OnTop`) starts at the lowest layer that blocks input, or at the
+first engine layer, whichever comes first. A scene switch removes them along
+with the scene's.

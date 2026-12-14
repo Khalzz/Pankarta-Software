@@ -1,6 +1,6 @@
 // The template every Lines shader is built from (see engine::rendering::
 // shader_library): thick lines - one instance per segment, widened to a fixed
-// width in pixels on screen (see engine::rendering::thick_lines). Each
+// width in pixels on screen (see engine::visuals::thick_lines). Each
 // instance draws 6 vertices: a quad from `start` to `end`, `width` pixels
 // across. The `fragment` hook, pasted where the HOOKS line is, gets each
 // pixel's color. Group 0 is the material's own, 1 the camera, 2 the lines'
@@ -41,7 +41,7 @@ struct LineInstance {
     @location(4) color: vec4<f32>,
     @location(5) width: f32,
     // What's at `start` (x) and `end` (y): a CAP_ where the line stops, a
-    // JOIN_ where it turns a corner (see engine::rendering::thick_lines).
+    // JOIN_ where it turns a corner (see engine::visuals::thick_lines).
     @location(6) ends: vec2<u32>,
 };
 

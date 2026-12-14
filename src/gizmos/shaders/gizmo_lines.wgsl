@@ -1,4 +1,4 @@
-// The gizmos' lines (see rendering::gizmos) - one instance per segment,
+// The gizmos' lines (see gizmos) - one instance per segment,
 // widened on screen to `width` pixels, with a color at each end and
 // optionally dashed. Drawn three ways (see gizmos/renderer.rs): where the
 // world doesn't hide them (fs_main, depth-tested), faint where it does

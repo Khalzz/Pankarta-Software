@@ -105,7 +105,7 @@ impl Material {
             self.shader = crate::core::shader_library::COLORED.to_owned();
         }
         let [r, g, b, a] = color.to_rgba_f32();
-        let linear = crate::rendering::sdf_text::srgb_to_linear;
+        let linear = crate::visuals::sdf_text::srgb_to_linear;
         self.param("color", [linear(r), linear(g), linear(b), a])
     }
 

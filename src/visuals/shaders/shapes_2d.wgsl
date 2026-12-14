@@ -1,4 +1,4 @@
-// 2D nodes' shapes (see rendering::shapes_2d) - one instance per shape, a
+// 2D nodes' shapes (see visuals::shapes_2d) - one instance per shape, a
 // quad turned on screen, its edge worked out per pixel from the shape's
 // distance field and smoothed over one pixel.
 

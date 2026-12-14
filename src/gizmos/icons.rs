@@ -1,7 +1,7 @@
 //! The gizmos' icons - `Icon`, and `IconLibrary` (`app.gizmos.icons`).
 //!
 //! Every icon is an SVG: the engine's own (`Icon::Fire`, `Icon::Mass`...,
-//! built into the engine from rendering/gizmos/icons/), or one the game
+//! built into the engine from gizmos/icons/), or one the game
 //! loads by name (`app.gizmos.icons.load("wing", "icons/wing.svg")`, then
 //! `Icon::named("wing")`). Each is drawn the first time it's used: into
 //! REF_SIZE x REF_SIZE pixels, turned into a distance field (see
@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 use resvg::{tiny_skia, usvg};
 
-use crate::rendering::sdf_text::signed_distance_field;
+use crate::visuals::sdf_text::signed_distance_field;
 
 /// The size an icon is drawn at before it's turned into a field (px).
 pub(crate) const REF_SIZE: u32 = 64;

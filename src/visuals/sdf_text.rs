@@ -26,7 +26,7 @@ use glyphon::cosmic_text::{fontdb, Buffer, CacheKey, CacheKeyFlags, FontSystem, 
 use nalgebra::Vector3;
 use wgpu::util::DeviceExt;
 
-use crate::rendering::thick_lines::MAX_MASK_EDGES;
+use crate::visuals::thick_lines::MAX_MASK_EDGES;
 use crate::scene_manager::node::properties::Material;
 use crate::common::fonts::Font;
 

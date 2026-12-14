@@ -33,7 +33,7 @@ use std::sync::Arc;
 
 use nalgebra::{Isometry3, Point3, UnitQuaternion, Vector3};
 
-use crate::rendering::gizmos::icons::{Icon, IconLibrary};
+use crate::gizmos::icons::{Icon, IconLibrary};
 use crate::scene_manager::node::properties::Transform3D;
 use crate::common::color::Color;
 

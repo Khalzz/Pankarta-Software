@@ -8,7 +8,7 @@
 
 use wgpu::util::DeviceExt;
 
-use crate::rendering::sdf_text::srgb_to_linear;
+use crate::visuals::sdf_text::srgb_to_linear;
 
 /// One shape, in pixels - see shapes_2d.wgsl's Instance.
 #[repr(C)]
@@ -55,7 +55,7 @@ impl Shapes2D {
     pub(crate) fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Shapes 2D shader"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("../shaders/2d/shapes_2d.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/shapes_2d.wgsl").into()),
         });
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Shapes 2D screen layout"),
@@ -164,7 +164,7 @@ impl Shapes2D {
     }
 
     /// Draws `range` of this frame's shapes - a run of them in the order of
-    /// the nodes' visuals (see rendering::node_visuals).
+    /// the nodes' visuals (see visuals::node_visuals).
     pub(crate) fn draw_range(&self, render_pass: &mut wgpu::RenderPass<'_>, range: std::ops::Range<u32>) {
         if self.count == 0 {
             return;

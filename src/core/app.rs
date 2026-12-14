@@ -14,8 +14,8 @@ use crate::input::input::Input;
 use crate::particles::Emitter;
 use crate::particles::renderer::{EmitterSource, ParticleFrameInfo, ParticleRenderer};
 use crate::physics::PhysicsWorld;
-use crate::rendering::egui_overlay::DebugUi;
-use crate::rendering::gizmos::Gizmos;
+use crate::core::tooling::egui_overlay::DebugUi;
+use crate::gizmos::Gizmos;
 use crate::core::graphics_backend::GraphicsBackend;
 use crate::rendering::enviroment::environment::PreparedEnvironment;
 use crate::rendering::instance_management::{InstanceRaw, MeshMaterials, PoseSlot, ShadowRun};
@@ -335,10 +335,10 @@ impl App {
     }
 
     /// Registers a line set for the frame plan's `Lines` steps - see
-    /// engine::rendering::render_sets. `screen_space`: in screen pixels, not
+    /// engine::visuals::render_sets. `screen_space`: in screen pixels, not
     /// the world.
     pub fn add_line_set(&mut self, name: &str, screen_space: bool) {
-        let mut lines = crate::rendering::thick_lines::ThickLines::new(&self.renderer.device, self.renderer.shaders.overlay_layout(crate::core::shader_library::Overlay::Lines));
+        let mut lines = crate::visuals::thick_lines::ThickLines::new(&self.renderer.device, self.renderer.shaders.overlay_layout(crate::core::shader_library::Overlay::Lines));
         lines.screen_space = screen_space;
         self.renderer.render_sets.insert_lines(name, lines);
     }
@@ -346,7 +346,7 @@ impl App {
     /// Registers an SDF text set for the frame plan's `Text` steps (see
     /// `add_line_set`).
     pub fn add_text_set(&mut self, name: &str, screen_space: bool) {
-        let mut text = crate::rendering::sdf_text::SdfText::new(&self.renderer.device, self.renderer.config.format, self.renderer.shaders.overlay_layout(crate::core::shader_library::Overlay::Text));
+        let mut text = crate::visuals::sdf_text::SdfText::new(&self.renderer.device, self.renderer.config.format, self.renderer.shaders.overlay_layout(crate::core::shader_library::Overlay::Text));
         text.screen_space = screen_space;
         self.renderer.render_sets.insert_text(name, text);
     }
@@ -631,7 +631,7 @@ impl App {
     }
 
     fn run_physics(&mut self, scene: &mut Scene) {
-        let steps = self.physics.steps_due(self.time.delta_time, self.renderer.debug.physics);
+        let steps = self.physics.steps_due(self.time.delta_time);
         for _ in 0..steps {
             self.input.begin_fixed_step();
             let mut changes = SceneChanges::default();

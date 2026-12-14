@@ -2,7 +2,7 @@
 //! `Lines`: the game (`app.renderer.lines`, drawn this frame), a physics
 //! behavior (its `debug_draw`, for the physics debug view), the engine's own
 //! views. For thick or styled lines (a laser, a HUD) see the line sets
-//! (rendering::render_sets).
+//! (visuals::render_sets).
 
 use nalgebra::Vector3;
 
@@ -70,7 +70,7 @@ impl LineRenderer {
     pub(crate) fn new(device: &wgpu::Device, color_format: wgpu::TextureFormat, light_layout: &wgpu::BindGroupLayout, camera_layout: &wgpu::BindGroupLayout) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Lines shader"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("../shaders/lines/lines.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/lines.wgsl").into()),
         });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("Lines pipeline layout"),
@@ -180,7 +180,7 @@ impl FaceRenderer {
     pub(crate) fn new(device: &wgpu::Device, color_format: wgpu::TextureFormat, light_layout: &wgpu::BindGroupLayout, camera_layout: &wgpu::BindGroupLayout) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Faces shader"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("../shaders/lines/faces.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/faces.wgsl").into()),
         });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("Faces pipeline layout"),

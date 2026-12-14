@@ -354,13 +354,13 @@ It gives a `ColliderBuilder` like any other, so Rapier settings chain on: `.add(
 
 - **Your node's `Layers`** set each collider's collision groups, unless you gave the builder groups of your own (`.collision_groups(..)`).
 - **Rapier's API changes between versions.** Code using its builders may need small changes when the engine moves to a newer Rapier.
-- **Debug drawing:** `app.renderer.debug.physics` is a set of gizmos, each on its own (see `PhysicsGizmos`):
+- **Debug drawing:** `app.physics.debug` is a set of gizmos, each on its own (see `PhysicsGizmos`):
 
   ```rust
-  app.renderer.debug.physics.colliders = true;   // every collider: moving ones orange, fixed ones dim blue-gray
-  app.renderer.debug.physics.sensors = true;     // sensor areas: cyan, green while something's inside
-  app.renderer.debug.physics.rigidbodies = true; // each dynamic body's center of mass and velocity
-  app.renderer.debug.physics.toggle_all();       // all on, or all off if any is on (walking: F5)
+  app.physics.debug.colliders = true;   // every collider: moving ones orange, fixed ones dim blue-gray
+  app.physics.debug.sensors = true;     // sensor areas: cyan, green while something's inside
+  app.physics.debug.rigidbodies = true; // each dynamic body's center of mass and velocity
+  app.physics.debug.toggle_all();       // all on, or all off if any is on (walking: F5)
   ```
 
   The center of mass is drawn as three axes along the body's principal axes of inertia, gray while the body is asleep; the yellow line is how far it'll go in a second. What a game draws into `app.physics.debug_lines()` (forces, pushes) shows with `rigidbodies`. A collider with `.debug(..)` is drawn whatever's on.

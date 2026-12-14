@@ -16,10 +16,10 @@ use nalgebra::{Vector2, Vector3};
 use crate::core::app::App;
 use crate::rendering::render_pipeline::render_pass::{color_attachment, depth_attachment};
 use crate::rendering::renderer::Renderer;
-use crate::rendering::sdf_text::{srgb_to_linear, SdfText, TextFrame};
+use crate::visuals::sdf_text::{srgb_to_linear, SdfText, TextFrame};
 use crate::core::shader_library::Overlay;
-use crate::rendering::shapes_2d::ShapeInstance;
-use crate::rendering::thick_lines::{LineInstance, ThickLines};
+use crate::visuals::shapes_2d::ShapeInstance;
+use crate::visuals::thick_lines::{LineInstance, ThickLines};
 use crate::scene_manager::node::properties::{Line, LineCap, LineJoin, Shape2D, ShapeKind, Text};
 use crate::common::color::Color;
 

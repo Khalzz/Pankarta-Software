@@ -4,7 +4,7 @@ use wgpu::{Device, DeviceDescriptor, InstanceDescriptor, Limits, Queue, Surface,
 use glyphon::{Cache, Resolution, Viewport};
 
 use crate::rendering::debug_views::{DebugViews, WireframeRenderer};
-use crate::rendering::lines::{LineRenderer, Lines};
+use crate::gizmos::lines::{LineRenderer, Lines};
 use crate::rendering::camera::handler::CameraResources;
 use crate::rendering::enviroment::environment::{Environment, PreparedEnvironment};
 use crate::rendering::enviroment::light::Light;
@@ -15,7 +15,7 @@ use crate::rendering::models::textures::Texture;
 use crate::rendering::render_pipeline::blur_renderer::{offscreen_texture, BlurRender};
 use crate::rendering::render_pipeline::depth_renderer::DepthRender;
 use crate::rendering::render_pipeline::shadow_renderer::{shadow_bias, ShadowRender, Shadows};
-use crate::rendering::render_sets::RenderSets;
+use crate::visuals::render_sets::RenderSets;
 use crate::core::shader_library::{Placement, ShaderLibrary, BUILTIN_SCREEN_INPUTS};
 use crate::core::window::Window;
 
@@ -87,9 +87,9 @@ pub struct Renderer {
   /// Some passes' GPU times, for the engine log - see tooling::gpu_timer.
   pub(crate) gpu_timer: crate::core::tooling::gpu_timer::GpuTimer,
   /// 2D nodes' shapes, refilled each frame (see App::prepare_node_visuals).
-  pub shapes_2d: crate::rendering::shapes_2d::Shapes2D,
-  /// Nodes' text and lines, refilled each frame (see rendering::node_visuals).
-  pub(crate) node_visuals: crate::rendering::node_visuals::NodeVisuals,
+  pub shapes_2d: crate::visuals::shapes_2d::Shapes2D,
+  /// Nodes' text and lines, refilled each frame (see visuals::node_visuals).
+  pub(crate) node_visuals: crate::visuals::node_visuals::NodeVisuals,
   /// What a frame draws, in order (see core::frame) - the active
   /// scene's, set in its start; back to `default_frame_plan` on a scene
   /// change.
@@ -97,18 +97,17 @@ pub struct Renderer {
   pub default_frame_plan: FramePlan,
   /// The line and text sets the frame plan's steps draw - the active
   /// scene's, registered in its start, dropped on a scene change (see
-  /// rendering::render_sets).
+  /// visuals::render_sets).
   pub render_sets: RenderSets,
   /// Lines the game wants drawn this frame, in the world, over everything -
-  /// emptied once it's drawn (see rendering::lines).
+  /// emptied once it's drawn (see gizmos::lines).
   pub lines: Lines,
   /// The engine's debug views - see rendering::debug_views.
   pub debug: DebugViews,
   pub(crate) line_renderer: LineRenderer,
-  pub(crate) face_renderer: crate::rendering::lines::FaceRenderer,
   pub(crate) wireframe: WireframeRenderer,
-  /// Draws `app.gizmos` (see rendering::gizmos).
-  pub(crate) gizmo_renderer: crate::rendering::gizmos::renderer::GizmoRenderer,
+  /// Draws `app.gizmos` (see gizmos).
+  pub(crate) gizmo_renderer: crate::gizmos::renderer::GizmoRenderer,
   /// What's drawn behind everything - see `set_environment`.
   environment: Environment,
   /// See `set_ambient_light`.
@@ -286,10 +285,9 @@ impl Renderer {
     shaders.add(crate::core::shader_library::COLORED, include_str!("../shaders/materials/colored.wgsl"), Some(WHITE_BY_DEFAULT));
 
     let line_renderer = LineRenderer::new(&device, config.format, &light.rendering_data.bind_group_layout, &camera_resources.bind_group_layout);
-    let face_renderer = crate::rendering::lines::FaceRenderer::new(&device, config.format, &light.rendering_data.bind_group_layout, &camera_resources.bind_group_layout);
     let wireframe = WireframeRenderer::new(&device, config.format, &camera_resources.bind_group_layout);
-    let gizmo_renderer = crate::rendering::gizmos::renderer::GizmoRenderer::new(&device, config.format, &camera_resources.bind_group_layout);
-    let shapes_2d = crate::rendering::shapes_2d::Shapes2D::new(&device, config.format);
+    let gizmo_renderer = crate::gizmos::renderer::GizmoRenderer::new(&device, config.format, &camera_resources.bind_group_layout);
+    let shapes_2d = crate::visuals::shapes_2d::Shapes2D::new(&device, config.format);
 
 
     let environment = Environment::default();
@@ -333,7 +331,6 @@ impl Renderer {
       lines: Lines::default(),
       debug: DebugViews::default(),
       line_renderer,
-      face_renderer,
       wireframe,
       gizmo_renderer,
       ambient_light: [0.25, 0.25, 0.3],

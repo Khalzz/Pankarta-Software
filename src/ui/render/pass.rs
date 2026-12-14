@@ -2,7 +2,7 @@
 //! then text, the on-top layers' over the rest.
 
 use crate::core::app::App;
-use crate::rendering::lines::Lines;
+use crate::physics::debug_draw::DebugTarget;
 use crate::rendering::renderer::Renderer;
 use crate::rendering::render_pipeline::render_pass::color_attachment;
 use crate::core::shader_library::Overlay;
@@ -28,11 +28,11 @@ impl App {
     // HUD behind it instead of painting the bare world over it.
     pub(crate) fn render_ui_pass(&mut self, encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView, which: UiPass, frame: Option<&wgpu::Texture>) {
         // The gizmos, under the UI - at the first UI step only (see
-        // rendering::gizmos::renderer). `frame` is there when `view` is the
+        // gizmos::renderer). `frame` is there when `view` is the
         // screen, whose depth can hide them.
         self.render_gizmos(encoder, view, frame.is_some());
         // The debug lines and faces are drawn here too - with no UI, still.
-        let debug_drawing = !self.renderer.lines.is_empty() || !self.physics.lines().is_empty() || !self.physics.faces().is_empty();
+        let debug_drawing = !self.renderer.lines.is_empty() || self.physics.has_debug_drawing();
         if self.ui.ui_rendering.num_indices == 0 && self.ui.image_draws.is_empty() && !debug_drawing {
             return;
         }
@@ -67,13 +67,21 @@ impl App {
             timestamp_writes: None,
         });
 
-        // The game's lines (and the physics debug view's), under the UI.
+        // The game's lines, and the physics debug view (drawn by physics -
+        // see physics::debug_draw), under the UI.
         if lines {
-            let Renderer { line_renderer, face_renderer, lines, device, queue, light, camera_resources, .. } = &mut self.renderer;
-            // Only what's on is in them (see PhysicsWorld::draw_colliders).
-            let physics: &Lines = self.physics.lines();
-            face_renderer.draw(device, queue, &mut render_pass, &light.rendering_data.bind_group, &camera_resources.bind_group, self.physics.faces());
-            line_renderer.draw(device, queue, &mut render_pass, &light.rendering_data.bind_group, &camera_resources.bind_group, &[lines, physics]);
+            let Renderer { line_renderer, lines, device, queue, light, camera_resources, config, .. } = &mut self.renderer;
+            let target = DebugTarget {
+                device,
+                queue,
+                color_format: config.format,
+                light_layout: &light.rendering_data.bind_group_layout,
+                camera_layout: &camera_resources.bind_group_layout,
+                light: &light.rendering_data.bind_group,
+                camera: &camera_resources.bind_group,
+            };
+            self.physics.draw_debug(&target, &mut render_pass);
+            line_renderer.draw(device, queue, &mut render_pass, &light.rendering_data.bind_group, &camera_resources.bind_group, &[lines]);
         }
 
         // Main-pass quads, then main-pass text, THEN the on-top pass's quads and

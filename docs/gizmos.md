@@ -168,4 +168,4 @@ Drawn into one of the game's own images (a `.target(...)` step), there's no dept
 
 They follow the floating origin like everything else in the world.
 
-The physics debug view (`app.renderer.debug.physics`) and `app.physics.debug_lines()` are separate and work as before.
+The physics debug view (`app.physics.debug`) and `app.physics.debug_lines()` are separate and work as before.

@@ -1,8 +1,8 @@
 use nalgebra::Vector3;
 use pankarta_software::prelude::*;
 use pankarta_software::core::frame::FramePlan;
-use pankarta_software::rendering::sdf_text::TextFrame;
-use pankarta_software::rendering::thick_lines::LineInstance;
+use pankarta_software::visuals::sdf_text::TextFrame;
+use pankarta_software::visuals::thick_lines::LineInstance;
 use pankarta_software::common::fonts::Font;
 use pankarta_software::ui::ui_node::UiNode;
 use pankarta_software::ui::ui_transform::SizeValue;
@@ -375,7 +375,7 @@ impl WalkingScene {
                 )
                 .set_child(
                     "physics_debug",
-                    text(&physics_debug_text(app.renderer.debug.physics), &TextStyle::default())
+                    text(&physics_debug_text(app.physics.debug), &TextStyle::default())
                         .set_padding((10.0, 4.0))
                         .set_size(SizeValue::Pixels(500.0), SizeValue::Fit),
                 )
@@ -458,7 +458,7 @@ impl SceneBehaviour for WalkingScene {
         // Every collider (fixed ones dimmer), the sensors (green while
         // something's inside), each body's center of mass and velocity.
         if app.input.is_just_pressed(InputSource::key(Key::F5)) {
-            app.renderer.debug.physics.toggle_all();
+            app.physics.debug.toggle_all();
         }
         // Which shadow map shades each pixel - and shadows off, to tell
         // what's a shadow from what's just shading.
@@ -491,7 +491,7 @@ impl SceneBehaviour for WalkingScene {
                 label.set_text(ambient_ground_text(self.ambient_ground));
             }
             if let Some(label) = ui.label_mut("physics_debug") {
-                label.set_text(physics_debug_text(app.renderer.debug.physics));
+                label.set_text(physics_debug_text(app.physics.debug));
             }
             if let Some(label) = ui.label_mut("shadow_debug") {
                 label.set_text(shadow_debug_text(app));

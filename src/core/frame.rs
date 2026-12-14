@@ -26,7 +26,7 @@
 //! Each scene can set its own (`App::frame_plan`, in its start); on a scene
 //! change it goes back to `App::default_frame_plan`, which the game sets
 //! once (otherwise `engine_default`). Line and text sets are the scene's own
-//! too (see engine::rendering::render_sets); passes, targets and full-screen
+//! too (see engine::visuals::render_sets); passes, targets and full-screen
 //! shaders are still the engine's, by name.
 
 use crate::core::app::App;

@@ -196,8 +196,8 @@ impl Overlay {
         match self {
             Overlay::UiBox => VertexUi::desc(),
             Overlay::UiImage => ImageVertex::desc(),
-            Overlay::Text => crate::rendering::sdf_text::glyph_layout(),
-            Overlay::Lines => crate::rendering::thick_lines::line_layout(),
+            Overlay::Text => crate::visuals::sdf_text::glyph_layout(),
+            Overlay::Lines => crate::visuals::thick_lines::line_layout(),
         }
     }
 
@@ -211,7 +211,7 @@ impl Overlay {
     }
 
     /// Whether it can be in the world, hidden by what's in front of it - a
-    /// node's text and lines (see rendering::node_visuals).
+    /// node's text and lines (see visuals::node_visuals).
     fn can_be_depth_tested(self) -> bool {
         matches!(self, Overlay::Text | Overlay::Lines)
     }
@@ -221,8 +221,8 @@ impl Overlay {
         match self {
             Overlay::UiBox => crate::ui::ui::Ui::box_bind_group_layout(device),
             Overlay::UiImage => Texture::create_bind_group_layout(device),
-            Overlay::Text => crate::rendering::sdf_text::bind_group_layout(device),
-            Overlay::Lines => crate::rendering::thick_lines::bind_group_layout(device),
+            Overlay::Text => crate::visuals::sdf_text::bind_group_layout(device),
+            Overlay::Lines => crate::visuals::thick_lines::bind_group_layout(device),
         }
     }
 }

@@ -1,5 +1,5 @@
 //! Gizmos: lines, icons and text drawn over the world for debugging, from
-//! any behavior (see engine::rendering::gizmos and docs/gizmos.md).
+//! any behavior (see engine::gizmos and docs/gizmos.md).
 //!
 //! - A plane flies round a tower, drawing its forces in the "aero" channel:
 //!   its center of mass, the wing's center of lift with the lift and drag,

@@ -13,7 +13,7 @@ pub const DEFAULT_CLEAR_COLOR: Color = Color::Rgb(89, 124, 149);
 /// same way UI and 2D colors are.
 pub(crate) fn clear_color(color: Color, srgb_target: bool) -> wgpu::Color {
     let [r, g, b, a] = color.to_rgba_f32();
-    let channel = |value: f32| f64::from(if srgb_target { crate::rendering::sdf_text::srgb_to_linear(value) } else { value });
+    let channel = |value: f32| f64::from(if srgb_target { crate::visuals::sdf_text::srgb_to_linear(value) } else { value });
     wgpu::Color { r: channel(r), g: channel(g), b: channel(b), a: f64::from(a) }
 }
 

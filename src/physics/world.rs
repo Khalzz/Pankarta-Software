@@ -30,14 +30,14 @@ use rapier3d::prelude::{
 
 use crate::physics::body::{ColliderDebug, Outline};
 use crate::physics::physics_resources::{load_physics_from_definitions, LayerBits, PhysicsObjectDef};
-use crate::rendering::lines::{Faces, Lines};
+use crate::gizmos::lines::{Faces, Lines};
 
-/// Which physics gizmos are drawn - `app.renderer.debug.physics`, all off
-/// by default:
+/// Which physics gizmos are drawn - `app.physics.debug`, all off by
+/// default:
 ///
-///     app.renderer.debug.physics.colliders = true;       // one gizmo
-///     app.renderer.debug.physics = PhysicsGizmos::all(); // every one
-///     app.renderer.debug.physics.toggle_all();           // all on, or all off if any is on
+///     app.physics.debug.colliders = true;       // one gizmo
+///     app.physics.debug = PhysicsGizmos::all(); // every one
+///     app.physics.debug.toggle_all();           // all on, or all off if any is on
 ///
 /// A collider with its own `ColliderDebug` is drawn whatever's on here.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -129,11 +129,15 @@ pub struct PhysicsWorld {
     /// Scaled time passed that no step has used up yet.
     accumulator: f32,
     running: bool,
-    /// The physics gizmos that are on (`app.renderer.debug.physics`).
-    gizmos: PhysicsGizmos,
-    lines: Lines,
+    /// The physics gizmos that are on - see `PhysicsGizmos`. Kept when a
+    /// scene closes.
+    pub debug: PhysicsGizmos,
+    /// What draws `lines` and `faces` - made the first time there's
+    /// something to draw (see physics::debug_draw).
+    pub(crate) debug_draw: Option<crate::physics::debug_draw::DebugDraw>,
+    pub(super) lines: Lines,
     /// Debugged colliders' faces (see `ColliderDebug`), drawn this frame.
-    faces: Faces,
+    pub(super) faces: Faces,
     /// Every collider with its own `ColliderDebug`.
     debugged: HashMap<ColliderHandle, ColliderDebug>,
     /// Colliders drawn by lines of their own instead of their shape's
@@ -176,7 +180,8 @@ impl PhysicsWorld {
             previous: HashMap::new(),
             accumulator: 0.0,
             running: false,
-            gizmos: PhysicsGizmos::default(),
+            debug: PhysicsGizmos::default(),
+            debug_draw: None,
             lines: Lines::default(),
             faces: Faces::default(),
             debugged: HashMap::new(),
@@ -198,12 +203,16 @@ impl PhysicsWorld {
         }
     }
 
-    /// Drops every body - the scene's closing. The gravity and timestep stay.
+    /// Drops every body - the scene's closing. The gravity, timestep and
+    /// debug view stay.
     pub(crate) fn stop(&mut self) {
-        let (gravity, timestep) = (self.gravity, self.integration.dt);
+        let (gravity, timestep, debug) = (self.gravity, self.integration.dt, self.debug);
+        let debug_draw = self.debug_draw.take();
         *self = Self::new();
         self.gravity = gravity;
         self.integration.dt = timestep;
+        self.debug = debug;
+        self.debug_draw = debug_draw;
     }
 
     /// Whether the open scene's physics has started - from when the scene
@@ -366,10 +375,10 @@ impl PhysicsWorld {
 
     /// Lines a game draws for its bodies - forces, pushes - in world space,
     /// shown with the bodies' gizmos: `None` while
-    /// `app.renderer.debug.physics.rigidbodies` is off, so nothing's drawn
+    /// `app.physics.debug.rigidbodies` is off, so nothing's drawn
     /// for nobody. Emptied every frame: draw them again every frame.
     pub fn debug_lines(&mut self) -> Option<&mut Lines> {
-        self.gizmos.rigidbodies.then_some(&mut self.lines)
+        self.debug.rigidbodies.then_some(&mut self.lines)
     }
 
     pub(crate) fn lines(&self) -> &Lines {
@@ -437,8 +446,7 @@ impl PhysicsWorld {
 
     /// Adds a frame's `elapsed` (scaled) seconds, and says how many steps
     /// are due now.
-    pub(crate) fn steps_due(&mut self, elapsed: f32, gizmos: PhysicsGizmos) -> u32 {
-        self.gizmos = gizmos;
+    pub(crate) fn steps_due(&mut self, elapsed: f32) -> u32 {
         self.lines.clear();
         self.faces.clear();
         if !self.running {
@@ -596,12 +604,12 @@ impl PhysicsWorld {
     /// lines where things are drawn this frame - and every collider with
     /// its own `ColliderDebug`, its own way, gizmos on or not.
     pub(crate) fn draw_gizmos(&mut self) {
-        if !self.gizmos.any() && self.debugged.is_empty() {
+        if !self.debug.any() && self.debugged.is_empty() {
             return;
         }
         const MOVING_COLOR: [f32; 3] = [1.0, 0.55, 0.1];
         const FIXED_COLOR: [f32; 3] = [0.35, 0.45, 0.6];
-        let gizmos = self.gizmos;
+        let gizmos = self.debug;
         let default_look = ColliderDebug::default().no_faces();
         let mut lines = std::mem::take(&mut self.lines);
         let mut faces = std::mem::take(&mut self.faces);
@@ -910,7 +918,8 @@ mod tests {
         let ground = def("ground", Vector3::zeros(), None, Colliders::new().add(ColliderBuilder::cuboid(10.0, 0.1, 10.0)), &[]);
         world.start(vec![ground, ball("rock", 0.0, &[]), zone(&[])]);
         let drawn = |world: &mut PhysicsWorld, gizmos: PhysicsGizmos| {
-            world.steps_due(0.0, gizmos);
+            world.debug = gizmos;
+            world.steps_due(0.0);
             world.draw_gizmos();
             let count = world.lines().segments().len();
             world.lines.clear();
@@ -926,9 +935,11 @@ mod tests {
         assert_eq!(drawn(&mut world, PhysicsGizmos { rigidbodies: true, ..Default::default() }), 3);
         assert_eq!(drawn(&mut world, PhysicsGizmos::all()), 12 + 3 * 24 + 12 + 3);
         // The game's own lines go with the bodies' gizmo.
-        world.steps_due(0.0, PhysicsGizmos { colliders: true, sensors: true, rigidbodies: false });
+        world.debug = PhysicsGizmos { colliders: true, sensors: true, rigidbodies: false };
+        world.steps_due(0.0);
         assert!(world.debug_lines().is_none());
-        world.steps_due(0.0, PhysicsGizmos { rigidbodies: true, ..Default::default() });
+        world.debug = PhysicsGizmos { rigidbodies: true, ..Default::default() };
+        world.steps_due(0.0);
         assert!(world.debug_lines().is_some());
     }
 
@@ -950,7 +961,8 @@ mod tests {
         let mut def = def("traced", Vector3::new(5.0, 0.0, 0.0), None, Colliders::new(), &[]);
         def.colliders = colliders;
         world.start(vec![def]);
-        world.steps_due(0.0, PhysicsGizmos::default());
+        world.debug = PhysicsGizmos::default();
+        world.steps_due(0.0);
         world.draw_gizmos();
         // Its one line, moved with its body - not the box's 12 edges.
         let segments = world.lines().segments();
@@ -966,13 +978,15 @@ mod tests {
             def("zone", Vector3::zeros(), None, sensor, &[]),
             ball("rock", 10.0, &[]),
         ]);
-        world.steps_due(0.0, PhysicsGizmos::default());
+        world.debug = PhysicsGizmos::default();
+        world.steps_due(0.0);
         world.draw_gizmos();
         assert!(!world.lines().is_empty() && !world.faces().is_empty());
         // Only the debugged one: the rock's edges aren't there.
         let segments = world.lines().segments().len();
         world.remove_body("zone");
-        world.steps_due(0.0, PhysicsGizmos::default());
+        world.debug = PhysicsGizmos::default();
+        world.steps_due(0.0);
         world.draw_gizmos();
         assert!(world.lines().is_empty() && world.faces().is_empty() && segments > 0);
     }

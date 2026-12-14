@@ -1,4 +1,4 @@
-//! Draws the gizmos (see rendering::gizmos) - the GPU's side.
+//! Draws the gizmos (see gizmos) - the GPU's side.
 //!
 //! Every frame `App::prepare_gizmos` turns what's up (`app.gizmos`) into
 //! instances - each line shape into segments, each icon into a square on
@@ -15,12 +15,12 @@
 use nalgebra::{Matrix4, Vector2, Vector3, Vector4};
 
 use crate::core::app::App;
-use crate::rendering::gizmos::gizmos::{GizmoColor, GizmoParts, LineGizmo, Shape};
-use crate::rendering::gizmos::icons::{ATLAS_SIZE, FIELD_SIZE, REF_SIZE};
+use crate::gizmos::gizmos::{GizmoColor, GizmoParts, LineGizmo, Shape};
+use crate::gizmos::icons::{ATLAS_SIZE, FIELD_SIZE, REF_SIZE};
 use crate::rendering::models::textures::Texture;
 use crate::rendering::render_pipeline::render_pass::{color_attachment, depth_attachment};
 use crate::rendering::renderer::Renderer;
-use crate::rendering::sdf_text::{srgb_to_linear, SdfText, TextFrame};
+use crate::visuals::sdf_text::{srgb_to_linear, SdfText, TextFrame};
 use crate::core::shader_library::Overlay;
 use crate::common::fonts::Font;
 
@@ -228,11 +228,11 @@ impl GizmoRenderer {
 
         let lines_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Gizmo lines shader"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("../../shaders/debug/gizmo_lines.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/gizmo_lines.wgsl").into()),
         });
         let icons_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Gizmo icons shader"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("../../shaders/debug/gizmo_icons.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/gizmo_icons.wgsl").into()),
         });
         let line_layout = wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<LineInstance>() as wgpu::BufferAddress,
@@ -606,7 +606,7 @@ mod tests {
 
     #[test]
     fn the_shaders_are_valid() {
-        for (name, source) in [("gizmo_lines", include_str!("../../shaders/debug/gizmo_lines.wgsl")), ("gizmo_icons", include_str!("../../shaders/debug/gizmo_icons.wgsl"))] {
+        for (name, source) in [("gizmo_lines", include_str!("shaders/gizmo_lines.wgsl")), ("gizmo_icons", include_str!("shaders/gizmo_icons.wgsl"))] {
             let module = wgpu::naga::front::wgsl::parse_str(source).unwrap_or_else(|error| panic!("{name}: {}", error.emit_to_string(source)));
             wgpu::naga::valid::Validator::new(wgpu::naga::valid::ValidationFlags::all(), wgpu::naga::valid::Capabilities::empty())
                 .validate(&module)
@@ -641,8 +641,8 @@ mod tests {
 
     #[test]
     fn shapes_become_segments() {
-        use crate::rendering::gizmos::gizmos::Gizmos;
-        use crate::rendering::gizmos::icons::Icon;
+        use crate::gizmos::gizmos::Gizmos;
+        use crate::gizmos::icons::Icon;
         let mut gizmos = Gizmos::new();
         gizmos.channel("test", |g| {
             g.line([0.0, 0.0, -5.0], [1.0, 0.0, -5.0]).arrow();

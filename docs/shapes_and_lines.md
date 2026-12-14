@@ -204,9 +204,9 @@ Node::new("square")
 ## 4. Where the code is
 
 - `src/scene_manager/node/properties/line.rs`: `Line` (its points, each with a space and an optional join of its own, `closed`, `join`, `start_cap` / `end_cap`), `LineJoin`, `LineCap`, `LinePoint` (the trait that lets `Vector2` and `Vector3` both work), `LineSpace`. `segments()` lists each segment with the points around it.
-- `src/rendering/thick_lines.rs`: `LineInstance` with `prev`, `next`, `ends` and the `CAP_*` / `JOIN_*` codes, plus `LineInstance::segment`.
+- `src/visuals/thick_lines.rs`: `LineInstance` with `prev`, `next`, `ends` and the `CAP_*` / `JOIN_*` codes, plus `LineInstance::segment`.
 - `src/shaders/materials/thick_lines_template.wgsl`: `vs_main` (projects the four points, sizes the quad) and `fs_main` (which segment owns a pixel, and `cap_coverage` / `join_coverage`).
-- `src/rendering/node_visuals.rs`: draws them (`line_segments` makes one instance per segment, with its neighbours, joins and caps), and prints the mixed-kinds warning.
+- `src/visuals/node_visuals.rs`: draws them (`line_segments` makes one instance per segment, with its neighbours, joins and caps), and prints the mixed-kinds warning.
 
 ---
 

@@ -1,4 +1,4 @@
-// The gizmos' icons (see rendering::gizmos) - one instance per icon, a
+// The gizmos' icons (see gizmos) - one instance per icon, a
 // square facing the camera, `size` pixels on screen at any distance, cut
 // out of its distance field in the icon atlas (see gizmos/icons.rs) with a
 // dark outline round it so it reads on any background. Drawn the three ways

@@ -10,7 +10,7 @@ use crate::asset_manager::models::ModelLoad;
 use crate::rendering::enviroment::environment::{prepare_environment, Environment};
 use crate::core::frame::FramePlan;
 use crate::rendering::models::model::Mesh;
-use crate::rendering::render_sets::RenderSets;
+use crate::visuals::render_sets::RenderSets;
 use crate::scene_manager::scene::Scene;
 
 use super::assets::{LoadedAssets, UsedAssets};

@@ -18,7 +18,7 @@ time, logging and profiling. Without these nothing starts or draws a frame.
 | `frame.rs` | The frame plan: what a frame draws, in order. |
 | `shader_library.rs` | Every shader and material, compiled and kept by key. |
 | `timing.rs` | `app.time`. |
-| `tooling/` | The engine log, profiling, the GPU timer and the debug console. |
+| `tooling/` | The engine log, profiling, the GPU timer, the debug console and the egui overlay. |
 
 A game reaches them as `pankarta_software::core::...`, for example
 `core::app::App` (also in the prelude) and `core::window::WindowMode`.
@@ -41,9 +41,20 @@ system.
 
 ## Systems
 
-ui, physics, particles, audio, input, assets, scene, gizmos. Each one holds
-everything about itself, including how it is drawn and its debug view. For
-example, physics draws its own debug view.
+ui, physics, particles, audio, input, assets, scene, gizmos, visuals. Each one
+holds everything about itself, including how it is drawn and its debug view.
+
+| Where | What |
+|---|---|
+| `gizmos/` | `app.gizmos` (shapes, icons, text in the world for one frame or a while), plus `lines.rs`: `Lines`/`Faces` and the renderers that draw them. Its shaders are in `gizmos/shaders/`. |
+| `visuals/` | Drawing things that aren't 3D models: `Shape2D`, thick lines, SDF text, node visuals and render sets. Its shader is in `visuals/shaders/`. |
+| `physics/` | Bodies, colliders, the world. `app.physics.debug` says which physics gizmos are on, and `debug_draw.rs` draws them with physics' own line and face renderers. |
+| `rendering/` | The 3D world: cameras, lights, models, the render pipeline and its debug views (wireframe, depth, shadow cascades, in `app.renderer.debug`). Still holds the GPU device and queue until it's split. |
+
+Physics has its own line and face renderers, not the ones in `Renderer`, because
+a `LineRenderer` keeps one vertex buffer: two draws with the same one in one pass
+would both show the second's lines. The UI pass still calls
+`PhysicsWorld::draw_debug`, since that's the one pass drawn on top with no depth.
 
 ## The UI system (`src/ui/`)
 

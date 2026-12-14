@@ -125,7 +125,7 @@ impl VertexUi {
         }
     }
 }
-/// A point of a line, with its color - see rendering::lines.
+/// A point of a line, with its color - see gizmos::lines.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct LineVertex {

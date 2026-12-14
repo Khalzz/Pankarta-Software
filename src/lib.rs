@@ -25,6 +25,7 @@ pub mod core {
     }
     pub mod tooling {
         pub mod debug_console;
+        pub mod egui_overlay;
         pub mod engine_log;
         pub(crate) mod gpu_timer;
         pub mod profile;
@@ -93,7 +94,7 @@ pub mod prelude {
         degrees_from_rotation, rotation_from_degrees, CameraLens, Light, LightKind, Line, LinePoint, LineSpace, LookAt, Material, Mesh, MeshShape, Model, ModelMesh, OriginAnchor, Shape2D, ShapeKind, Text, TextureSpace, Transform2D, Transform3D, UiLayer,
     };
     pub use crate::rendering::enviroment::environment::Environment;
-    pub use crate::rendering::gizmos::{GizmoColor, Icon};
+    pub use crate::gizmos::{GizmoColor, Icon};
     pub use crate::rendering::render_pipeline::shadow_renderer::{ShadowFilter, Shadows};
     pub use crate::asset_manager::DoubleSidedMeshes;
     pub use crate::scene_manager::scene::{FrameContext, Scene, SceneBehaviour};
@@ -119,6 +120,7 @@ pub mod input {
 
 pub mod physics {
     pub mod body;
+    pub(crate) mod debug_draw;
     pub mod model_shape;
     pub mod physics_resources;
     pub mod world;
@@ -213,25 +215,8 @@ pub mod scene_manager {
 
 pub mod rendering {
     pub mod debug_views;
-    pub mod egui_overlay;
-    /// Lines, icons and text drawn over the world for debugging -
-    /// `app.gizmos` (see `gizmos::Gizmos`).
-    pub mod gizmos {
-        pub mod gizmos;
-        pub mod icons;
-        pub(crate) mod renderer;
-
-        pub use gizmos::{GizmoColor, GizmoDrawer, GizmoPoint, GizmoStyle, Gizmos, IconGizmo, LineGizmo, Pose, TextGizmo};
-        pub use icons::{Icon, IconLibrary};
-    }
     pub mod instance_management;
-    pub mod lines;
-    pub mod node_visuals;
-    pub mod render_sets;
     pub mod renderer;
-    pub mod sdf_text;
-    pub mod shapes_2d;
-    pub mod thick_lines;
     pub mod vertex;
     /// What a game reads here: `handler::CameraInstance` (through
     /// `scene.cameras`), `handler::SceneCameras` and
@@ -260,6 +245,31 @@ pub mod rendering {
         pub mod render_pass;
         pub mod shadow_renderer;
     }
+}
+
+/// Lines, icons and text drawn over the world for debugging - `app.gizmos`
+/// (see `gizmos::Gizmos`) - and the plain world lines (`lines::Lines`) the
+/// game and the physics debug view draw. Other systems may draw their debug
+/// views with it.
+pub mod gizmos {
+    pub mod gizmos;
+    pub mod icons;
+    pub mod lines;
+    pub(crate) mod renderer;
+
+    pub use gizmos::{GizmoColor, GizmoDrawer, GizmoPoint, GizmoStyle, Gizmos, IconGizmo, LineGizmo, Pose, TextGizmo};
+    pub use icons::{Icon, IconLibrary};
+}
+
+/// What nodes draw besides models and the UI: 2D shapes (`Shape2D`), text
+/// (`Text`, SDF), lines (`Line`), and the named line and text sets a frame
+/// plan's steps draw.
+pub mod visuals {
+    pub mod node_visuals;
+    pub mod render_sets;
+    pub mod sdf_text;
+    pub mod shapes_2d;
+    pub mod thick_lines;
 }
 
 /// GPU particles and trails, emitted from nodes - see `emitter::Emitter`

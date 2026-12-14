@@ -229,7 +229,7 @@ struct TextAndLinesScene;
 
 impl TextAndLinesScene {
     fn new(scene: &mut Scene, app: &mut App) -> Self {
-        app.renderer.set_environment(Environment::ProceduralSky { sun: true });
+        app.environment.set_sky(Sky::Procedural { sun: true });
         for node in nodes_3d().into_iter().chain(nodes_2d()) {
             if let Err(error) = scene.spawn_node(app, node) {
                 eprintln!("{error}");

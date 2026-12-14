@@ -61,7 +61,7 @@ OpenGL can't clamp a depth bias (`DownlevelFlags::DEPTH_BIAS_CLAMP`), and
 asking for one is a validation error.
 
 The renderer checks the adapter for that flag at startup and picks the
-bias with `shadow_renderer::shadow_bias`:
+bias with `shadow_casting::shadow_bias`:
 
 - **Clamp supported** (DirectX 12, Vulkan, Metal): the same bias as before,
   `constant: 1, slope_scale: SHADOW_SLOPE_TEXELS (0.5), clamp: SHADOW_BIAS_CLAMP`.
@@ -78,8 +78,8 @@ a `vertex()` hook. When the clamp is missing, the engine log says
 
 ### No `textureLoad` from depth textures
 
-The shadow debug view (`shaders/debug/shadow_maps.wgsl`) and the pass that
-puts the still casters' map back (`shaders/environment/shadow_restore.wgsl`)
+The shadow debug view (`environment/shaders/shadow_maps.wgsl`) and the pass that
+puts the still casters' map back (`environment/shaders/shadow_restore.wgsl`)
 read the shadow map with `textureLoad`. On a `texture_depth_2d_array`, wgpu
 can't translate that to GLSL. Both now declare the map as
 `texture_2d_array<f32>` and read `.x`. Their bind group layout binds it as

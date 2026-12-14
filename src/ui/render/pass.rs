@@ -71,7 +71,8 @@ impl App {
         // see physics::debug_draw), under the UI.
         if lines {
             let crate::core::gpu::Gpu { device, queue, config, .. } = &self.gpu;
-            let Renderer { line_renderer, lines, light, camera_resources, .. } = &mut self.renderer;
+            let light = &self.frame.light;
+            let Renderer { line_renderer, lines, camera_resources, .. } = &mut self.renderer;
             let target = DebugTarget {
                 device,
                 queue,
@@ -115,7 +116,7 @@ impl App {
                     render_pass.set_bind_group(0, material, &[]);
                     render_pass.set_bind_group(1, &self.renderer.camera_resources.bind_group, &[]);
                     render_pass.set_bind_group(2, &image.bind_group, &[]);
-                    render_pass.set_bind_group(3, &self.renderer.light.rendering_data.bind_group, &[]);
+                    render_pass.set_bind_group(3, &self.frame.light.rendering_data.bind_group, &[]);
                     render_pass.draw_indexed(draw.indices.clone(), draw.base_vertex, 0..1);
                 }
             }
@@ -144,7 +145,7 @@ impl App {
         render_pass.set_bind_group(1, &self.renderer.camera_resources.bind_group, &[]);
         let blur = if backdrop { &self.ui.blur_bind_group_on_top } else { &self.ui.blur_bind_group };
         render_pass.set_bind_group(2, blur, &[]);
-        render_pass.set_bind_group(3, &self.renderer.light.rendering_data.bind_group, &[]);
+        render_pass.set_bind_group(3, &self.frame.light.rendering_data.bind_group, &[]);
         for (range, key) in self.ui.ui_rendering.runs_between(from, to) {
             let Some((pipeline, material)) = self.frame.overlay_materials.get(key).and_then(|key| self.shaders.overlay(key, Overlay::UiBox)) else { continue };
             render_pass.set_pipeline(pipeline);

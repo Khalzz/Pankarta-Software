@@ -168,7 +168,7 @@ struct ShadowsScene {
 
 impl ShadowsScene {
     fn new(scene: &mut Scene, app: &mut App) -> Self {
-        app.renderer.set_environment(Environment::ProceduralSky { sun: true });
+        app.environment.set_sky(Sky::Procedural { sun: true });
 
         let mut nodes = vec![
             Node::new("ground")
@@ -249,7 +249,7 @@ impl ShadowsScene {
         }
 
         let presets = presets();
-        app.renderer.set_shadows(presets[0].shadows);
+        app.environment.set_shadows(presets[0].shadows);
         let bench = std::env::var("SHADOW_BENCH").is_ok().then(|| Bench::new(presets.len(), true));
         app.window.set_cursor_locked(bench.is_none());
         Self { presets, preset: 0, bench }
@@ -257,7 +257,7 @@ impl ShadowsScene {
 
     fn select(&mut self, preset: usize, app: &mut App) {
         self.preset = preset;
-        app.renderer.set_shadows(self.presets[preset].shadows);
+        app.environment.set_shadows(self.presets[preset].shadows);
     }
 
     /// One benchmark frame: the camera on its path, this frame's time
@@ -266,7 +266,7 @@ impl ShadowsScene {
     fn run_bench(&mut self, scene: &mut Scene, app: &mut App) {
         let Some(bench) = &mut self.bench else { return };
         if bench.elapsed == 0.0 {
-            app.renderer.set_shadows(self.presets[bench.preset].shadows);
+            app.environment.set_shadows(self.presets[bench.preset].shadows);
             self.preset = bench.preset;
         }
         let dt = app.time.unscaled_delta_time;
@@ -328,18 +328,18 @@ impl SceneBehaviour for ShadowsScene {
             }
         }
         if app.input.is_just_pressed(InputSource::key(Key::T)) {
-            app.renderer.debug.shadow_cascades = !app.renderer.debug.shadow_cascades;
+            app.environment.debug.shadow_cascades = !app.environment.debug.shadow_cascades;
         }
         if app.input.is_just_pressed(InputSource::key(Key::M)) {
-            app.renderer.debug.shadows = !app.renderer.debug.shadows;
+            app.environment.debug.shadows = !app.environment.debug.shadows;
         }
         if app.input.is_just_pressed(InputSource::key(Key::F)) {
-            let mut shadows = app.renderer.shadows();
+            let mut shadows = app.environment.shadows();
             shadows.enabled = !shadows.enabled;
-            app.renderer.set_shadows(shadows);
+            app.environment.set_shadows(shadows);
         }
 
-        let shadows = app.renderer.shadows();
+        let shadows = app.environment.shadows();
         let running = match &self.bench {
             Some(bench) => format!("benchmark: {} presets to go", bench.queue.len()),
             None => "B: benchmark every preset".to_owned(),

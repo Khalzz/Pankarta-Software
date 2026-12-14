@@ -79,7 +79,7 @@ impl App {
     /// made from changed - once the materials are placed. Anything added to
     /// what `record_pass` reads has to be in `MadeFrom` too.
     pub(crate) fn update_draw_list(&mut self, plan: &FramePlan) {
-        let light = &self.renderer.light.rendering_data;
+        let light = &self.frame.light.rendering_data;
         let made_from = MadeFrom {
             setup: self.frame.material_setup,
             models: self.drawn_models_key(),
@@ -87,7 +87,7 @@ impl App {
             light: light.bind_group.clone(),
             // See-through meshes unshadowed, unless shadows fall on them
             // (Shadows::on_transparent).
-            transparent_light: if self.renderer.shadows().on_transparent { &light.bind_group } else { &light.no_shadows_bind_group }.clone(),
+            transparent_light: if self.environment.shadows().on_transparent { &light.bind_group } else { &light.no_shadows_bind_group }.clone(),
         };
         if self.renderer.draw_list.as_ref().is_some_and(|list| list.made_from == made_from) {
             return;

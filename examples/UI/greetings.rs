@@ -6,7 +6,7 @@
 
 use pankarta_software::core::app::App;
 use pankarta_software::prelude::{Node, SceneAccess, UiLayer};
-use pankarta_software::rendering::enviroment::environment::Environment;
+use pankarta_software::environment::sky::Sky;
 use pankarta_software::scene_manager::scene::{Scene, SceneBehaviour};
 use pankarta_software::common::color::Color;
 use pankarta_software::ui::ui_transform::PositionValue;
@@ -20,7 +20,7 @@ struct Greetings;
 
 impl Greetings {
     fn new(scene: &mut Scene, app: &mut App) -> Self {
-        app.renderer.set_environment(Environment::Color(Color::Rgb(0, 89, 149)));
+        app.environment.set_sky(Sky::Color(Color::Rgb(0, 89, 149)));
 
         let heading = TextStyle::default().size(20.0).weight(Weight::BOLD);
         let hint = TextStyle::default().size(14.0).color(Color::Rgb(170, 170, 170));

@@ -18,7 +18,7 @@ pub struct Light {
     /// light.
     pub intensity: f32,
     /// Whether it casts shadows - on by default. How they look is the
-    /// renderer's, for every light (see Renderer::set_shadows).
+    /// renderer's, for every light (see Environment::set_shadows).
     pub shadows: bool,
 }
 

@@ -8,7 +8,7 @@ use crate::core::app::App;
 use crate::rendering::renderer::Renderer;
 use crate::core::frame::{FramePlan, FrameStep};
 use crate::rendering::instance_management::{mesh_material, ModelDataInstance};
-use crate::rendering::render_pipeline::shadow_renderer::Cascade;
+use crate::environment::shadows::Cascade;
 use crate::visuals::render_sets::RenderSets;
 use crate::gizmos::renderer::GIZMO_TEXT;
 use crate::visuals::node_visuals::{NODE_LINES, NODE_TEXT};
@@ -158,7 +158,7 @@ impl App {
         // - skip every model/skybox draw below, but still clear to the
         // environment's clear color rather than hardcoding black.
         let has_camera = self.scene_manager.cameras().is_some_and(|c| c.has_active_camera());
-        let clear_color = self.current_environment().clear_color;
+        let clear_color = self.current_sky().clear_color;
         let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("Opaque Render Pass"),
             color_attachments: &[color_attachment(view, wgpu::LoadOp::Clear(clear_color))],
@@ -176,7 +176,7 @@ impl App {
         // which only works with perspective: an orthographic lens would see
         // it as a small square. It gets the clear color behind it instead.
         let orthographic = self.scene_manager.cameras().is_some_and(|c| c.active().projection.is_orthographic());
-        if let Some(skybox) = self.current_environment().skybox.as_ref().filter(|_| !orthographic) {
+        if let Some(skybox) = self.current_sky().skybox.as_ref().filter(|_| !orthographic) {
             skybox.render(&mut render_pass, &self.renderer.camera_resources.bind_group);
         }
 
@@ -456,7 +456,7 @@ impl App {
         });
         render_pass.set_pipeline(pipeline);
         render_pass.set_bind_group(0, bind_group, &[]);
-        render_pass.set_bind_group(1, &self.renderer.light.rendering_data.bind_group, &[]);
+        render_pass.set_bind_group(1, &self.frame.light.rendering_data.bind_group, &[]);
         render_pass.draw(0..3, 0..1);
     }
 
@@ -466,27 +466,27 @@ impl App {
         render_pass.execute_bundles(self.renderer.draw_list.as_ref().and_then(|list| list.bundle(pass)));
     }
 
-    /// The sun's shadow maps (see render_pipeline::shadow_renderer) - when
+    /// The sun's shadow maps (see environment::shadows) - when
     /// it has shadows this frame. For each cascade: its still casters' map
     /// drawn again if what's in it changed, put back into the map read
     /// unless that already holds just it, and the moving casters in its box
     /// drawn over that.
     fn render_shadow_pass(&mut self, encoder: &mut wgpu::CommandEncoder) {
-        if !self.renderer.shadows.active {
+        if !self.environment.shadows.active {
             return;
         }
         // What the still casters' maps show - which casters, and what they're
         // drawn with - besides where each cascade is.
         let still = hash_of(|hasher| {
-            self.renderer.shadows.still_casters.hash(hasher);
+            self.renderer.shadow_casting.still_casters.hash(hasher);
             self.shaders.changes().hash(hasher);
             self.still_caster_materials().hash(hasher);
         });
-        let keys: Vec<u64> = self.renderer.shadows.cascades.iter().map(|cascade| cascade.placed ^ still).collect();
+        let keys: Vec<u64> = self.environment.shadows.cascades.iter().map(|cascade| cascade.placed ^ still).collect();
         let mut moved = Vec::with_capacity(keys.len());
         let (mut still_maps, mut restored_maps) = (0, 0);
 
-        let shadows = &self.renderer.shadows;
+        let shadows = &self.environment.shadows;
         for (index, cascade) in shadows.cascades.iter().enumerate() {
             let key = Some(keys[index]);
             if cascade.still_drawn != key {
@@ -510,7 +510,7 @@ impl App {
             }
             moved.push(moving);
         }
-        for ((cascade, key), moving) in self.renderer.shadows.cascades.iter_mut().zip(keys).zip(moved) {
+        for ((cascade, key), moving) in self.environment.shadows.cascades.iter_mut().zip(keys).zip(moved) {
             cascade.still_drawn = Some(key);
             cascade.copied = (!moving).then_some(key);
         }
@@ -521,7 +521,7 @@ impl App {
     /// What the still casters' materials change about their shadows, as one
     /// number: which each is drawn with, whether it can be, and the textures
     /// cutting shapes out. Not its values - see
-    /// render_pipeline::shadow_renderer.
+    /// environment::shadows.
     fn still_caster_materials(&self) -> u64 {
         let mut total = 0u64;
         for (model_ref, model) in self.drawn_models().filter(|(_, model)| model.shadow_runs.iter().any(|run| run.still)) {
@@ -559,11 +559,11 @@ impl App {
     /// it moves vertices, else the shadow pass's own (leaving out what a
     /// cut-out one's texture leaves out).
     fn draw_shadow_casters(&self, render_pass: &mut wgpu::RenderPass<'_>, cascade: &Cascade, still: bool) {
-        let shadows = &self.renderer.shadows;
+        let shadows = &self.renderer.shadow_casting;
         // Drawn from the sun - bound where the camera goes; and the light
         // without the maps being drawn into.
         render_pass.set_bind_group(1, &cascade.bind_group, &[]);
-        render_pass.set_bind_group(3, &self.renderer.light.rendering_data.unshadowed_bind_group, &[]);
+        render_pass.set_bind_group(3, &self.frame.light.rendering_data.unshadowed_bind_group, &[]);
         let mut bound: Option<&wgpu::RenderPipeline> = None;
         for (model_ref, model_data) in self.drawn_models() {
             let mut runs = model_data.shadow_runs.iter().filter(|run| run.still == still && cascade.sees(run.center, run.radius)).peekable();
@@ -790,15 +790,16 @@ impl App {
     fn draw_debug_views(&mut self, encoder: &mut wgpu::CommandEncoder) {
         let crate::core::gpu::Gpu { device, config, .. } = &self.gpu;
         let crate::core::frame::Frame { blur, depth: depth_render, .. } = &mut self.frame;
-        let Renderer { debug, wireframe, camera_resources, shadows, .. } = &mut self.renderer;
+        let Renderer { debug, wireframe, camera_resources, .. } = &mut self.renderer;
+        let environment = &self.environment;
         if debug.wireframe && self.scene_manager.cameras().is_some_and(|cameras| cameras.has_active_camera()) {
             wireframe.draw(device, encoder, &blur.scene_color.view, &depth_render.texture.view, &camera_resources.bind_group, &self.assets.models.drawn);
         }
         if debug.depth {
             depth_render.render(&blur.scene_color.view, encoder);
         }
-        if debug.shadows && shadows.active {
-            shadows.draw_debug(encoder, &blur.scene_color.view, [config.width, config.height]);
+        if environment.debug.shadows && environment.shadows.active {
+            environment.shadows.draw_debug(encoder, &blur.scene_color.view, [config.width, config.height]);
         }
     }
 
@@ -826,7 +827,7 @@ impl App {
             &mut render_pass,
             material,
             &self.renderer.camera_resources.bind_group,
-            &self.renderer.light.rendering_data.bind_group,
+            &self.frame.light.rendering_data.bind_group,
             [camera_position.x, camera_position.y, camera_position.z],
             screen,
         );
@@ -857,7 +858,7 @@ impl App {
             &mut render_pass,
             material,
             &self.renderer.camera_resources.bind_group,
-            &self.renderer.light.rendering_data.bind_group,
+            &self.frame.light.rendering_data.bind_group,
             [camera_position.x, camera_position.y, camera_position.z],
             screen,
         );

@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use crate::core::app::App;
 use crate::asset_manager::models::ModelLoad;
-use crate::rendering::enviroment::environment::{prepare_environment, Environment};
+use crate::environment::sky::{prepare_sky, Sky};
 use crate::core::frame::FramePlan;
 use crate::rendering::models::model::Mesh;
 use crate::visuals::render_sets::RenderSets;
@@ -80,7 +80,7 @@ pub(crate) struct LoadList {
     pub collision_meshes: Vec<String>,
     pub images: Vec<String>,
     pub textures: Vec<String>,
-    pub environment: Option<Environment>,
+    pub environment: Option<Sky>,
 }
 
 impl LoadList {
@@ -137,7 +137,7 @@ pub(crate) fn start_loading(app: &App, name: &str, scene: Scene, settings: Setti
             .collect();
         let environment = list.environment.map(|environment| {
             reporter.step("Environment");
-            let prepared = prepare_environment(&device, &queue, &camera_bind_group_layout, &config, environment.clone());
+            let prepared = prepare_sky(&device, &queue, &camera_bind_group_layout, &config, environment.clone());
             (environment, prepared)
         });
         reporter.finish();

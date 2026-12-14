@@ -13,6 +13,7 @@ pub mod core {
         pub mod blur;
         pub mod depth;
         pub mod frame;
+        pub mod light;
         pub mod plan;
 
         pub use frame::Frame;
@@ -46,6 +47,7 @@ pub mod core {
 pub mod common {
     pub mod color;
     pub mod fonts;
+    pub(crate) mod hash;
 
     pub use color::Color;
     pub use fonts::{text_width, Font, DEFAULT_FONT_SIZE};
@@ -104,9 +106,9 @@ pub mod prelude {
     pub use crate::scene_manager::node::properties::{
         degrees_from_rotation, rotation_from_degrees, CameraLens, Light, LightKind, Line, LinePoint, LineSpace, LookAt, Material, Mesh, MeshShape, Model, ModelMesh, OriginAnchor, Shape2D, ShapeKind, Text, TextureSpace, Transform2D, Transform3D, UiLayer,
     };
-    pub use crate::rendering::enviroment::environment::Environment;
+    pub use crate::environment::sky::Sky;
     pub use crate::gizmos::{GizmoColor, Icon};
-    pub use crate::rendering::render_pipeline::shadow_renderer::{ShadowFilter, Shadows};
+    pub use crate::environment::shadows::{ShadowFilter, Shadows};
     pub use crate::asset_manager::DoubleSidedMeshes;
     pub use crate::scene_manager::scene::{FrameContext, Scene, SceneBehaviour};
     pub use crate::scene_manager::scene_access::SceneAccess;
@@ -224,6 +226,20 @@ pub mod scene_manager {
     pub mod scene_nodes;
 }
 
+/// The light and what's around the world - `app.environment`: the sky, the
+/// ambient light, the sun's shadows. See docs/engine_structure.md.
+pub mod environment {
+    pub mod environment;
+    pub(crate) mod lighting;
+    pub mod shadows;
+    pub mod sky;
+    pub mod skybox;
+
+    pub use environment::{Environment, EnvironmentDebug};
+    pub use shadows::{ShadowFilter, Shadows};
+    pub use sky::{Sky, SkyboxFaces};
+}
+
 pub mod rendering {
     pub mod debug_views;
     pub mod instance_management;
@@ -239,19 +255,14 @@ pub mod rendering {
         pub(crate) mod projection;
         pub(crate) mod uniform;
     }
-    pub mod enviroment {
-        pub mod environment;
-        pub mod light;
-        pub mod skybox_renderer;
-    }
     pub mod models {
         pub mod model;
     }
     pub mod render_pipeline {
         pub mod culling;
+        pub(crate) mod shadow_casting;
         pub(crate) mod draw_list;
         pub mod render_pass;
-        pub mod shadow_renderer;
     }
 }
 

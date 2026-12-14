@@ -67,7 +67,7 @@ Two costs were found by measuring and fixed before these numbers:
 
 ### Shadow cascades (2026-12-13)
 
-Measured in Project Skies' play scene (1920x1080, vsync off), not the benchmark. Each shadow cascade's view from the sun was its own uniform buffer, written with its own `queue.write_buffer` every frame. Its matrix is camera-relative, so it changes on every frame the camera moves and can't be skipped. Now all cascades share one buffer, each at its own aligned offset (`SunViews` in shadow_renderer.rs), written once a frame:
+Measured in Project Skies' play scene (1920x1080, vsync off), not the benchmark. Each shadow cascade's view from the sun was its own uniform buffer, written with its own `queue.write_buffer` every frame. Its matrix is camera-relative, so it changes on every frame the camera moves and can't be skipped. Now all cascades share one buffer, each at its own aligned offset (`SunViews` in environment/shadows.rs), written once a frame:
 
 | | Before | After |
 |---|---|---|

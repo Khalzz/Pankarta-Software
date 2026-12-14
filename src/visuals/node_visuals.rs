@@ -293,8 +293,8 @@ impl App {
         let screen = [self.window.pixel_size.width as f32, self.window.pixel_size.height as f32];
         let crate::core::gpu::Gpu { device, queue, .. } = &self.gpu;
         let shaders = &mut self.shaders;
-        let crate::core::frame::Frame { overlay_materials, depth: depth_render, .. } = &mut self.frame;
-        let Renderer { node_visuals: visuals, camera_resources, light, .. } = &mut self.renderer;
+        let crate::core::frame::Frame { overlay_materials, depth: depth_render, light, .. } = &mut self.frame;
+        let Renderer { node_visuals: visuals, camera_resources, .. } = &mut self.renderer;
 
         let mut line_count = 0;
         if let Some(lines) = &mut visuals.world_lines {
@@ -351,8 +351,8 @@ impl App {
         let screen = [self.window.pixel_size.width as f32, self.window.pixel_size.height as f32];
         let crate::core::gpu::Gpu { device, queue, .. } = &self.gpu;
         let shaders = &mut self.shaders;
-        let crate::core::frame::Frame { overlay_materials, .. } = &mut self.frame;
-        let Renderer { node_visuals: visuals, camera_resources, light, shapes_2d, .. } = &mut self.renderer;
+        let crate::core::frame::Frame { overlay_materials, light, .. } = &mut self.frame;
+        let Renderer { node_visuals: visuals, camera_resources, shapes_2d, .. } = &mut self.renderer;
         if visuals.runs_2d.is_empty() {
             return;
         }

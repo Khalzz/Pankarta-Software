@@ -143,7 +143,7 @@ One side effect: a **model** that a behaviour adds to its node *inside `on_spawn
 
 ### Settings a factory changes wait until the scene opens
 
-A factory may call `app.renderer.set_environment(..)`, `set_ambient_light`, `set_shadows`, `app.physics.set_gravity` / `set_timestep`, or `app.particles.set_wind` / `set_sea_level`. Since the scene can now be built while another one is running, the engine:
+A factory may call `app.environment.set_sky(..)`, `set_ambient_light`, `set_shadows`, `app.physics.set_gravity` / `set_timestep`, or `app.particles.set_wind` / `set_sea_level`. Since the scene can now be built while another one is running, the engine:
 - notes what the factory changed,
 - puts the running scene's values back right away,
 - applies only the changed ones when the new scene opens.

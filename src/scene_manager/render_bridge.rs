@@ -11,7 +11,7 @@ use crate::core::app::App;
 use crate::asset_manager::models::{self, DoubleSidedMeshes, ModelSource};
 use crate::rendering::instance_management::{create_instance_buffer, instance_capacity, InstanceData, InstanceRaw, MeshMaterials, ModelDataInstance};
 use crate::rendering::models::model::object_name as loaded_object_name;
-use crate::rendering::render_pipeline::shadow_renderer::hash_floats;
+use crate::common::hash::hash_floats;
 use crate::core::shader_library::STANDARD;
 
 use super::node::properties::{Material, Mesh, Model, Transform3D};

@@ -40,7 +40,7 @@ struct Light {
     camera_position: vec3<f32>,
     ambient: vec3<f32>,
     // How much of `ambient` reaches a surface facing straight down (see
-    // Renderer::set_ambient_ground).
+    // Environment::set_ambient_ground).
     ambient_ground: f32,
     // Where a camera-relative position falls in each cascade's shadow map;
     // (x) how many cascades there are this frame (0: no shadows), (y) a

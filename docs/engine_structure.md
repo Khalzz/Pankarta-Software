@@ -15,7 +15,7 @@ time, logging and profiling. Without these nothing starts or draws a frame.
 | `app.rs` | `App`: creating everything, the loop, and the order each frame runs in. |
 | `window/` | The window, its mode, the display and the mouse cursor. |
 | `gpu.rs`, `graphics_backend.rs` | `Gpu` (`app.gpu`: the device, queue, surface and its settings, vsync, `backend()`), GPU helpers (`grow_buffer`, pipelines), and which graphics API is used. |
-| `frame/` | `app.frame`: the frame plan (`plan.rs`, what a frame draws, in order), the images its steps draw into and read (the depth buffer, `depth.rs`'s depth copy and view, `blur.rs`'s world image and blur, the game's own targets from `add_target`), the GPU timer and the frame log (`app.frame.stats()`). |
+| `frame/` | `app.frame`: the frame plan (`plan.rs`, what a frame draws, in order), the images its steps draw into and read (the depth buffer, `depth.rs`'s depth copy and view, `blur.rs`'s world image and blur, the game's own targets from `add_target`), the light slot (`light.rs`), the GPU timer and the frame log (`app.frame.stats()`). |
 | `shader_library.rs` | `app.shaders`: every shader and material, compiled and kept by key. `app.frame` hands it the images shaders read when they're rebuilt. |
 | `texture.rs` | `Texture`, the GPU image type every system uses. |
 | `timing.rs` | `app.time`. |
@@ -24,11 +24,18 @@ time, logging and profiling. Without these nothing starts or draws a frame.
 A game reaches them as `pankarta_software::core::...`, for example
 `core::app::App` (also in the prelude) and `core::window::WindowMode`.
 
+### Slots
+
+Some GPU data is read by many systems: the light (models, particles, water)
+and the camera (everything drawn in the world). Core owns these as slots in
+`core/frame/`, one system fills each, and the rest only read it, so no system
+reads another. The light slot (`app.frame.light`) is filled by the environment
+every frame. The camera buffer is still in `Renderer` and becomes a slot with
+`world3d`.
+
 `Renderer` (`app.renderer`) is not core. It is being split into its owners:
-`environment` (lights, shadows, sky, ambient), `world3d` (models, cameras, 3D
-text and lines), `canvas` (2D, including the UI) and `gizmos`. Until then it
-also holds the camera and light buffers every 3D shader reads. Those become
-slots in `core/frame/` that the systems fill, so no system reads another.
+`world3d` (models, cameras, 3D text and lines, what casts shadows), `canvas`
+(2D, including the UI) and `gizmos`.
 
 ## common: plain shared types
 
@@ -52,7 +59,8 @@ holds everything about itself, including how it is drawn and its debug view.
 | `gizmos/` | `app.gizmos` (shapes, icons, text in the world for one frame or a while), plus `lines.rs`: `Lines`/`Faces` and the renderers that draw them. Its shaders are in `gizmos/shaders/`. |
 | `visuals/` | Drawing things that aren't 3D models: `Shape2D`, thick lines, SDF text, node visuals and render sets. Its shader is in `visuals/shaders/`. |
 | `physics/` | Bodies, colliders, the world. `app.physics.debug` says which physics gizmos are on, and `debug_draw.rs` draws them with physics' own line and face renderers. |
-| `rendering/` | The 3D world (`app.renderer`): cameras, lights, models, the render pipeline and its debug views (wireframe, depth, shadow cascades, in `app.renderer.debug`). |
+| `environment/` | `app.environment`: the sky (`Sky`, `set_sky`; `sky.rs`, `skybox.rs`), the ambient light, the sun's shadow maps and cascades (`shadows.rs`, `set_shadows`) and their debug views (`app.environment.debug`). `lighting.rs` fills the light slot each frame from the scene's sun (a directional `Light` node). |
+| `rendering/` | The 3D world (`app.renderer`): cameras, models, the render pipeline, what casts shadows (`shadow_casting.rs`: the casting pipelines and which casters held still) and its debug views (wireframe, depth, in `app.renderer.debug`). |
 
 Physics has its own line and face renderers, not the ones in `Renderer`, because
 a `LineRenderer` keeps one vertex buffer: two draws with the same one in one pass

@@ -63,7 +63,7 @@ struct OrthographicScene {
 
 impl OrthographicScene {
     fn new(scene: &mut Scene, app: &mut App) -> Self {
-        app.renderer.set_environment(Environment::ProceduralSky { sun: true });
+        app.environment.set_sky(Sky::Procedural { sun: true });
 
         let mut nodes = vec![
             Node::new("ground")
@@ -132,11 +132,11 @@ impl OrthographicScene {
         scene.select_camera(name);
         // Shadows are drawn within `distance` of the camera. The orthographic
         // views see much more of the ground at once, so they draw farther.
-        let mut shadows = app.renderer.shadows();
+        let mut shadows = app.environment.shadows();
         shadows.distance = if view == 0 { Shadows::default().distance } else { 120.0 };
         // The nearest map grows with it - each 3 times the one before.
         shadows.near = if view == 0 { Shadows::default().near } else { 120.0 / 27.0 };
-        app.renderer.set_shadows(shadows);
+        app.environment.set_shadows(shadows);
     }
 
     fn view_text(&self, scene: &mut Scene) -> String {

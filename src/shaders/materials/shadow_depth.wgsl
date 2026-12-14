@@ -1,4 +1,4 @@
-// The shadow pass (see engine::rendering::render_pipeline::shadow_renderer):
+// The shadow pass (see environment::shadows and render_pipeline::shadow_casting):
 // every shadow caster's depth, seen from the sun. Bound like the model
 // pipelines - 0 the mesh's texture, 1 the camera (here the cascade's view
 // from the sun), 2 the mesh's transform - so a material whose own vertex()

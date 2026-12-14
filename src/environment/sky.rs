@@ -1,11 +1,11 @@
 use wgpu::{BindGroupLayout, Device, Queue, SurfaceConfiguration};
 
 use crate::asset_manager::load_asset_binary;
-use crate::rendering::enviroment::skybox_renderer::SkyboxRender;
+use crate::environment::skybox::SkyboxRender;
 use crate::core::texture::Texture;
 use crate::common::color::Color;
 
-/// The clear color of `Environment::default()`.
+/// The clear color of `Sky::default()`.
 pub const DEFAULT_CLEAR_COLOR: Color = Color::Rgb(89, 124, 149);
 
 /// `color` as the GPU clears to it: made linear first when the screen
@@ -29,10 +29,10 @@ pub struct SkyboxFaces {
     pub nz: String,
 }
 
-/// What's drawn behind everything - `app.renderer.set_environment`. One for
+/// What's drawn behind everything - `app.environment.set_sky`. One for
 /// every scene, until it's set again.
 #[derive(Debug, Clone, PartialEq)]
-pub enum Environment {
+pub enum Sky {
     /// A plain color - nothing drawn, the screen just cleared to it.
     Color(Color),
     Skybox(SkyboxFaces),
@@ -41,18 +41,18 @@ pub enum Environment {
     /// `SkyboxRender::new_procedural`. `sun`: whether the sun's disc and glow
     /// are drawn in it - pointing the way the lighting comes from - or it's
     /// just the sky.
-    ProceduralSky { sun: bool },
+    Procedural { sun: bool },
 }
 
-impl Default for Environment {
+impl Default for Sky {
     fn default() -> Self {
-        Environment::Color(DEFAULT_CLEAR_COLOR)
+        Sky::Color(DEFAULT_CLEAR_COLOR)
     }
 }
 
-/// An `Environment` built and ready to draw - its skybox's textures loaded
-/// (see `prepare_environment`).
-pub struct PreparedEnvironment {
+/// An `Sky` built and ready to draw - its skybox's textures loaded
+/// (see `prepare_sky`).
+pub struct PreparedSky {
     pub skybox: Option<SkyboxRender>,
     pub clear_color: wgpu::Color,
 }
@@ -72,16 +72,16 @@ pub fn load_texture_cube(file_names: [&str; 6], device: &wgpu::Device, queue: &w
 /// no `&mut App`, so it can run on a scene's loading thread (Device/Queue are
 /// cheap, Arc-backed clones). `camera_bind_group_layout` is the one piece
 /// `SkyboxRender::new` needs out of the camera's resources.
-pub fn prepare_environment(device: &Device, queue: &Queue, camera_bind_group_layout: &BindGroupLayout, config: &SurfaceConfiguration, environment: Environment) -> PreparedEnvironment {
+pub fn prepare_sky(device: &Device, queue: &Queue, camera_bind_group_layout: &BindGroupLayout, config: &SurfaceConfiguration, environment: Sky) -> PreparedSky {
     let srgb = config.format.is_srgb();
     let default_clear = clear_color(DEFAULT_CLEAR_COLOR, srgb);
     match environment {
-        Environment::Color(color) => PreparedEnvironment { skybox: None, clear_color: clear_color(color, srgb) },
-        Environment::ProceduralSky { sun } => PreparedEnvironment {
+        Sky::Color(color) => PreparedSky { skybox: None, clear_color: clear_color(color, srgb) },
+        Sky::Procedural { sun } => PreparedSky {
             skybox: Some(SkyboxRender::new_procedural(device, config, camera_bind_group_layout, sun)),
             clear_color: default_clear,
         },
-        Environment::Skybox(faces) => {
+        Sky::Skybox(faces) => {
             let texture = load_texture_cube(
                 [&faces.px, &faces.nx, &faces.py, &faces.ny, &faces.pz, &faces.nz],
                 device,
@@ -89,13 +89,13 @@ pub fn prepare_environment(device: &Device, queue: &Queue, camera_bind_group_lay
             );
 
             match texture {
-                Ok(texture) => PreparedEnvironment {
+                Ok(texture) => PreparedSky {
                     skybox: Some(SkyboxRender::new(device, config, camera_bind_group_layout, texture)),
                     clear_color: default_clear,
                 },
                 Err(err) => {
                     eprintln!("Skybox faces couldn't be loaded, falling back to clear color: {err}");
-                    PreparedEnvironment { skybox: None, clear_color: default_clear }
+                    PreparedSky { skybox: None, clear_color: default_clear }
                 }
             }
         }

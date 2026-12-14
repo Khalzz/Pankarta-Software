@@ -1,9 +1,15 @@
-use wgpu::{util::DeviceExt, BindGroup, BindGroupLayout, Buffer, Device, RenderPipeline, SurfaceConfiguration};
+//! The light slot (`app.frame.light`): the GPU buffer of this frame's light
+//! - the sun, the ambient light, the shadow maps - that everything lit reads
+//! (group 3 of every model pipeline). The environment fills it every frame
+//! (see environment::lighting); the systems that draw only read it.
 
-use crate::rendering::render_pipeline::shadow_renderer::MAX_CASCADES;
-use crate::rendering::{camera::handler::CameraResources, models::model::{self, Vertex}};
+use wgpu::{util::DeviceExt, BindGroup, BindGroupLayout, Buffer, Device};
+
 use crate::core::texture::Texture;
-use crate::core::gpu as rendering_utils;
+
+/// The most shadow maps there can be - the light's uniform has room for
+/// this many.
+pub const MAX_CASCADES: usize = 6;
 
 // Byte layout has to match WGSL's own struct-member-offset rule exactly
 // (roundUp(align(member), offset(end of previous member)) - see
@@ -45,14 +51,14 @@ pub struct LightUniform {
     // wherever the camera happens to be.
     pub camera_position: [f32; 3],
     pub _padding2: u32,
-    // The light from the whole sky - see `Renderer::set_ambient_light`.
+    // The light from the whole sky - see `Sky::set_ambient_light`.
     pub ambient: [f32; 3],
     // How much of `ambient` reaches a surface facing straight down (1: as
-    // much as one facing up) - see `Renderer::set_ambient_ground`. Shaders
+    // much as one facing up) - see `Sky::set_ambient_ground`. Shaders
     // that don't declare it read it as padding.
     pub ambient_ground: f32,
     // Each cascade's view-projection - where a camera-relative position
-    // falls in its shadow map (see render_pipeline::shadow_renderer).
+    // falls in its shadow map (see environment::shadows).
     pub shadow_view_proj: [[[f32; 4]; 4]; MAX_CASCADES],
     // How many cascades there are this frame (0: no shadows), one texel in a
     // map's 0..1 coordinates, how soft the edges are, in texels
@@ -82,24 +88,19 @@ pub struct LightRenderData {
     /// Binds `no_shadows_buffer` - the "transparent" pass draws with it when
     /// shadows don't fall on see-through meshes (`Shadows::on_transparent`).
     pub no_shadows_bind_group: BindGroup,
-    pub render_pipeline: RenderPipeline
 }
 
-/// # Light
-/// This struct is dedicated for light creation and rendering of them.
-/// 
-/// ## Values:
-/// - uniform: The uniform data that will be given to the shader to render the light
-pub struct Light {
+/// See the module doc. `uniform` is written to `rendering_data.buffer` once
+/// a frame.
+pub struct LightSlot {
     pub uniform: LightUniform,
-    pub rendering_data: LightRenderData
-
+    pub rendering_data: LightRenderData,
 }
 
-impl Light {
+impl LightSlot {
     /// `shadow_map` is the sun's maps (see ShadowRender) - bound next to the
     /// uniform, so everything drawing with the light can read them.
-    pub fn new(device: &Device, config: &SurfaceConfiguration, camera: &CameraResources, shadow_map: &Texture) -> Self {
+    pub fn new(device: &Device, shadow_map: &Texture) -> Self {
         let uniform = LightUniform {
             position: [0.0, 5.0, 0.0],
             _padding: 0,
@@ -139,30 +140,6 @@ impl Light {
         );
         let no_shadows_bind_group = Self::create_bind_group(device, &bind_group_layout, &no_shadows_buffer, &stand_in);
 
-        let render_pipeline = {
-            let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some("Light Pipeline Layout"),
-                bind_group_layouts: &[&camera.bind_group_layout, &bind_group_layout],
-                push_constant_ranges: &[],
-            });
-
-            let shader = wgpu::ShaderModuleDescriptor {
-                label: Some("Light Shader"),
-                source: wgpu::ShaderSource::Wgsl(include_str!("../../shaders/environment/light.wgsl").into()),
-            };
-            
-            rendering_utils::create_render_pipeline(
-                &device,
-                &layout,
-                config.format,
-                Some(Texture::DEPTH_FORMAT),
-                &[model::ModelVertex::desc()],
-                shader,
-                Some(wgpu::Face::Back),
-                true,
-            )
-        };
-
         let rendering_data = LightRenderData {
             bind_group_layout,
             bind_group,
@@ -170,7 +147,6 @@ impl Light {
             buffer,
             no_shadows_buffer,
             no_shadows_bind_group,
-            render_pipeline,
         };
 
         Self {

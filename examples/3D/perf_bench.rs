@@ -113,7 +113,7 @@ struct Bench {
 
 impl Bench {
     fn new(scene: &mut Scene, app: &mut App) -> Self {
-        app.renderer.set_environment(Environment::ProceduralSky { sun: true });
+        app.environment.set_sky(Sky::Procedural { sun: true });
 
         let mut nodes = vec![
             Node::new("ground")

@@ -255,9 +255,9 @@ impl ModelViewer {
         shadows.blur = preset.blur;
         // What the presets' fades are described with - the 5x5 filter.
         shadows.softness = 2.0;
-        app.renderer.set_shadows(shadows);
+        app.environment.set_shadows(shadows);
         // 0.45 is the engine's default; 1 the old flat ambient.
-        app.renderer.set_ambient_ground(if self.sky_ground_ambient { 0.45 } else { 1.0 });
+        app.environment.set_ambient_ground(if self.sky_ground_ambient { 0.45 } else { 1.0 });
     }
 
     // The way the sunlight travels - from the sun, toward the plane.

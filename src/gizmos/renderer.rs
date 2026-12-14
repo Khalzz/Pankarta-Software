@@ -559,8 +559,8 @@ impl App {
         let screen = [self.window.pixel_size.width as f32, self.window.pixel_size.height as f32];
         let crate::core::gpu::Gpu { device, queue, .. } = &self.gpu;
         let shaders = &mut self.shaders;
-        let crate::core::frame::Frame { overlay_materials, depth: depth_render, .. } = &mut self.frame;
-        let Renderer { gizmo_renderer: renderer, camera_resources, light, .. } = &mut self.renderer;
+        let crate::core::frame::Frame { overlay_materials, depth: depth_render, light, .. } = &mut self.frame;
+        let Renderer { gizmo_renderer: renderer, camera_resources, .. } = &mut self.renderer;
         if renderer.drawn || renderer.is_empty() {
             return;
         }

@@ -9,7 +9,7 @@ use std::time::Instant;
 
 use crate::core::app::App;
 use crate::asset_manager::models;
-use crate::rendering::enviroment::environment::Environment;
+use crate::environment::sky::Sky;
 use crate::scene_manager::manager::{Factory, OpenRequest, SceneManager, UNNAMED_SCENE};
 
 use super::assets::{LoadedAssets, UsedAssets};
@@ -42,7 +42,7 @@ impl SceneManager {
         // A skybox reads its textures from disk, so it loads with the rest.
         // A color or the procedural sky is built on the spot when it opens.
         let environment = settings.environment()
-            .filter(|environment| matches!(environment, Environment::Skybox(_)) && **environment != app.renderer.prepared_from)
+            .filter(|environment| matches!(environment, Sky::Skybox(_)) && **environment != app.environment.prepared_from)
             .cloned();
         let uses = UsedAssets { models: assets.keys.clone(), images: image_paths, textures: assets.textures.clone() };
         let list = LoadList { models: assets.models, collision_meshes: assets.collision_meshes, images, textures, environment };
@@ -157,8 +157,8 @@ impl SceneManager {
         app.assets.images.adopt(loaded.images);
         app.assets.textures.adopt(loaded.textures);
         if let Some((environment, prepared)) = loaded.environment {
-            app.renderer.prepared_environment = prepared;
-            app.renderer.prepared_from = environment;
+            app.environment.prepared_sky = prepared;
+            app.environment.prepared_from = environment;
         }
         app.assets.collision_meshes.adopt(loaded.collision_meshes);
         {

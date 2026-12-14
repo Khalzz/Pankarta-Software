@@ -29,7 +29,7 @@ async fn main() {
 
     app.gpu.set_vsync(false);
 
-    app.renderer.set_ambient_light([0.8, 0.8, 0.8]);
+    app.environment.set_ambient_light([0.8, 0.8, 0.8]);
 
     // The game's default controls, shipped with it - then where the player's
     // own rebinds are kept, in their user folder (writable wherever the game

@@ -178,7 +178,7 @@ struct ParticlesScene {
 
 impl ParticlesScene {
     fn new(scene: &mut Scene, app: &mut App) -> Self {
-        app.renderer.set_environment(Environment::ProceduralSky { sun: true });
+        app.environment.set_sky(Sky::Procedural { sun: true });
 
         let ground = Node::new("ground")
             .with_property(Transform3D::default())

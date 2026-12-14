@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 
 use crate::asset_manager::models::ModelLoad;
-use crate::rendering::enviroment::environment::{Environment, PreparedEnvironment};
+use crate::environment::sky::{Sky, PreparedSky};
 use crate::rendering::models::model::Model as LoadedModel;
 use crate::asset_manager::collision::FileMeshes;
 
@@ -42,7 +42,7 @@ pub(crate) struct LoadedAssets {
     pub collision_meshes: Vec<(String, Result<FileMeshes, String>)>,
     pub images: Vec<(String, Result<crate::asset_manager::Image, String>)>,
     pub textures: Vec<(String, Result<crate::asset_manager::ModelTexture, String>)>,
-    pub environment: Option<(Environment, PreparedEnvironment)>,
+    pub environment: Option<(Sky, PreparedSky)>,
 }
 
 impl LoadedAssets {

@@ -10,7 +10,7 @@
 
 use pankarta_software::core::app::App;
 use pankarta_software::prelude::{Node, UiLayer};
-use pankarta_software::rendering::enviroment::environment::Environment;
+use pankarta_software::environment::sky::Sky;
 use pankarta_software::scene_manager::scene::{Scene, SceneBehaviour};
 use pankarta_software::common::color::Color;
 use pankarta_software::ui::ui_node::{Style, UiNode};
@@ -88,7 +88,7 @@ impl UiShowcase {
         // No camera set up here - the engine gives the scene its default one
         // (at the origin, unrotated). Behind the UI, the procedural sky - a
         // computed clear-day gradient, no images - without its sun.
-        app.renderer.set_environment(Environment::Color(Color::Rgb(0, 89, 149)));
+        app.environment.set_sky(Sky::Color(Color::Rgb(0, 89, 149)));
 
         // A card of buttons - the base style first, then styles made from it.
         let buttons = card(&CardStyle::default())

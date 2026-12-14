@@ -91,34 +91,34 @@ fn switch(on: bool, set: fn(&mut App, bool)) -> UiNode {
 /// The menu, closed: its layer over the HUD, keeping clicks from the world
 /// while it's open.
 pub fn menu_node(app: &App, choice: &ShadowChoice) -> Node {
-    let shadows = app.renderer.shadows();
+    let shadows = app.environment.shadows();
     let mut settings = card(&CardStyle::default())
         .set_child("title", text("Shadows", &heading()))
         .set_child("enabled", row("Shadows", switch(shadows.enabled, |app, on| {
-            let mut shadows = app.renderer.shadows();
+            let mut shadows = app.environment.shadows();
             shadows.enabled = on;
-            app.renderer.set_shadows(shadows);
+            app.environment.set_shadows(shadows);
         })));
     for (setting, name) in SETTINGS.iter().enumerate() {
         let options = options(setting);
         let options: Vec<&str> = options.iter().map(String::as_str).collect();
         let picker = dropdown(&options, choice.0[setting], &DropdownStyle::default().width(170.0))
             .on_select(move |_node, _scene, app, index| {
-                let shadows = app.renderer.shadows();
+                let shadows = app.environment.shadows();
                 let mut choice = ShadowChoice::of(&shadows);
                 choice.0[setting] = index;
-                app.renderer.set_shadows(choice.shadows(shadows));
+                app.environment.set_shadows(choice.shadows(shadows));
             });
         settings = settings.set_child(format!("setting{setting}"), row(name, picker));
     }
     settings = settings
         .set_child("on_transparent", row("On see-through", switch(shadows.on_transparent, |app, on| {
-            let mut shadows = app.renderer.shadows();
+            let mut shadows = app.environment.shadows();
             shadows.on_transparent = on;
-            app.renderer.set_shadows(shadows);
+            app.environment.set_shadows(shadows);
         })))
-        .set_child("cascade_tint", row("Tint by map", switch(app.renderer.debug.shadow_cascades, |app, on| {
-            app.renderer.debug.shadow_cascades = on;
+        .set_child("cascade_tint", row("Tint by map", switch(app.environment.debug.shadow_cascades, |app, on| {
+            app.environment.debug.shadow_cascades = on;
         })))
         .set_child("note", text("Keys 1-7, F6 and F7 change these too.", &muted()));
 
@@ -173,11 +173,11 @@ pub fn update_menu(scene: &mut Scene, app: &App, choice: &ShadowChoice) {
     if !layer.is_visible() {
         return;
     }
-    let shadows = app.renderer.shadows();
+    let shadows = app.environment.shadows();
     for (path, on) in [
         ("settings/enabled/widget", shadows.enabled),
         ("settings/on_transparent/widget", shadows.on_transparent),
-        ("settings/cascade_tint/widget", app.renderer.debug.shadow_cascades),
+        ("settings/cascade_tint/widget", app.environment.debug.shadow_cascades),
         ("times/measure/widget", profile::is_enabled()),
     ] {
         if let Some(node) = layer.get_mut(path) {

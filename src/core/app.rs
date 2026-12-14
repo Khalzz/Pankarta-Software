@@ -17,15 +17,16 @@ use crate::physics::PhysicsWorld;
 use crate::core::tooling::egui_overlay::DebugUi;
 use crate::gizmos::Gizmos;
 use crate::core::graphics_backend::GraphicsBackend;
-use crate::rendering::enviroment::environment::PreparedEnvironment;
 use crate::rendering::instance_management::{InstanceRaw, MeshMaterials, PoseSlot, ShadowRun};
-use crate::rendering::render_pipeline::shadow_renderer::{hash_floats, Held, ShadowFilter};
+use crate::common::hash::hash_floats;
+use crate::rendering::render_pipeline::shadow_casting::Held;
 use crate::rendering::renderer::Renderer;
 use crate::core::gpu::Gpu;
 use crate::core::frame::Frame;
+use crate::core::frame::light::LightSlot;
+use crate::environment::Environment;
 use crate::core::shader_library::ShaderLibrary;
 use crate::ui::ui::Ui;
-use crate::scene_manager::node::properties::{Light, LightKind};
 use crate::scene_manager::scene_access::SceneChanges;
 use crate::scene_manager::manager::SceneManager;
 use crate::scene_manager::scene::{FrameContext, Scene};
@@ -62,8 +63,11 @@ pub struct Size {
     - assets: the assets folder - models are named by their path in it.
     - gpu: the GPU device and queue, and the window's surface (size,
       format, vsync - see Gpu).
-    - renderer: the 3D world and how it's drawn - and what's drawn behind
-      everything (set_environment).
+    - shaders: every shader and material (see ShaderLibrary).
+    - frame: the frame plan, the images it draws into, frame times (see Frame).
+    - environment: the sky, the ambient light, the sun's shadows (see
+      Environment).
+    - renderer: the 3D world and how it's drawn.
     - scene_manager: the scenes, and the one open now.
     - physics: the open scene's physics world, and the gravity and timestep
       every scene runs with (see PhysicsWorld).
@@ -89,6 +93,8 @@ pub struct App {
     pub shaders: ShaderLibrary,
     /// What a frame draws, and the images it draws into - see core::frame.
     pub frame: Frame,
+    /// The sky, the ambient light, the sun's shadows - see environment.
+    pub environment: Environment,
     pub renderer: Renderer,
     pub assets: AssetManager,
     pub scene_manager: SceneManager,
@@ -124,7 +130,9 @@ impl App {
         let gpu = Gpu::new(&window, backend).await?;
         let renderer = Renderer::new(&gpu);
         let mut shaders = renderer.shader_library(&gpu);
-        let mut frame = Frame::new(&gpu);
+        let environment = Environment::new(&gpu, &renderer.camera_resources.bind_group_layout);
+        let light = LightSlot::new(&gpu.device, &environment.shadows.map);
+        let mut frame = Frame::new(&gpu, light);
         frame.hand_to_shaders(&mut shaders);
         let particles = ParticleRenderer::new(&gpu.device, &gpu.queue, gpu.config.format, &renderer.camera_resources.bind_group_layout, &frame.depth.foam_depth_copy.view);
 
@@ -145,6 +153,7 @@ impl App {
             gpu,
             shaders,
             frame,
+            environment,
             renderer,
             assets,
             scene_manager: SceneManager::new(),
@@ -207,104 +216,6 @@ impl App {
         self.ui.relayout();
     }
 
-    /// The environment drawn now (see `Renderer::set_environment`).
-    pub(crate) fn current_environment(&self) -> &PreparedEnvironment {
-        &self.renderer.prepared_environment
-    }
-
-    /// The active scene's sun: toward it (normalized), the light it gives,
-    /// and whether it casts shadows - from its first node with a directional
-    /// `Light` and a `Transform3D`, which shines along the node's -Z. None:
-    /// no sun.
-    fn sun(&self) -> Option<(Vector3<f32>, [f32; 3], bool)> {
-        let content = self.scene_manager.content()?;
-        content.nodes.iter().find_map(|node| {
-            let light = node.get_property::<Light>().filter(|light| light.kind == LightKind::Directional)?;
-            let transform = node.transform_3d()?;
-            let toward = transform.rotation * Vector3::z();
-            Some((toward, light.radiance(), light.shadows))
-        })
-    }
-
-    /// Builds the environment again when it changed - unless a scene's
-    /// assets are loading, which builds it with them - and fills the light
-    /// buffer and the sky's sun disc from the active scene's sun.
-    fn update_lighting(&mut self, camera_position: Vector3<f32>) {
-        if self.renderer.environment() != &self.renderer.prepared_from && !self.scene_manager.is_switching() {
-            let _timed = crate::core::tooling::profile::scope("build environment (sky)");
-            let environment = self.renderer.environment().clone();
-            self.renderer.prepared_environment = self.renderer.prepare_environment(environment.clone());
-            self.renderer.prepared_from = environment;
-        }
-
-        // The sun is infinitely far away - its direction is placed that far
-        // along in the shaders' camera-relative space, so it's one fixed
-        // direction for every surface on screen. The sky's sun disc follows
-        // the same direction, so disc, lighting and glint all agree. No sun:
-        // no sunlight, no disc - only the ambient light.
-        const SUN_DISTANCE: f32 = 1.0e9;
-        let finding = crate::core::tooling::profile::scope("lighting: find sun");
-        let sun = self.sun();
-        drop(finding);
-        if let Some((toward, radiance, _)) = sun {
-            let light_position = toward * SUN_DISTANCE;
-            self.renderer.light.uniform.position = [light_position.x, light_position.y, light_position.z];
-            self.renderer.light.uniform.color = radiance;
-        } else {
-            self.renderer.light.uniform.color = [0.0; 3];
-        }
-
-        // The sun's shadows - only with a camera to see them (the shadow map
-        // follows it). Without, the shaders treat everything as sunlit.
-        let has_camera = self.scene_manager.cameras().is_some_and(|cameras| cameras.has_active_camera());
-        // A camera at no real place (not a number, or past any world) has no
-        // maps to fit around it - fitting them would divide by nothing - so
-        // no shadows until it's somewhere again.
-        const MAX_CAMERA: f32 = 1.0e8;
-        let placed = camera_position.iter().all(|value| value.is_finite() && value.abs() < MAX_CAMERA);
-        if has_camera && !placed {
-            static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-            if !SAID.swap(true, std::sync::atomic::Ordering::Relaxed) {
-                eprintln!("shadows: the active camera is at {camera_position:?} - no shadows while it's there (said once)");
-            }
-        }
-        let has_camera = has_camera && placed;
-        let shadowing = sun.filter(|(_, _, shadows)| *shadows && has_camera && self.renderer.shadows().enabled);
-        self.renderer.shadows.active = shadowing.is_some();
-        let cascades_scope = crate::core::tooling::profile::scope("lighting: shadow cascades");
-        if let Some((toward, _, _)) = shadowing {
-            let settings = self.renderer.shadows();
-            let fit = self.renderer.shadows.update(&self.gpu.queue, toward, camera_position, &settings);
-            let cascades = self.renderer.shadows.cascades.len() as f32;
-            let resolution = self.renderer.shadows.resolution() as f32;
-            self.renderer.light.uniform.shadow_view_proj = fit.view_proj;
-            self.renderer.light.uniform.shadow_cascades = std::array::from_fn(|index| [fit.texel[index], fit.radius[index], 0.0, 0.0]);
-            self.renderer.light.uniform.shadow_params = [cascades, 1.0 / resolution, settings.softness, settings.blur.max(0.0)];
-        } else {
-            self.renderer.light.uniform.shadow_params[0] = 0.0;
-        }
-        drop(cascades_scope);
-        let _writing = crate::core::tooling::profile::scope("lighting: write buffers");
-        self.renderer.light.uniform.shadow_debug[0] = if self.renderer.debug.shadow_cascades { 1.0 } else { 0.0 };
-        self.renderer.light.uniform.shadow_debug[1] = if self.renderer.shadows().filter == ShadowFilter::Scattered { 1.0 } else { 0.0 };
-        self.renderer.light.uniform.ambient = self.renderer.ambient_light();
-        self.renderer.light.uniform.ambient_ground = self.renderer.ambient_ground();
-        self.renderer.light.uniform.time = self.time.shader_time();
-        self.renderer.light.uniform.camera_position = camera_position.into();
-        self.gpu.queue.write_buffer(&self.renderer.light.rendering_data.buffer, 0, bytemuck::cast_slice(&[self.renderer.light.uniform]));
-        // The same light, unshadowed - for see-through meshes when shadows
-        // don't fall on them (Shadows::on_transparent).
-        if !self.renderer.shadows().on_transparent {
-            let mut unshadowed = self.renderer.light.uniform;
-            unshadowed.shadow_params[0] = 0.0;
-            self.gpu.queue.write_buffer(&self.renderer.light.rendering_data.no_shadows_buffer, 0, bytemuck::cast_slice(&[unshadowed]));
-        }
-        let queue = self.gpu.queue.clone();
-        if let Some(skybox) = self.renderer.prepared_environment.skybox.as_mut() {
-            skybox.set_sun(&queue, sun.map(|(toward, _, _)| toward));
-        }
-    }
-
     /// Feeds every node's `Emitter` (at wherever the node is being
     /// drawn this frame) to the particle renderer - see ParticleRenderer::
     /// update. Once per frame, after the camera has moved.
@@ -315,7 +226,7 @@ impl App {
         }
         let active = cameras.active();
         let camera_position = active.camera.position().coords;
-        let light = &self.renderer.light.uniform;
+        let light = &self.frame.light.uniform;
         let frame = ParticleFrameInfo {
             camera_position,
             camera_view: active.camera.calc_matrix(),
@@ -718,7 +629,7 @@ impl App {
     /// the shadow casters holding still (see `Held`) come first,
     /// then the moving ones, then the ones that don't cast - the runs the
     /// shadow pass draws (ModelDataInstance::shadow_runs; see
-    /// render_pipeline::shadow_renderer for why the still ones are kept
+    /// environment::shadows for why the still ones are kept
     /// apart).
     fn write_instance_buffers(&mut self, camera_position: Vector3<f32>) {
         // One instance: its material, what it is to the shadows (0 a still
@@ -735,7 +646,7 @@ impl App {
         let mut model_instances: FxHashMap<&str, Vec<Placed>> = FxHashMap::default();
         // Updated in place - every instance has its entry, so one left over
         // (its instance gone) makes there more entries than instances.
-        let mut poses = std::mem::take(&mut self.renderer.shadows.poses);
+        let mut poses = std::mem::take(&mut self.renderer.shadow_casting.poses);
         // Whether a material's shader (an instance's, or one of its meshes')
         // moves vertices in the shadow pass - asked once a frame each, not
         // per instance.
@@ -743,7 +654,7 @@ impl App {
         let now = std::time::Instant::now();
         // Every drawn model's meshes' places on it, which an animation moves
         // while its nodes stay where they are.
-        let last_meshes = std::mem::take(&mut self.renderer.shadows.meshes);
+        let last_meshes = std::mem::take(&mut self.renderer.shadow_casting.meshes);
         // A frame that wasn't drawn left its own.
         self.renderer.instance_uploads.clear();
         let hashing = crate::core::tooling::profile::scope("inst hash meshes");
@@ -838,8 +749,8 @@ impl App {
         } else {
             poses.clear();
         }
-        self.renderer.shadows.poses = poses;
-        self.renderer.shadows.meshes = meshes;
+        self.renderer.shadow_casting.poses = poses;
+        self.renderer.shadow_casting.meshes = meshes;
 
         drop(gathering);
         let _grouping = crate::core::tooling::profile::scope("inst runs");
@@ -902,7 +813,7 @@ impl App {
                 self.renderer.instance_uploads.push((model.instance_buffer.clone(), raws));
             }
         }
-        self.renderer.shadows.still_casters = still_casters;
+        self.renderer.shadow_casting.still_casters = still_casters;
     }
 
     /// The game's debug windows (see DebugUi): its toggle key, the mouse

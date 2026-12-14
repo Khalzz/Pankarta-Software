@@ -6,12 +6,12 @@
 use nalgebra::Vector3;
 
 use crate::core::app::App;
-use crate::rendering::enviroment::environment::Environment;
-use crate::rendering::render_pipeline::shadow_renderer::Shadows;
+use crate::environment::sky::Sky;
+use crate::environment::shadows::Shadows;
 
 #[derive(Clone)]
 pub(crate) struct GlobalSettings {
-    environment: Environment,
+    environment: Sky,
     ambient_light: [f32; 3],
     shadows: Shadows,
     gravity: Vector3<f32>,
@@ -23,9 +23,9 @@ pub(crate) struct GlobalSettings {
 impl GlobalSettings {
     pub(crate) fn capture(app: &App) -> Self {
         Self {
-            environment: app.renderer.environment().clone(),
-            ambient_light: app.renderer.ambient_light(),
-            shadows: app.renderer.shadows(),
+            environment: app.environment.sky().clone(),
+            ambient_light: app.environment.ambient_light(),
+            shadows: app.environment.shadows(),
             gravity: app.physics.gravity(),
             timestep: app.physics.timestep(),
             wind: app.particles.wind(),
@@ -43,7 +43,7 @@ impl GlobalSettings {
 /// other setting as the running game has it by then.
 #[derive(Default)]
 pub(crate) struct SettingsChange {
-    environment: Option<Environment>,
+    environment: Option<Sky>,
     ambient_light: Option<[f32; 3]>,
     shadows: Option<Shadows>,
     gravity: Option<Vector3<f32>>,
@@ -69,19 +69,19 @@ impl SettingsChange {
         }
     }
 
-    pub(crate) fn environment(&self) -> Option<&Environment> {
+    pub(crate) fn environment(&self) -> Option<&Sky> {
         self.environment.as_ref()
     }
 
     pub(crate) fn apply(self, app: &mut App) {
         if let Some(environment) = self.environment {
-            app.renderer.set_environment(environment);
+            app.environment.set_sky(environment);
         }
         if let Some(ambient_light) = self.ambient_light {
-            app.renderer.set_ambient_light(ambient_light);
+            app.environment.set_ambient_light(ambient_light);
         }
         if let Some(shadows) = self.shadows {
-            app.renderer.set_shadows(shadows);
+            app.environment.set_shadows(shadows);
         }
         if let Some(gravity) = self.gravity {
             app.physics.set_gravity(gravity);

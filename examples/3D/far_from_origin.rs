@@ -83,7 +83,7 @@ struct FarFromOriginScene {
 
 impl FarFromOriginScene {
     fn new(scene: &mut Scene, app: &mut App) -> Self {
-        app.renderer.set_environment(Environment::ProceduralSky { sun: true });
+        app.environment.set_sky(Sky::Procedural { sun: true });
 
         let sun = Node::new("sun")
             .with_property(Transform3D::facing(Vector3::new(-0.3, -1.0, -0.2)))
@@ -213,7 +213,7 @@ async fn main() {
     app.window.set_title("Far from the origin");
     app.physics.set_gravity(Vector3::new(0.0, -20.0, 0.0));
     app.gpu.set_vsync(false);
-    app.renderer.set_ambient_light([0.8, 0.8, 0.8]);
+    app.environment.set_ambient_light([0.8, 0.8, 0.8]);
 
     // The walking example's controls.
     if let Err(error) = app.input.load_bindings("examples/3D/walking/input.ron") {

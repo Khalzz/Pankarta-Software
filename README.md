@@ -65,7 +65,7 @@ struct MainScene;
 
 impl MainScene {
     fn new(scene: &mut Scene, app: &mut App) -> Self {
-        app.renderer.set_environment(Environment::ProceduralSky { sun: true });
+        app.environment.set_sky(Sky::Procedural { sun: true });
 
         let cube = Node::new("cube")
             .with_property(Transform3D { position: Vector3::new(0.0, 1.0, 0.0), ..Default::default() })
@@ -148,7 +148,11 @@ Moving code written for the old +Z-forward cameras: [docs/axes_migration.md](doc
 | Field | What it's for |
 |---|---|
 | `app.window` | Title, size, window mode (`set_title`, `set_size`, `set_window_mode`), cursor lock |
-| `app.renderer` | Sky (`set_environment`), ambient light, shadows, vsync, shaders, the frame plan |
+| `app.gpu` | The GPU, the window's surface, vsync (`set_vsync`), the graphics API (`backend`) |
+| `app.environment` | Sky (`set_sky`), ambient light, shadows (`set_shadows`), their debug views |
+| `app.frame` | The frame plan, the game's own images (`add_target`), frame times (`stats`) |
+| `app.shaders` | Every shader and material |
+| `app.renderer` | The 3D world's drawing: frustum culling, debug views (wireframe, depth) |
 | `app.physics` | Gravity (`set_gravity`), timestep, the bodies (`body_mut(id)`) |
 | `app.input` | Keys, mouse, controllers, named actions (see [Input](#input)) |
 | `app.time` | `delta_time` (seconds since last frame), `unscaled_delta_time` |

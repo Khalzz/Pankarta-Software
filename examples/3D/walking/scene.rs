@@ -89,7 +89,7 @@ pub struct WalkingScene {
 }
 
 /// How much of the ambient light reaches a surface facing down (see
-/// Renderer::set_ambient_ground) - H steps through these to compare: 1 is
+/// Environment::set_ambient_ground) - H steps through these to compare: 1 is
 /// flat (every way the same), lower darkens undersides and downward faces.
 const AMBIENT_GROUND_LEVELS: [(f32, &str); 4] = [
     (1.0, "flat"),
@@ -111,8 +111,8 @@ fn shadow_debug_text(app: &App) -> String {
     let on_off = |on: bool| if on { "on" } else { "off" };
     format!(
         "F6: shadow cascades tint ({}) - red, green, blue, yellow... nearest first   F7: shadows ({})",
-        on_off(app.renderer.debug.shadow_cascades),
-        on_off(app.renderer.shadows().enabled),
+        on_off(app.environment.debug.shadow_cascades),
+        on_off(app.environment.shadows().enabled),
     )
 }
 
@@ -143,8 +143,8 @@ fn static_box(size: Vector3<f32>) -> Colliders {
 
 impl WalkingScene {
     pub fn new(scene: &mut Scene, app: &mut App) -> Self {
-        app.renderer
-            .set_environment(Environment::ProceduralSky { sun: true });
+        app.environment
+            .set_sky(Sky::Procedural { sun: true });
 
         let ground = Node::new("ground")
             .with_property(Transform3D::default())
@@ -426,9 +426,9 @@ impl WalkingScene {
             .text(PLANE_NAME);
 
         app.window.set_cursor_locked(true);
-        app.renderer
+        app.environment
             .set_ambient_ground(AMBIENT_GROUND_LEVELS[DEFAULT_AMBIENT_GROUND].0);
-        app.renderer.set_shadows(BEST_SHADOWS.shadows(app.renderer.shadows()));
+        app.environment.set_shadows(BEST_SHADOWS.shadows(app.environment.shadows()));
 
         // The settings menu (Tab), with the frame times measured from the
         // start - so they're there the first time it's opened.
@@ -446,13 +446,13 @@ impl WalkingScene {
 impl SceneBehaviour for WalkingScene {
     fn update(&mut self, scene: &mut Scene, app: &mut App, _ctx: &mut FrameContext) {
         // The menu may have changed them.
-        self.shadows = ShadowChoice::of(&app.renderer.shadows());
+        self.shadows = ShadowChoice::of(&app.environment.shadows());
         if app.input.is_just_pressed(InputSource::key(Key::Tab)) {
             toggle_menu(scene, app);
         }
         if app.input.is_just_pressed(InputSource::key(Key::H)) {
             self.ambient_ground = (self.ambient_ground + 1) % AMBIENT_GROUND_LEVELS.len();
-            app.renderer
+            app.environment
                 .set_ambient_ground(AMBIENT_GROUND_LEVELS[self.ambient_ground].0);
         }
         // Every collider (fixed ones dimmer), the sensors (green while
@@ -463,19 +463,19 @@ impl SceneBehaviour for WalkingScene {
         // Which shadow map shades each pixel - and shadows off, to tell
         // what's a shadow from what's just shading.
         if app.input.is_just_pressed(InputSource::key(Key::F6)) {
-            app.renderer.debug.shadow_cascades = !app.renderer.debug.shadow_cascades;
+            app.environment.debug.shadow_cascades = !app.environment.debug.shadow_cascades;
         }
         if app.input.is_just_pressed(InputSource::key(Key::F7)) {
-            let mut shadows = app.renderer.shadows();
+            let mut shadows = app.environment.shadows();
             shadows.enabled = !shadows.enabled;
-            app.renderer.set_shadows(shadows);
+            app.environment.set_shadows(shadows);
         }
         let keys = [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7];
         for (setting, key) in keys.into_iter().enumerate() {
             if app.input.is_just_pressed(InputSource::key(key)) {
                 let values = if setting == 6 { SHADOW_FILTERS.len() } else { 3 };
                 self.shadows.0[setting] = (self.shadows.0[setting] + 1) % values;
-                app.renderer.set_shadows(self.shadows.shadows(app.renderer.shadows()));
+                app.environment.set_shadows(self.shadows.shadows(app.environment.shadows()));
             }
         }
         update_menu(scene, app, &self.shadows);

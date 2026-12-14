@@ -76,7 +76,7 @@ use serde::{Deserialize, Serialize};
 use crate::rendering::instance_management::InstanceRaw;
 use crate::rendering::models::model::{self, Vertex};
 use crate::core::texture::Texture;
-use crate::rendering::render_pipeline::shadow_renderer::{create_shadow_pipeline, shadow_bias};
+use crate::rendering::render_pipeline::shadow_casting::{create_shadow_pipeline, shadow_bias};
 
 pub const STANDARD: &str = "engine/standard";
 pub const ERROR: &str = "engine/error";
@@ -461,7 +461,7 @@ struct Shader {
     /// drawn with it (`shadow`), not the shadow pass's own.
     moves_vertices: bool,
     /// Its pipeline for the shadow pass, when it moves vertices and casts
-    /// shadows - see render_pipeline::shadow_renderer.
+    /// shadows - see environment::shadows.
     shadow: Option<wgpu::RenderPipeline>,
     /// Its files - built again when one changes.
     watch: Watch,
@@ -542,7 +542,7 @@ pub struct ShaderLibrary {
     /// Problems already said, so each is said once.
     reported: HashSet<String>,
     last_watch: Instant,
-    /// The shadow pipelines' depth bias (see shadow_renderer::shadow_bias) -
+    /// The shadow pipelines' depth bias (see render_pipeline::shadow_casting::shadow_bias) -
     /// set by the Renderer for its GPU.
     pub(crate) shadow_bias: wgpu::DepthBiasState,
 }
@@ -1762,7 +1762,7 @@ mod tests {
     #[test]
     fn mesh_places_read_either_way() {
         let template = TEMPLATE.replace(HOOKS_MARKER, &format!("{DEFAULT_VERTEX}{DEFAULT_FRAGMENT}"));
-        for source in [template.as_str(), ERROR_SOURCE, include_str!("../shaders/environment/shadow_depth.wgsl"), include_str!("../shaders/debug/wireframe.wgsl")] {
+        for source in [template.as_str(), ERROR_SOURCE, include_str!("../shaders/materials/shadow_depth.wgsl"), include_str!("../shaders/debug/wireframe.wgsl")] {
             assert!(source.contains(model::PART_POSES_MARKER));
             for storage in [true, false] {
                 validate(&model::part_poses_in(source, storage)).unwrap_or_else(|problem| panic!("storage {storage}: {problem}"));

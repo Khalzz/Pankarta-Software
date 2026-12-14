@@ -20,7 +20,7 @@ pub struct SelfAnchor {
 }
 
 /// How children are anchored/laid out inside this element (only relevant for containers).
-#[derive(Clone, Debug, Deserialize, Default)]
+#[derive(Clone, Copy, Debug, Deserialize, Default, PartialEq)]
 pub struct ChildAnchor {
     #[serde(default)]
     pub horizontal: Anchor,
@@ -199,7 +199,7 @@ pub enum PositionValue {
     End(f32),
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rect {
     pub top: f32,
     pub left: f32,
@@ -209,16 +209,16 @@ pub struct Rect {
 
 #[derive(Clone, Debug)]
 pub struct UiTransform {
-    pub rect: Rect,
-    pub x: f32,
-    pub y: f32,
-    pub height: f32,
-    pub width: f32,
-    pub self_anchor: SelfAnchor,
-    pub child_anchor: ChildAnchor,
-    pub direction: Orientation,
-    pub fit: Fit,
-    pub grow: Grow,
+    pub(crate) rect: Rect,
+    pub(crate) x: f32,
+    pub(crate) y: f32,
+    pub(crate) height: f32,
+    pub(crate) width: f32,
+    pub(crate) self_anchor: SelfAnchor,
+    pub(crate) child_anchor: ChildAnchor,
+    pub(crate) direction: Orientation,
+    pub(crate) fit: Fit,
+    pub(crate) grow: Grow,
 }
 
 impl UiTransform {

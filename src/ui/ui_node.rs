@@ -68,7 +68,7 @@ impl Visibility {
 /// placed. A field that doesn't apply to a node's content type is simply inert,
 /// same as `.set_background_color`/`.set_border_color` already being no-ops where
 /// they don't apply.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq)]
 pub struct Style {
     pub background_color: Option<Fill>,
     pub border_color: Option<Fill>,
@@ -272,31 +272,31 @@ impl ResolvedStyle {
 }
 
 pub struct UiNode {
-    pub transform: UiTransform,
-    pub style: Style,
-    pub content: UiNodeContent,
+    pub(crate) transform: UiTransform,
+    pub(crate) style: Style,
+    pub(crate) content: UiNodeContent,
     // When false, this node - and everything under it, recursively - renders
     // nothing, is skipped entirely by its parent's layout (takes up no space, same
     // as CSS `display: none` rather than `visibility: hidden`), and can't be
     // hovered/clicked. See `.active(...)`/`set_active`/`node_content_preparation`.
-    pub is_active: bool,
+    pub(crate) is_active: bool,
     // Inset between this node's own box edges and its content - for a Container,
     // between its edges and its children (see node_content_preparation); for
     // Text/Image, between its edges and the rendered text/image itself, growing
     // transform.width/height to make room (see apply_padding).
-    pub padding: Padding,
-    pub hover: Option<Style>,
+    pub(crate) padding: Padding,
+    pub(crate) hover: Option<Style>,
     // Style overrides applied while the mouse is held down over this node - CSS's
     // `:active` (distinct from `:hover`, which alone doesn't imply the button is
     // being pressed). Layers on top of hover (see node_content_preparation) rather
     // than replacing it, so a press can override just e.g. border_color while
     // hover's background/text_color stay in effect underneath.
-    pub press: Option<Style>,
+    pub(crate) press: Option<Style>,
     // Whether it takes input - see `set_enabled`. True by default.
     enabled: bool,
     // Style overrides applied while it's disabled (or an ancestor is) - set
     // by `.on_disabled(...)`, layered over everything else like press is.
-    pub disabled_style: Option<Style>,
+    pub(crate) disabled_style: Option<Style>,
     // Set by `.set_enter(...)` - the style the first frame eases from (with a
     // transition) instead of snapping straight to the real one.
     enter: Option<Style>,
@@ -336,11 +336,11 @@ pub struct UiNode {
     // Recomputed every frame in node_content_preparation from the current mouse
     // position - exposed read-only in case callers want to react to it too, not
     // wired up here beyond driving the hover style.
-    pub is_hovered: bool,
+    pub(crate) is_hovered: bool,
     // Recomputed every frame alongside is_hovered - true for as long as the mouse
     // button stays down over this node (unlike is_clicked, which is only true the
     // one frame it goes down) - exposed read-only, drives the press style.
-    pub is_pressed: bool,
+    pub(crate) is_pressed: bool,
     // Callback registered via `.on_click(...)` - fired after the drawing
     // pass worked out what was clicked (see `clicked_paths`/`App::
     // fire_ui_click_handlers`), since firing it needs the app and the scene,
@@ -355,7 +355,7 @@ pub struct UiNode {
     // The mouse cursor shown while the mouse is over this node - set by
     // `.set_cursor(...)`. None: whatever's under it decides (the arrow if
     // nothing does). Not passed down - a child over it with its own wins.
-    pub cursor: Option<CursorIcon>,
+    pub(crate) cursor: Option<CursorIcon>,
     // Set on a `widgets::text_input` box - what's typed in it, its caret and
     // focus. Updated every frame in node_content_preparation.
     text_input: Option<Box<TextInputState>>,
@@ -376,6 +376,27 @@ pub struct UiNode {
     // engine::rendering::shader_library). None: engine/ui. Not passed down -
     // each child draws with its own. See `set_material`.
     material: Option<Material>,
+    // What changed since the UI last looked (see `take_changes`).
+    changes: Changes,
+}
+
+/// What changed in a node, or in a whole tree, since the UI last looked -
+/// set by the node's setters only when a value really changes (see
+/// docs/ui.md).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Changes {
+    /// Its size, place, children, text, or whether it's shown.
+    pub(crate) layout: bool,
+    /// How it looks: colors, style, alpha, a widget's value.
+    pub(crate) look: bool,
+}
+
+impl Changes {
+    #[cfg_attr(not(test), allow(dead_code))] // read by the layer update, see docs/ui.md
+    fn merge(&mut self, other: Changes) {
+        self.layout |= other.layout;
+        self.look |= other.look;
+    }
 }
 
 fn point_in_rect(x: f32, y: f32, rect: &Rect) -> bool {
@@ -420,6 +441,121 @@ impl UiNode {
             pending_size: None,
             pending_position: None,
             material: None,
+            changes: Changes::default(),
+        }
+    }
+
+    pub(crate) fn mark_layout(&mut self) {
+        self.changes.layout = true;
+    }
+
+    pub(crate) fn mark_look(&mut self) {
+        self.changes.look = true;
+    }
+
+    /// What changed in this tree - this node, its content and everything
+    /// under it - since the last call, which clears it.
+    #[cfg_attr(not(test), allow(dead_code))] // read by the layer update, see docs/ui.md
+    pub(crate) fn take_changes(&mut self) -> Changes {
+        let mut changes = std::mem::take(&mut self.changes);
+        match &mut self.content {
+            UiNodeContent::Text(label) => changes.layout |= label.take_changed(),
+            UiNodeContent::Image(image) => changes.look |= image.take_changed(),
+            UiNodeContent::Container(container) => {
+                changes.layout |= container.take_changed();
+                for (_, child) in &mut container.children {
+                    changes.merge(child.take_changes());
+                }
+            }
+        }
+        changes
+    }
+
+    /// Whether it's shown - see `set_active`.
+    pub fn is_active(&self) -> bool {
+        self.is_active
+    }
+
+    /// Whether the mouse is over it (only for a node with `.on_hover(...)`).
+    pub fn is_hovered(&self) -> bool {
+        self.is_hovered
+    }
+
+    /// Whether the left button is held down over it (only for a node with
+    /// `.on_press(...)`).
+    pub fn is_pressed(&self) -> bool {
+        self.is_pressed
+    }
+
+    /// Where it was drawn last frame, in UI units.
+    pub fn rect(&self) -> Rect {
+        self.transform.rect
+    }
+
+    /// Its position (see `move_to`).
+    pub fn position(&self) -> (f32, f32) {
+        (self.transform.x, self.transform.y)
+    }
+
+    pub fn width(&self) -> f32 {
+        self.transform.width
+    }
+
+    pub fn height(&self) -> f32 {
+        self.transform.height
+    }
+
+    /// Its resting style - change it with `update_style`.
+    pub fn style(&self) -> &Style {
+        &self.style
+    }
+
+    /// Sets its width, in UI units.
+    pub fn set_width(&mut self, width: f32) {
+        if width != self.transform.width {
+            self.transform.width = width;
+            self.transform.apply_transformation();
+            self.mark_layout();
+        }
+    }
+
+    /// Sets its height, in UI units.
+    pub fn set_height(&mut self, height: f32) {
+        if height != self.transform.height {
+            self.transform.height = height;
+            self.transform.apply_transformation();
+            self.mark_layout();
+        }
+    }
+
+    /// Where its children sit, on a node that's already built - see
+    /// `.set_child_anchor(...)`.
+    pub fn anchor_children(&mut self, horizontal: Anchor, vertical: Anchor) {
+        let anchor = ChildAnchor { horizontal, vertical };
+        if anchor != self.transform.child_anchor {
+            self.transform.child_anchor = anchor;
+            self.mark_layout();
+        }
+    }
+
+    pub fn as_label(&self) -> Option<&Label> {
+        match &self.content {
+            UiNodeContent::Text(label) => Some(label),
+            _ => None,
+        }
+    }
+
+    pub fn as_image(&self) -> Option<&ImageNode> {
+        match &self.content {
+            UiNodeContent::Image(image) => Some(image),
+            _ => None,
+        }
+    }
+
+    pub fn as_container(&self) -> Option<&Container> {
+        match &self.content {
+            UiNodeContent::Container(container) => Some(container),
+            _ => None,
         }
     }
 
@@ -451,6 +587,7 @@ impl UiNode {
     /// RGB) since text has no separate alpha channel of its own to blend with;
     /// images use `style.alpha` directly, resolved at render time same as hover.
     pub fn set_alpha(&mut self, alpha: f32) {
+        let before = self.style.clone();
         match &mut self.content {
             UiNodeContent::Text(_) => {
                 let base = self.style.text_color.unwrap_or(Color::WHITE);
@@ -458,6 +595,9 @@ impl UiNode {
             }
             UiNodeContent::Image(_) => self.style.alpha = Some(alpha.clamp(0.0, 1.0)),
             UiNodeContent::Container(_) => {}
+        }
+        if self.style != before {
+            self.mark_look();
         }
     }
 
@@ -469,9 +609,12 @@ impl UiNode {
     /// mutator meant for a node you already have a `&mut` to (e.g. via
     /// `UiLayer::get_mut`), not a construction-time builder call.
     pub fn move_to(&mut self, x: f32, y: f32) {
-        self.transform.x = x;
-        self.transform.y = y;
-        self.transform.apply_transformation();
+        if (x, y) != (self.transform.x, self.transform.y) {
+            self.transform.x = x;
+            self.transform.y = y;
+            self.transform.apply_transformation();
+            self.mark_layout();
+        }
     }
 
     /// Chainable wrapper over `move_to` for construction-time use, e.g.
@@ -487,6 +630,9 @@ impl UiNode {
     /// click flag when turning inactive, so a node deactivated mid-hover doesn't
     /// keep reporting stale state to anything reading `.is_hovered` directly.
     pub fn set_active(&mut self, active: bool) {
+        if active != self.is_active {
+            self.mark_layout();
+        }
         self.is_active = active;
         if !active {
             self.is_hovered = false;
@@ -509,6 +655,9 @@ impl UiNode {
     /// into. It's drawn with its `.on_disabled(...)` look, if it has one -
     /// every widget sets a faded one.
     pub fn set_enabled(&mut self, enabled: bool) {
+        if enabled != self.enabled {
+            self.mark_look();
+        }
         self.enabled = enabled;
         if !enabled {
             self.is_hovered = false;
@@ -539,13 +688,6 @@ impl UiNode {
             None => disabled,
         });
         self
-    }
-
-    pub fn get_children_mut(&mut self) -> Option<&mut Vec<(String, UiNode)>> {
-        match &mut self.content {
-            UiNodeContent::Container(container) => Some(&mut container.children),
-            _ => None,
-        }
     }
 
     /// A node's own box, inset by `padding` on every side - what the actual content
@@ -1695,8 +1837,15 @@ impl UiNode {
     /// background) untouched - unlike hover/press, which always layer on top of
     /// the resting style at compute time rather than replacing it.
     pub fn update_style(&mut self, build: impl FnOnce(Style) -> Style) {
-        let current = std::mem::take(&mut self.style);
-        self.style = build(current);
+        let before = self.style.clone();
+        self.style = build(std::mem::take(&mut self.style));
+        if self.style != before {
+            // A font size changes the text's size too.
+            if self.style.font_size != before.font_size {
+                self.mark_layout();
+            }
+            self.mark_look();
+        }
     }
 
     /// Smooths style changes (hover in/out, or a runtime change like `set_alpha`)
@@ -1795,7 +1944,9 @@ impl UiNode {
     /// it isn't one.
     pub fn set_toggle_value(&mut self, on: bool) {
         if let Some(toggle) = &self.toggle {
-            toggle.on.set(on);
+            if toggle.on.replace(on) != on {
+                self.mark_look();
+            }
         }
     }
 
@@ -1820,8 +1971,8 @@ impl UiNode {
     /// `on_select` - no-op if it isn't one, or there's no such option.
     pub fn set_dropdown_selected(&mut self, index: usize) {
         if let Some(dropdown) = &self.dropdown {
-            if index < dropdown.option_count() {
-                dropdown.selected.set(index);
+            if index < dropdown.option_count() && dropdown.selected.replace(index) != index {
+                self.mark_look();
             }
         }
     }
@@ -2103,5 +2254,56 @@ impl UiNode {
     pub fn set_background_blur(mut self, radius_px: f32) -> Self {
         self.style.background_blur = Some(radius_px);
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::components::image::ImageNode;
+
+    fn fonts() -> FontSystem {
+        // Its own font system - the shared one may be in use by another test.
+        let mut database = glyphon::fontdb::Database::new();
+        database.load_font_data(include_bytes!("../../assets/fonts/Inter-Regular.ttf").to_vec());
+        FontSystem::new_with_locale_and_db("en-US".into(), database)
+    }
+
+    #[test]
+    fn setters_mark_only_real_changes() {
+        let mut node = UiNode::container().set_child("label", UiNode::label_with(&mut fonts(), "a", None, None));
+        node.take_changes();
+        assert_eq!(node.take_changes(), Changes::default());
+
+        node.set_active(true);
+        node.move_to(0.0, 0.0);
+        node.update_style(|style| style);
+        assert_eq!(node.take_changes(), Changes::default(), "same values change nothing");
+
+        node.update_style(|style| style.set_background_color(Color::WHITE));
+        assert_eq!(node.take_changes(), Changes { layout: false, look: true });
+
+        node.set_width(40.0);
+        assert_eq!(node.take_changes(), Changes { layout: true, look: false });
+
+        let label = node.as_container_mut().unwrap().child_mut("label").unwrap().as_label_mut().unwrap();
+        label.set_text_with(&mut fonts(), "a");
+        assert_eq!(node.take_changes(), Changes::default());
+        let label = node.as_container_mut().unwrap().child_mut("label").unwrap().as_label_mut().unwrap();
+        label.set_text_with(&mut fonts(), "b");
+        assert!(node.take_changes().layout, "a child's text counts for the tree");
+
+        node.as_container_mut().unwrap().set_children(Vec::new());
+        assert!(node.take_changes().layout);
+    }
+
+    #[test]
+    fn an_image_marks_a_new_path() {
+        let mut image = ImageNode::new("a.png".into());
+        image.take_changed();
+        image.set_path("a.png");
+        assert!(!image.take_changed());
+        image.set_path("b.png");
+        assert!(image.take_changed());
     }
 }

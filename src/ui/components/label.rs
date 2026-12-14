@@ -50,13 +50,16 @@ pub struct TextWidth {
 }
 
 pub struct Label {
-    pub buffer: Buffer,
+    pub(crate) buffer: Buffer,
     text: String,
     font: Font,
     /// Its width was measured from its text (no width given) - so a later
     /// font or size change measures it again, smaller as well as bigger (see
     /// UiNode::set_font_size). A width given stays, only ever growing.
     pub(crate) auto_width: bool,
+    // Its text or font changed since the UI last looked (see
+    // `UiNode::take_changes`).
+    changed: bool,
 }
 
 impl Label {
@@ -85,7 +88,7 @@ impl Label {
         buffer.set_wrap(font_system, glyphon::Wrap::None);
         buffer.shape_until_scroll(font_system, true);
 
-        Self { buffer, text: text.to_owned(), font: Font::default(), auto_width: false }
+        Self { buffer, text: text.to_owned(), font: Font::default(), auto_width: false, changed: true }
     }
 
     /// The text shown.
@@ -106,6 +109,7 @@ impl Label {
     /// `set_font`, with the font system already in hand.
     pub(crate) fn set_font_with(&mut self, font_system: &mut FontSystem, font: Font) {
         if font != self.font {
+            self.changed = true;
             self.font = font;
             self.buffer.set_text(font_system, &self.text, &font.attrs(), Shaping::Advanced);
             self.buffer.shape_until_scroll(font_system, true);
@@ -210,9 +214,16 @@ impl Label {
         }
     }
 
+    /// Whether its text or font changed since the last call, which clears it.
+    #[cfg_attr(not(test), allow(dead_code))] // read by the layer update, see docs/ui.md
+    pub(crate) fn take_changed(&mut self) -> bool {
+        std::mem::take(&mut self.changed)
+    }
+
     /// `set_text`, with the font system already in hand.
     pub(crate) fn set_text_with(&mut self, font_system: &mut FontSystem, text: &str) {
         if text != self.text {
+            self.changed = true;
             self.text = text.to_owned();
             self.buffer.set_text(font_system, text, &self.font.attrs(), Shaping::Advanced);
         }

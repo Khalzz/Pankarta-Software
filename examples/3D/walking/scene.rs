@@ -11,26 +11,27 @@ use pankarta_software::ui::TextStyle;
 
 use crate::player::Player;
 use crate::sensor_gallery::{sensor_gallery, SENSORS};
+use crate::settings_menu::{menu_node, toggle_menu, update_menu};
 use crate::sign::sign_glass;
 
 /// The shadow settings 1-7 each step through on their own (see Shadows),
 /// to compare - the engine's default first. The example starts on
 /// BEST_SHADOWS.
-const SHADOW_RESOLUTIONS: [u32; 3] = [1024, 2048, 4096];
-const SHADOW_SOFTNESS: [f32; 3] = [1.0, 2.0, 3.0];
+pub const SHADOW_RESOLUTIONS: [u32; 3] = [1024, 2048, 4096];
+pub const SHADOW_SOFTNESS: [f32; 3] = [1.0, 2.0, 3.0];
 /// Meters.
-const SHADOW_BLUR: [f32; 3] = [0.0, 0.015, 0.05];
+pub const SHADOW_BLUR: [f32; 3] = [0.0, 0.015, 0.05];
 /// Meters.
-const SHADOW_DISTANCE: [f32; 3] = [40.0, 100.0, 300.0];
-const SHADOW_CASCADES: [u32; 3] = [4, 2, 6];
+pub const SHADOW_DISTANCE: [f32; 3] = [40.0, 100.0, 300.0];
+pub const SHADOW_CASCADES: [u32; 3] = [4, 2, 6];
 /// Meters.
-const SHADOW_NEAR: [f32; 3] = [1.5, 0.5, 5.0];
+pub const SHADOW_NEAR: [f32; 3] = [1.5, 0.5, 5.0];
 
-const SHADOW_FILTERS: [ShadowFilter; 2] = [ShadowFilter::Grid, ShadowFilter::Scattered];
+pub const SHADOW_FILTERS: [ShadowFilter; 2] = [ShadowFilter::Grid, ShadowFilter::Scattered];
 
 /// Which value of each shadow setting is in use - in the order of the keys
 /// 1 to 7 (see the SHADOW_ lists).
-struct ShadowChoice([usize; 7]);
+pub struct ShadowChoice(pub [usize; 7]);
 
 /// The best-looking shadows of these: 4096 texels, a 1.5 cm blur, softness 2
 /// and the nearest map 0.5 m. A texel is under 6 mm out to about 9 m and
@@ -39,7 +40,24 @@ struct ShadowChoice([usize; 7]);
 const BEST_SHADOWS: ShadowChoice = ShadowChoice([2, 1, 1, 0, 0, 1, 0]);
 
 impl ShadowChoice {
-    fn shadows(&self, base: Shadows) -> Shadows {
+    /// Which of the SHADOW_ lists' values `shadows` has - the first of each
+    /// where it has none of them.
+    pub fn of(shadows: &Shadows) -> Self {
+        fn index<T: PartialEq>(list: &[T], value: T) -> usize {
+            list.iter().position(|item| *item == value).unwrap_or(0)
+        }
+        ShadowChoice([
+            index(&SHADOW_RESOLUTIONS, shadows.resolution),
+            index(&SHADOW_SOFTNESS, shadows.softness),
+            index(&SHADOW_BLUR, shadows.blur),
+            index(&SHADOW_DISTANCE, shadows.distance),
+            index(&SHADOW_CASCADES, shadows.cascades),
+            index(&SHADOW_NEAR, shadows.near),
+            index(&SHADOW_FILTERS, shadows.filter),
+        ])
+    }
+
+    pub fn shadows(&self, base: Shadows) -> Shadows {
         let [resolution, softness, blur, distance, cascades, near, filter] = self.0;
         Shadows {
             resolution: SHADOW_RESOLUTIONS[resolution],
@@ -374,6 +392,12 @@ impl WalkingScene {
                         .set_size(SizeValue::Pixels(1700.0), SizeValue::Fit),
                 )
                 .set_child(
+                    "menu",
+                    text("Tab: settings menu (shadows, frame times)", &TextStyle::default())
+                        .set_padding((10.0, 4.0))
+                        .set_size(SizeValue::Pixels(700.0), SizeValue::Fit),
+                )
+                .set_child(
                     "free_camera",
                     text("F: free camera (WASD, Space up, Ctrl down, Shift fast)", &TextStyle::default())
                         .set_padding((10.0, 4.0))
@@ -405,6 +429,13 @@ impl WalkingScene {
         app.renderer
             .set_ambient_ground(AMBIENT_GROUND_LEVELS[DEFAULT_AMBIENT_GROUND].0);
         app.renderer.set_shadows(BEST_SHADOWS.shadows(app.renderer.shadows()));
+
+        // The settings menu (Tab), with the frame times measured from the
+        // start - so they're there the first time it's opened.
+        pankarta_software::tooling::profile::set_enabled(true);
+        if let Err(error) = scene.spawn_node(app, menu_node(app, &BEST_SHADOWS)) {
+            eprintln!("{error}");
+        }
         Self {
             shadows: BEST_SHADOWS,
             ambient_ground: DEFAULT_AMBIENT_GROUND,
@@ -414,6 +445,11 @@ impl WalkingScene {
 
 impl SceneBehaviour for WalkingScene {
     fn update(&mut self, scene: &mut Scene, app: &mut App, _ctx: &mut FrameContext) {
+        // The menu may have changed them.
+        self.shadows = ShadowChoice::of(&app.renderer.shadows());
+        if app.input.is_just_pressed(InputSource::key(Key::Tab)) {
+            toggle_menu(scene, app);
+        }
         if app.input.is_just_pressed(InputSource::key(Key::H)) {
             self.ambient_ground = (self.ambient_ground + 1) % AMBIENT_GROUND_LEVELS.len();
             app.renderer
@@ -442,6 +478,7 @@ impl SceneBehaviour for WalkingScene {
                 app.renderer.set_shadows(self.shadows.shadows(app.renderer.shadows()));
             }
         }
+        update_menu(scene, app, &self.shadows);
         if let Some(ui) = scene
             .get_node_mut("hud")
             .and_then(|node| node.get_property_mut::<UiLayer>())
@@ -492,6 +529,12 @@ impl SceneBehaviour for WalkingScene {
 
         let lines = app.renderer.render_sets.lines(AIM_LINE);
         lines.dynamic.clear();
+        // World lines and text are drawn after the UI (see the frame plan):
+        // not over the open menu.
+        if crate::settings_menu::MENU_OPEN.load(std::sync::atomic::Ordering::Relaxed) {
+            app.renderer.render_sets.text(PLANE_NAME).clear();
+            return;
+        }
         lines.dynamic.push(LineInstance::segment(player.position.into(), plane.position.into(), [1.0, 0.0, 0.0, 1.0], 2.0));
 
         // Facing the camera, which looks along its -Z with +Y up - so its

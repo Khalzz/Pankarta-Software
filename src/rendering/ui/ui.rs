@@ -57,14 +57,20 @@ pub struct TextRendering {
     // to duplicate there.
     pub text_renderer_on_top: TextRenderer,
     pub text_cache: SwashCache,
-    pub text_atlas: TextAtlas
-
+    pub text_atlas: TextAtlas,
+    /// What each renderer (main, on top) was last prepared with - see
+    /// `text_areas_key`. The same again: its prepare is skipped.
+    pub prepared: [Option<u64>; 2],
 }
 pub struct UiRendering {
     pub vertex_buffer: Buffer,
     pub index_buffer: Buffer,
     pub vertices: Vec<VertexUi>,
     pub indices: Vec<u16>,
+    /// What's in vertex_buffer/index_buffer now - the same again next frame,
+    /// they aren't written (see App::prepare_ui_content).
+    pub uploaded_vertices: Vec<VertexUi>,
+    pub uploaded_indices: Vec<u16>,
     pub num_vertices: u16,
     pub num_indices: u32,
     // Where always_on_top nodes' quads start within indices/vertices (everything
@@ -445,6 +451,8 @@ impl Ui {
             }),
             vertices: Vec::new(),
             indices: Vec::new(),
+            uploaded_vertices: Vec::new(),
+            uploaded_indices: Vec::new(),
             num_vertices: 0,
             num_indices: 0,
             main_index_count: 0,
@@ -463,7 +471,8 @@ impl Ui {
                 text_renderer,
                 text_renderer_on_top,
                 text_cache,
-                text_atlas
+                text_atlas,
+                prepared: [None; 2],
             },
             ui_rendering,
             renderizable_elements: HashMap::new(),
@@ -598,4 +607,74 @@ pub(crate) fn grow_buffer(buffer: &mut Buffer, device: &Device, needed: u64, usa
         usage: usage | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });
+}
+
+/// Everything glyphon's `prepare` reads from `areas` that can change between
+/// frames - each buffer's text, font, size and layout settings, and where and
+/// how it's drawn - hashed. Two frames with the same key prepare the same
+/// glyphs, so the second one's prepare can be skipped (see docs/ui_rendering.md).
+pub(crate) fn text_areas_key(areas: &[glyphon::TextArea]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    let float = |hasher: &mut std::collections::hash_map::DefaultHasher, value: f32| value.to_bits().hash(hasher);
+    areas.len().hash(&mut hasher);
+    for area in areas {
+        let buffer = area.buffer;
+        let metrics = buffer.metrics();
+        float(&mut hasher, metrics.font_size);
+        float(&mut hasher, metrics.line_height);
+        let (width, height) = buffer.size();
+        width.map(f32::to_bits).hash(&mut hasher);
+        height.map(f32::to_bits).hash(&mut hasher);
+        let scroll = buffer.scroll();
+        scroll.line.hash(&mut hasher);
+        float(&mut hasher, scroll.vertical);
+        float(&mut hasher, scroll.horizontal);
+        std::mem::discriminant(&buffer.wrap()).hash(&mut hasher);
+        buffer.lines.len().hash(&mut hasher);
+        for line in &buffer.lines {
+            line.text().hash(&mut hasher);
+            line.align().map(|align| std::mem::discriminant(&align)).hash(&mut hasher);
+            let attrs = line.attrs_list();
+            attrs.defaults().hash(&mut hasher);
+            for (range, span) in attrs.spans_iter() {
+                range.hash(&mut hasher);
+                span.hash(&mut hasher);
+            }
+        }
+        float(&mut hasher, area.left);
+        float(&mut hasher, area.top);
+        float(&mut hasher, area.scale);
+        let bounds = area.bounds;
+        (bounds.left, bounds.top, bounds.right, bounds.bottom).hash(&mut hasher);
+        area.default_color.0.hash(&mut hasher);
+        area.custom_glyphs.len().hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::text_areas_key;
+    use glyphon::{Attrs, Buffer, Color, FontSystem, Metrics, Shaping, TextArea, TextBounds};
+
+    fn area(buffer: &Buffer, left: f32) -> TextArea<'_> {
+        TextArea { buffer, left, top: 0.0, scale: 1.0, bounds: TextBounds::default(), default_color: Color::rgb(255, 255, 255), custom_glyphs: &[] }
+    }
+
+    #[test]
+    fn text_areas_key_changes_with_what_is_drawn() {
+        // Its own font system, with one font - the UI's is shared by tests running at once.
+        let mut database = glyphon::fontdb::Database::new();
+        database.load_font_data(include_bytes!("../../../assets/fonts/Inter-Regular.ttf").to_vec());
+        let mut fonts = FontSystem::new_with_locale_and_db("en-US".into(), database);
+        let mut buffer = Buffer::new(&mut fonts, Metrics::new(16.0, 20.0));
+        buffer.set_text(&mut fonts, "shadows 0.4 ms", &Attrs::new(), Shaping::Advanced);
+        let key = text_areas_key(&[area(&buffer, 10.0)]);
+        assert_eq!(key, text_areas_key(&[area(&buffer, 10.0)]));
+        assert_ne!(key, text_areas_key(&[area(&buffer, 11.0)]));
+        assert_ne!(key, text_areas_key(&[]));
+        buffer.set_text(&mut fonts, "shadows 0.5 ms", &Attrs::new(), Shaping::Advanced);
+        assert_ne!(key, text_areas_key(&[area(&buffer, 10.0)]));
+    }
 }

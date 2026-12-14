@@ -95,6 +95,36 @@ impl Log for EngineLog {
     fn flush(&self) {}
 }
 
+/// The last second's frames, measured (see profile::set_enabled) - what the
+/// engine log's `debug` lines say, for a game to show. All times are ms per
+/// frame, averaged over the second; the GPU's are sampled (some frames).
+#[derive(Clone, Debug, Default)]
+pub struct FrameStats {
+    pub fps: f32,
+    /// The whole frame, start to start.
+    pub frame_ms: f64,
+    /// The engine's heavier systems on the CPU: sync instances, instance
+    /// buffers, particles, ui.
+    pub cpu_systems: Vec<(&'static str, f64)>,
+    /// The CPU sections marked with profile::scope (the engine's and the
+    /// game's), in the order they first ran. They can sit inside one
+    /// another (e.g. "record passes" holds every "rec ..."), so they don't
+    /// add up to the frame.
+    pub cpu_sections: Vec<(String, f64)>,
+    /// The GPU's time per step of the frame: "culling", "shadows", then one
+    /// per frame plan step (`Scene "opaque"`, ...). Empty where the GPU
+    /// can't time inside a frame.
+    pub gpu_steps: Vec<(String, f64)>,
+    /// Shadow maps of the still casters drawn again, and maps they were put
+    /// back into - over the second, not per frame.
+    pub still_shadow_maps: u32,
+    pub restored_shadow_maps: u32,
+    /// Times the scene passes' draws were recorded again, over the second.
+    pub draw_lists: u32,
+    /// Frames over three times the usual, over the second.
+    pub slow_frames: u32,
+}
+
 /// What the engine did since its last line in the log, and how long frames
 /// usually take - `Renderer::frame_log`.
 #[derive(Default)]
@@ -126,6 +156,9 @@ pub(crate) struct FrameLog {
     /// A frame's usual time (s), and how many it's worked out from.
     usual: f32,
     measured: u32,
+    /// The last second's, while the frame's measured (see
+    /// profile::set_enabled) - `Renderer::frame_stats`.
+    pub latest: Option<FrameStats>,
 }
 
 /// CPU time summed over the frames since the log's last line - see
@@ -169,9 +202,10 @@ impl FrameLog {
     }
 
     /// Counts the frame that just ended - says so if it was slow, and every
-    /// second what the engine did.
+    /// second what the engine did (see FrameStats).
     pub fn end_frame(&mut self) {
-        if !log::log_enabled!(Level::Warn) {
+        let measuring = crate::tooling::profile::is_enabled();
+        if !log::log_enabled!(Level::Warn) && !measuring {
             return;
         }
         let now = Instant::now();
@@ -185,31 +219,58 @@ impl FrameLog {
         self.frames += 1;
         let since = now.duration_since(*self.last_line.get_or_insert(now)).as_secs_f32();
         if since >= 1.0 {
-            log::debug!(
-                "{:.0} fps | shadow maps: {} still ones redrawn, {} restored | materials: {} full setups, {} value writes | draw lists: {} recorded | frames: {} slow, {} skipped (surface out of date)",
-                self.frames as f32 / since, self.still_maps, self.restored_maps, self.setups, self.values, self.draw_lists, self.slow, self.outdated,
-            );
             let per_frame = |time: Duration| time.as_secs_f64() * 1000.0 / self.frames as f64;
-            log::debug!(
-                "cpu ms/frame: frame {:.3} | sync instances {:.3} | instance buffers {:.3} | particles {:.3} | ui {:.3}",
-                since as f64 * 1000.0 / self.frames as f64, per_frame(self.cpu.sync_instances), per_frame(self.cpu.instance_buffers), per_frame(self.cpu.particles), per_frame(self.cpu.ui),
-            );
-            let sections = crate::tooling::profile::take(self.frames);
-            if !sections.is_empty() {
-                log::debug!("cpu sections ms/frame: {sections}");
+            let step_frames = self.gpu_step_frames.max(1) as f64;
+            let stats = FrameStats {
+                fps: self.frames as f32 / since,
+                frame_ms: since as f64 * 1000.0 / self.frames as f64,
+                cpu_systems: vec![
+                    ("sync instances", per_frame(self.cpu.sync_instances)),
+                    ("instance buffers", per_frame(self.cpu.instance_buffers)),
+                    ("particles", per_frame(self.cpu.particles)),
+                    ("ui", per_frame(self.cpu.ui)),
+                ],
+                cpu_sections: crate::tooling::profile::take(self.frames),
+                gpu_steps: self.gpu_steps.iter().map(|(name, time)| (name.clone(), time / step_frames)).collect(),
+                still_shadow_maps: self.still_maps,
+                restored_shadow_maps: self.restored_maps,
+                draw_lists: self.draw_lists,
+                slow_frames: self.slow,
+            };
+            if log::log_enabled!(Level::Debug) {
+                self.log(&stats);
             }
-            if !self.gpu_steps.is_empty() && self.gpu_step_frames > 0 {
-                let steps: Vec<String> = self.gpu_steps.iter().map(|(name, time)| format!("{name} {:.3}", time / self.gpu_step_frames as f64)).collect();
-                log::debug!("gpu steps ms/frame (sampled): {}", steps.join(" | "));
-            }
-            let gpu: Vec<String> = crate::tooling::gpu_timer::SPAN_NAMES.iter().enumerate()
-                .filter(|(span, _)| self.gpu_frames[*span] > 0)
-                .map(|(span, name)| format!("{name} {:.3}", self.gpu[span] / self.gpu_frames[span] as f64))
-                .collect();
-            if !gpu.is_empty() {
-                log::debug!("gpu ms/frame (sampled): {}", gpu.join(" | "));
-            }
-            *self = Self { last_frame: self.last_frame, last_line: Some(now), usual: self.usual, measured: self.measured, ..Self::default() };
+            *self = Self {
+                last_frame: self.last_frame,
+                last_line: Some(now),
+                usual: self.usual,
+                measured: self.measured,
+                latest: measuring.then_some(stats),
+                ..Self::default()
+            };
+        }
+    }
+
+    /// The engine log's `debug` lines for a second's `stats`.
+    fn log(&self, stats: &FrameStats) {
+        let line = |times: &mut dyn Iterator<Item = (&str, f64)>| times.map(|(name, time)| format!("{name} {time:.3}")).collect::<Vec<_>>().join(" | ");
+        log::debug!(
+            "{:.0} fps | shadow maps: {} still ones redrawn, {} restored | materials: {} full setups, {} value writes | draw lists: {} recorded | frames: {} slow, {} skipped (surface out of date)",
+            stats.fps, self.still_maps, self.restored_maps, self.setups, self.values, self.draw_lists, self.slow, self.outdated,
+        );
+        log::debug!("cpu ms/frame: frame {:.3} | {}", stats.frame_ms, line(&mut stats.cpu_systems.iter().map(|(name, time)| (*name, *time))));
+        if !stats.cpu_sections.is_empty() {
+            log::debug!("cpu sections ms/frame: {}", line(&mut stats.cpu_sections.iter().map(|(name, time)| (name.as_str(), *time))));
+        }
+        if !stats.gpu_steps.is_empty() {
+            log::debug!("gpu steps ms/frame (sampled): {}", line(&mut stats.gpu_steps.iter().map(|(name, time)| (name.as_str(), *time))));
+        }
+        let gpu: Vec<String> = crate::tooling::gpu_timer::SPAN_NAMES.iter().enumerate()
+            .filter(|(span, _)| self.gpu_frames[*span] > 0)
+            .map(|(span, name)| format!("{name} {:.3}", self.gpu[span] / self.gpu_frames[span] as f64))
+            .collect();
+        if !gpu.is_empty() {
+            log::debug!("gpu ms/frame (sampled): {}", gpu.join(" | "));
         }
     }
 

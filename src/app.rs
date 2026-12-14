@@ -241,6 +241,18 @@ impl App {
         // The sun's shadows - only with a camera to see them (the shadow map
         // follows it). Without, the shaders treat everything as sunlit.
         let has_camera = self.scene_manager.cameras().is_some_and(|cameras| cameras.has_active_camera());
+        // A camera at no real place (not a number, or past any world) has no
+        // maps to fit around it - fitting them would divide by nothing - so
+        // no shadows until it's somewhere again.
+        const MAX_CAMERA: f32 = 1.0e8;
+        let placed = camera_position.iter().all(|value| value.is_finite() && value.abs() < MAX_CAMERA);
+        if has_camera && !placed {
+            static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            if !SAID.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                eprintln!("shadows: the active camera is at {camera_position:?} - no shadows while it's there (said once)");
+            }
+        }
+        let has_camera = has_camera && placed;
         let shadowing = sun.filter(|(_, _, shadows)| *shadows && has_camera && self.renderer.shadows().enabled);
         self.renderer.shadows.active = shadowing.is_some();
         let cascades_scope = crate::tooling::profile::scope("lighting: shadow cascades");
@@ -542,6 +554,7 @@ impl App {
         // nodes around it.
         let mut index = 0usize;
         let mut first_pass_closed = false;
+        let laying_out = crate::tooling::profile::scope("ui: layout and input");
         macro_rules! prepare_node {
             ($ui_node:expr) => {
                 // Everything up to here is the first pass - see UiRendering::
@@ -579,22 +592,40 @@ impl App {
             self.ui.ui_rendering.main_index_count = self.ui.ui_rendering.num_indices;
             self.ui.ui_rendering.main_uses_blur = std::mem::take(&mut self.ui.ui_rendering.uses_blur);
         }
+        drop(laying_out);
 
-        // Only update buffers if we have data
-        if !self.ui.ui_rendering.vertices.is_empty() {
-            self.ui.ui_rendering.ensure_vertex_capacity(&self.renderer.device);
-            self.renderer.queue.write_buffer(&self.ui.ui_rendering.vertex_buffer, 0, bytemuck::cast_slice(self.ui.ui_rendering.vertices.as_slice()));
+        // The boxes, written only when they differ from what the buffers hold
+        // (see docs/ui_rendering.md).
+        let uploading = crate::tooling::profile::scope("ui: upload");
+        let rendering = &mut self.ui.ui_rendering;
+        let same = |a: &[crate::rendering::vertex::VertexUi], b: &[crate::rendering::vertex::VertexUi]| bytemuck::cast_slice::<_, u8>(a) == bytemuck::cast_slice::<_, u8>(b);
+        if !rendering.vertices.is_empty() && !same(&rendering.vertices, &rendering.uploaded_vertices) {
+            rendering.ensure_vertex_capacity(&self.renderer.device);
+            self.renderer.queue.write_buffer(&rendering.vertex_buffer, 0, bytemuck::cast_slice(rendering.vertices.as_slice()));
+            rendering.uploaded_vertices.clone_from(&rendering.vertices);
         }
-        if !self.ui.ui_rendering.indices.is_empty() {
-            self.ui.ui_rendering.ensure_index_capacity(&self.renderer.device);
-            self.renderer.queue.write_buffer(&self.ui.ui_rendering.index_buffer, 0, bytemuck::cast_slice(&self.ui.ui_rendering.indices));
+        if !rendering.indices.is_empty() && rendering.indices != rendering.uploaded_indices {
+            rendering.ensure_index_capacity(&self.renderer.device);
+            self.renderer.queue.write_buffer(&rendering.index_buffer, 0, bytemuck::cast_slice(&rendering.indices));
+            rendering.uploaded_indices.clone_from(&rendering.indices);
         }
+        drop(uploading);
 
-        // Always prepare, even with zero text areas - glyphon's prepare() is what
-        // clears its *previous* batch, so skipping it with nothing to show (the
-        // frame a modal closes) would keep drawing stale text.
-        self.ui.text.text_renderer.prepare(&self.renderer.device, &self.renderer.queue, &mut fonts, &mut self.ui.text.text_atlas, &self.renderer.glyphon.viewport, text_areas, &mut self.ui.text.text_cache).unwrap();
-        self.ui.text.text_renderer_on_top.prepare(&self.renderer.device, &self.renderer.queue, &mut fonts, &mut self.ui.text.text_atlas, &self.renderer.glyphon.viewport, text_areas_on_top, &mut self.ui.text.text_cache).unwrap();
+        // The text, prepared only when it differs from what each renderer was
+        // last prepared with - an empty list too, since prepare is what clears
+        // the last batch (the frame a modal closes).
+        let preparing_text = crate::tooling::profile::scope("ui: text");
+        let keys = [crate::rendering::ui::ui::text_areas_key(&text_areas), crate::rendering::ui::ui::text_areas_key(&text_areas_on_top)];
+        let text = &mut self.ui.text;
+        if text.prepared[0] != Some(keys[0]) {
+            text.text_renderer.prepare(&self.renderer.device, &self.renderer.queue, &mut fonts, &mut text.text_atlas, &self.renderer.glyphon.viewport, text_areas, &mut text.text_cache).unwrap();
+            text.prepared[0] = Some(keys[0]);
+        }
+        if text.prepared[1] != Some(keys[1]) {
+            text.text_renderer_on_top.prepare(&self.renderer.device, &self.renderer.queue, &mut fonts, &mut text.text_atlas, &self.renderer.glyphon.viewport, text_areas_on_top, &mut text.text_cache).unwrap();
+            text.prepared[1] = Some(keys[1]);
+        }
+        drop(preparing_text);
         drop(fonts);
 
         // Puts the engine's always_on_top and overlay nodes back now that

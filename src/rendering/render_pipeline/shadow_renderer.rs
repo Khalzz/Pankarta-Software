@@ -286,6 +286,20 @@ impl<T: PartialEq> Held<T> {
 /// The most the slope bias pushes a face back - see create_shadow_pipeline.
 const SHADOW_BIAS_CLAMP: f32 = 0.00005;
 
+/// How far the slope bias pushes a face back, in texels of its own map along
+/// its slope. Half a texel: what a texel's depth (taken at its centre) can be
+/// off from the surface at any point in it. The rest is the reading shader's
+/// (standard_template.wgsl's cascade_shadow): it lifts the point a texel's
+/// slope toward the sun for the 2x2 texels each read blends, and compares
+/// every read further out at the surface's own depth there.
+///
+/// It was 2 - so every surface was pushed 3 texels' slope in all, twice what
+/// it needs. In a fine map that's well under a millimeter and didn't show; in
+/// a coarse one (~2.5 mm texels, a cockpit at 2048 read past its first map)
+/// it's a centimeter or two on a sloped face, the size of a cockpit's bezels,
+/// rails and edges - their shadows smudged or went.
+const SHADOW_SLOPE_TEXELS: f32 = 0.5;
+
 /// A shadow pass pipeline: drawn with `layout` (the model pipelines'), from
 /// `module`'s `vs_main`, and `fragment` if any (none: depth only). Both
 /// sides of every face: a double-sided mesh casts like it's drawn, and a
@@ -325,7 +339,7 @@ pub(crate) fn shadow_bias(can_clamp: bool) -> wgpu::DepthBiasState {
         // The clamp is in depth (0..1 across the map's box, which runs
         // CASTER_REACH and RECEIVER_REACH plus the box's own size along
         // the sun - 210 to ~610 m): about 1 to 3 cm.
-        wgpu::DepthBiasState { constant: 1, slope_scale: 2.0, clamp: SHADOW_BIAS_CLAMP }
+        wgpu::DepthBiasState { constant: 1, slope_scale: SHADOW_SLOPE_TEXELS, clamp: SHADOW_BIAS_CLAMP }
     } else {
         wgpu::DepthBiasState { constant: 1, slope_scale: 0.0, clamp: 0.0 }
     }

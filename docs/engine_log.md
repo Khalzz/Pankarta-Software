@@ -86,6 +86,25 @@ It's a sample: while one frame's times are read back, the next frames aren't mea
 
 See [performance.md](performance.md) for the benchmark that uses it.
 
+### In the game, without the log
+
+A game can show the same numbers itself, for a performance overlay or a settings menu. Turn measuring on, then read the last second's averages once a second has passed:
+
+```rust
+pankarta_software::tooling::profile::set_enabled(true);
+
+// Any frame after that:
+if let Some(stats) = app.renderer.frame_stats() {
+    // stats.fps, stats.frame_ms
+    // stats.cpu_systems:  the "cpu ms/frame" line
+    // stats.cpu_sections: the "cpu sections" line - every profile::scope, the game's too
+    // stats.gpu_steps:    the "gpu steps" line - "culling", "shadows", then one per frame plan step
+    // stats.still_shadow_maps, restored_shadow_maps, draw_lists, slow_frames: counts over the second
+}
+```
+
+All times are ms per frame. `frame_stats` is `None` while measuring is off, and for the first second after it's turned on. Measuring costs a little CPU time (a clock read per section), so it's off until asked for. The walking example's settings menu (Tab) shows them.
+
 ## 3. What makes the engine redo work
 
 **Shadow maps.** Casters holding still are drawn into maps that are kept between frames, and only what moves is drawn each frame over them. The still maps are drawn again when:

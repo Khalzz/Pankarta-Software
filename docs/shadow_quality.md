@@ -58,3 +58,9 @@ The cost is memory. Each 4096 map takes 64 MB, and the engine keeps two (the map
 - **The sun close to the horizon.** A texel is stretched along the ground by the angle, so the steps get longer in that direction than the table says. Only more resolution helps.
 - **Maps also cover the ground behind the camera.** Each map is a square around the camera, so the same map stays valid when the camera turns, which keeps edges from shimmering and lets still casters be cached. Fitting maps to the view only would give about 1.5–2× finer texels, but edges would shimmer while turning and the cache would be redrawn every time the camera turned. Engines that do this need TAA to hide the shimmer.
 - **Screen-pixel jaggies** on very sharp, far edges. TAA would fix these.
+
+## Small details close up
+
+A surface is kept from shadowing itself by pushing the shadow test a little off it, and that push is measured in texels of the map it reads: about 1.5 texels along its normal, and 1.5 texels of its slope toward the sun (half a texel from the shadow pass's slope bias, one from the reading shader). In a coarse map that's several millimeters, about the size of the small parts of something seen up close, like a cockpit's bezels, rails and panel edges: their shadows come out smudged.
+
+So what's seen up close needs to be in a fine map. Keep it inside the first map's reach (`near`): a cockpit's panels are 0.6 to 1 m from the eye, so `near = 1.0` puts all of them in the first map. With 4096 texels that's 0.6 mm texels, and 1.2 mm at 2048. Making `near` much bigger than what's close makes the first map coarser again.

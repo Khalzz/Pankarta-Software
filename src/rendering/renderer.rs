@@ -497,6 +497,12 @@ impl Renderer {
   }
 
   /// How shadows look, and whether there are any - see `set_shadows`.
+  /// The last second's frames, measured - only while measuring is on (see
+  /// tooling::profile::set_enabled), and from a second after it's turned on.
+  pub fn frame_stats(&self) -> Option<&crate::tooling::engine_log::FrameStats> {
+    self.frame_log.latest.as_ref()
+  }
+
   pub fn shadows(&self) -> Shadows {
     self.shadow_settings
   }

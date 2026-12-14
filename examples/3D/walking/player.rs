@@ -44,6 +44,10 @@ struct Movement {
     air_acceleration: f32,
 }
 
+/// The mouse is a menu's (the walking example's settings menu is open): a
+/// click doesn't take it back for looking around.
+pub static MOUSE_FOR_MENU: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 pub struct Player {
     camera: Camera,
     movement: Movement,
@@ -118,7 +122,7 @@ impl Behavior for Player {
         // For enabling the cursor (not gameplay related)
         if app.input.is_just_pressed(InputSource::key(Key::Escape)) {
             app.window.set_cursor_locked(false);
-        } else if app.input.mouse_left_button_just_pressed() {
+        } else if app.input.mouse_left_button_just_pressed() && !MOUSE_FOR_MENU.load(std::sync::atomic::Ordering::Relaxed) {
             app.window.set_cursor_locked(true);
         }
 

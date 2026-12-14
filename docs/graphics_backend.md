@@ -64,7 +64,7 @@ The renderer checks the adapter for that flag at startup and picks the
 bias with `shadow_renderer::shadow_bias`:
 
 - **Clamp supported** (DirectX 12, Vulkan, Metal): the same bias as before,
-  `constant: 1, slope_scale: 2.0, clamp: SHADOW_BIAS_CLAMP`.
+  `constant: 1, slope_scale: SHADOW_SLOPE_TEXELS (0.5), clamp: SHADOW_BIAS_CLAMP`.
 - **No clamp** (OpenGL): `constant: 1` only, with no slope bias. An
   unclamped slope bias would bring back the light leaks, so it's dropped
   completely. The shader's own offsets still do most of the work, but

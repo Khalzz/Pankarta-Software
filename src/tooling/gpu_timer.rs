@@ -112,7 +112,7 @@ impl GpuTimer {
             marks.readback.unmap();
             marks.state.store(IDLE, Ordering::Release);
         }
-        marks.active = log::log_enabled!(log::Level::Debug) && marks.state.load(Ordering::Acquire) == IDLE;
+        marks.active = crate::tooling::profile::is_enabled() && marks.state.load(Ordering::Acquire) == IDLE;
         marks.names.clear();
         steps
     }
@@ -145,7 +145,7 @@ impl GpuTimer {
 
     /// Starts a frame: the times of an earlier one, in ms per span (None for
     /// a span it didn't run), if they've come back - and whether this one is
-    /// measured (only with the engine log at `debug`).
+    /// measured (only while measuring, see profile::is_enabled).
     pub(crate) fn begin_frame(&mut self, device: &wgpu::Device) -> Option<[Option<f64>; SPANS]> {
         let queries = self.queries.as_mut()?;
         let _ = device.poll(wgpu::PollType::Poll);
@@ -162,7 +162,7 @@ impl GpuTimer {
             queries.readback.unmap();
             queries.state.store(IDLE, Ordering::Release);
         }
-        queries.active = log::log_enabled!(log::Level::Debug) && queries.state.load(Ordering::Acquire) == IDLE;
+        queries.active = crate::tooling::profile::is_enabled() && queries.state.load(Ordering::Acquire) == IDLE;
         queries.written.set(0);
         times
     }

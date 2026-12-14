@@ -6,13 +6,31 @@
 //!
 //! The section lasts until the value's dropped. Sections may sit inside one
 //! another, so they don't add up to the frame. Nothing is measured unless the
-//! log is at `debug`.
+//! log is at `debug`, or the game turned measuring on (`set_enabled`) to show
+//! the times itself (`Renderer::frame_stats`).
 
 use std::borrow::Cow;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 static SECTIONS: Mutex<Vec<(Cow<'static, str>, Duration)>> = Mutex::new(Vec::new());
+
+/// Measuring turned on by the game - see `set_enabled`.
+static ENABLED: AtomicBool = AtomicBool::new(false);
+
+/// Measures the frame's sections and the GPU's steps whatever the log says,
+/// for the game to show them: `Renderer::frame_stats` then gives the last
+/// second's. Measuring costs a little, so it's off until asked for.
+pub fn set_enabled(on: bool) {
+    ENABLED.store(on, Ordering::Relaxed);
+}
+
+/// Whether the frame is being measured - asked with `set_enabled`, or the log
+/// at `debug`.
+pub fn is_enabled() -> bool {
+    ENABLED.load(Ordering::Relaxed) || log::log_enabled!(log::Level::Debug)
+}
 
 /// How many frames after a scene switch are written out one by one.
 const TRACED_FRAMES: u32 = 5;
@@ -50,13 +68,13 @@ pub(crate) fn trace_frame_end(updated: bool) {
 pub struct Scope(Option<(Cow<'static, str>, Instant)>);
 
 pub fn scope(name: &'static str) -> Scope {
-    Scope(log::log_enabled!(log::Level::Debug).then(|| (name.into(), Instant::now())))
+    Scope(is_enabled().then(|| (name.into(), Instant::now())))
 }
 
 /// Like `scope`, for a name that's made up as it goes - only asked for when
 /// there's measuring to do.
 pub(crate) fn named_scope(name: impl FnOnce() -> String) -> Scope {
-    Scope(log::log_enabled!(log::Level::Debug).then(|| (name().into(), Instant::now())))
+    Scope(is_enabled().then(|| (name().into(), Instant::now())))
 }
 
 impl Drop for Scope {
@@ -77,11 +95,10 @@ impl Drop for Scope {
     }
 }
 
-/// What's been summed since the last call, in ms per frame over `frames`.
-pub(crate) fn take(frames: u32) -> String {
-    let Ok(mut sections) = SECTIONS.lock() else { return String::new() };
+/// What's been summed since the last call, in ms per frame over `frames`,
+/// in the order the sections first ran.
+pub(crate) fn take(frames: u32) -> Vec<(String, f64)> {
+    let Ok(mut sections) = SECTIONS.lock() else { return Vec::new() };
     let per_frame = |time: Duration| time.as_secs_f64() * 1000.0 / frames.max(1) as f64;
-    let line: Vec<String> = sections.iter().map(|(name, time)| format!("{name} {:.3}", per_frame(*time))).collect();
-    sections.clear();
-    line.join(" | ")
+    sections.drain(..).map(|(name, time)| (name.into_owned(), per_frame(time))).collect()
 }

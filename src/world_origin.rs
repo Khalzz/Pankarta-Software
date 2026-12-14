@@ -158,6 +158,10 @@ impl WorldOrigin {
     /// (local) - None while it's inside the threshold on every axis. Only the
     /// axes it's out on move.
     pub(crate) fn shift_for(&self, anchor: Vector3<f32>) -> Option<Vector3<f32>> {
+        if !anchor.iter().all(|value| value.is_finite() && value.abs() < MAX_LOCAL) {
+            refuse_once(&format!("what it follows (the active camera, or the node with an OriginAnchor) is at {anchor:?}"));
+            return None;
+        }
         if !self.enabled || anchor.iter().all(|value| value.abs() <= self.threshold) {
             return None;
         }
@@ -169,6 +173,10 @@ impl WorldOrigin {
     /// How far to move everything (local numbers) to bring the origin to the
     /// grid point nearest `world` - None when it's there already.
     pub(crate) fn shift_to(&self, world: Vector3<f64>) -> Option<Vector3<f32>> {
+        if !(world - self.origin).iter().all(|value| value.is_finite() && value.abs() < MAX_LOCAL as f64) {
+            refuse_once(&format!("a teleport asked for {world:?}"));
+            return None;
+        }
         let shift = (self.origin - self.snap(world)).cast::<f32>();
         (shift != Vector3::zeros()).then_some(shift)
     }
@@ -211,6 +219,22 @@ impl WorldOrigin {
     pub fn wrapped(&self, period: f32) -> Vector3<f32> {
         let period = period.max(1e-4) as f64;
         self.origin.map(|value| value.rem_euclid(period) as f32)
+    }
+}
+
+/// The farthest (local units, on any axis) the world is ever moved to bring
+/// something to the origin. Nothing that's played gets near it - the origin
+/// keeps what's followed within `threshold` - so past it (or not a number at
+/// all) it's a position gone wrong upstream: moving the whole world there
+/// would take every body with it, and the physics can't step that.
+const MAX_LOCAL: f32 = 1.0e8;
+
+/// Says once that the world wasn't moved, and why - every frame after would
+/// say the same.
+fn refuse_once(what: &str) {
+    static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if !SAID.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        eprintln!("origin: {what} - not a place the world can move to, so it stays where it is (said once)");
     }
 }
 

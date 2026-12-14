@@ -451,8 +451,70 @@ impl PhysicsWorld {
         steps
     }
 
+    /// How far from the origin (world units, either axis) anything in the
+    /// physics world can sensibly be - the floating origin keeps what's
+    /// played near it, so past this it's a broken position, not a far one.
+    const MAX_COORDINATE: f32 = 1.0e8;
+
+    /// Switches off every body whose place or speed isn't finite or whose
+    /// place is past MAX_COORDINATE - put there by a NaN or an infinite
+    /// position, velocity or force - and every collider whose box is (a
+    /// broken size, or a fixed collider placed so). Left in, Rapier's broad
+    /// phase can't file it in its grid and panics mid-step
+    /// (`e.floor() > RegionKey::MIN`), taking the game with it; switched off,
+    /// it says which node's it was and the rest of the world steps on.
+    /// Bodies first: a body just moved there hasn't moved its colliders yet.
+    fn switch_off_broken(&mut self) {
+        let sane = |value: f32| value.is_finite() && value.abs() < Self::MAX_COORDINATE;
+        let broken_bodies: Vec<_> = self
+            .bodies
+            .iter()
+            .filter(|(_, body)| body.is_enabled())
+            .filter(|(_, body)| {
+                let finite = |values: &[f32]| values.iter().all(|v| v.is_finite());
+                !(body.translation().iter().all(|v| sane(*v))
+                    && finite(body.rotation().coords.as_slice())
+                    && finite(body.linvel().as_slice())
+                    && finite(body.angvel().as_slice()))
+            })
+            .map(|(handle, _)| handle)
+            .collect();
+        for handle in broken_bodies {
+            let owner = self.owners.get(&handle).map_or("(no node)", String::as_str);
+            if let Some(body) = self.bodies.get_mut(handle) {
+                eprintln!(
+                    "physics: node '{owner}''s body is at an impossible place or speed (at {:?}, moving {:?}) - switched off so the step doesn't crash",
+                    body.translation(),
+                    body.linvel()
+                );
+                body.set_enabled(false);
+            }
+        }
+        let broken: Vec<_> = self
+            .colliders
+            .iter_enabled()
+            .filter(|(_, collider)| {
+                let aabb = collider.compute_aabb();
+                !(aabb.mins.coords.iter().all(|v| sane(*v)) && aabb.maxs.coords.iter().all(|v| sane(*v)))
+            })
+            .map(|(handle, collider)| (handle, collider.parent()))
+            .collect();
+        for (handle, parent) in broken {
+            let owner = parent.and_then(|body| self.owners.get(&body)).map_or("(no node)", String::as_str);
+            let at = parent
+                .and_then(|body| self.bodies.get(body))
+                .map(|body| format!("{:?}", body.translation()))
+                .unwrap_or_else(|| "?".to_owned());
+            eprintln!("physics: node '{owner}' has a collider at an impossible place (body at {at}) - switched off so the step doesn't crash");
+            if let Some(collider) = self.colliders.get_mut(handle) {
+                collider.set_enabled(false);
+            }
+        }
+    }
+
     /// Advances the world by one step.
     pub(crate) fn step(&mut self) {
+        self.switch_off_broken();
         // Where the moving bodies are before it - drawn between there and
         // after (see render_pose).
         self.previous.clear();
@@ -828,6 +890,18 @@ mod tests {
         world.step();
         assert_eq!(world.exited("zone").collect::<Vec<_>>(), vec!["rock"]);
         assert_eq!(world.inside("zone").count(), 0);
+    }
+
+    #[test]
+    fn a_body_sent_to_nan_is_switched_off_not_a_crash() {
+        let mut world = PhysicsWorld::new();
+        world.start(vec![ball("rock", 0.0, &[]), ball("stone", 5.0, &[])]);
+        world.teleport("rock", Vector3::new(f32::NAN, 0.0, 0.0), UnitQuaternion::identity());
+        world.teleport("stone", Vector3::new(1.0e30, 0.0, 0.0), UnitQuaternion::identity());
+        // Rapier's broad phase panics on either, unless they're switched off first
+        world.step();
+        world.step();
+        assert!(world.bodies.iter().all(|(_, body)| !body.is_enabled()));
     }
 
     #[test]

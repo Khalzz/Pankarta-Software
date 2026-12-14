@@ -4,6 +4,7 @@ use pankarta_software::prelude::*;
 pub mod player;
 pub mod scene;
 pub mod sensor_gallery;
+pub mod settings_menu;
 pub mod sign;
 
 #[tokio::main]

@@ -454,13 +454,6 @@ impl App {
             }
             SceneManager::update_loads(&mut self);
 
-            // The UI bounds overlay (no key - set Ui::debug_bounds) -
-            // rebuilt every frame while it's on, since it has to track
-            // wherever nodes actually are right now.
-            if self.ui.debug_bounds {
-                self.ui.has_changed = true;
-            }
-
             // Tick the active scene - taken out of its slot first so there's no
             // conflicting borrow with the &mut self it needs, put back once done.
             // Its nodes tick right alongside it, in the same taken-out window:

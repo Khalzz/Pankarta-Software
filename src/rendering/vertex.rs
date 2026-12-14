@@ -52,7 +52,7 @@ pub struct VertexUi {
     pub border_edges: u32,
     // [top, left, bottom, right] (same packing as `rect` above) screen-space
     // rect this fragment gets discarded outside of - see UiNode::set_scrollable/
-    // node_content_preparation's clip_rect. A huge sentinel rect (not a smaller
+    // UiNode::layout's clip_rect. A huge sentinel rect (not a smaller
     // real one) is the "no clip" default, so discard never triggers for the
     // overwhelming majority of nodes that were never inside a scrollable
     // container - same "off by default, no behavior change otherwise" shape as

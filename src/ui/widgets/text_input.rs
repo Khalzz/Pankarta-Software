@@ -420,7 +420,11 @@ impl TextInputState {
         for (id, child) in &mut container.children {
             match id.as_str() {
                 "text" => {
-                    child.style.text_color = Some(if empty { self.placeholder_color } else { self.text_color });
+                    let color = Some(if empty { self.placeholder_color } else { self.text_color });
+                    if child.style.text_color != color {
+                        child.style.text_color = color;
+                        child.mark_look();
+                    }
                     if let Some(label) = child.as_label_mut() {
                         label.set_text_with(font_system, if empty { &self.placeholder } else { &self.value });
                     }

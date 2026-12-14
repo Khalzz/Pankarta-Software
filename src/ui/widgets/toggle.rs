@@ -118,17 +118,27 @@ pub struct ToggleState {
 }
 
 impl ToggleState {
-    /// Its look for its value - every frame (see UiNode::node_content_preparation):
-    /// the knob at the matching end, the track's and knob's colors (eased by
-    /// their transitions).
-    pub(crate) fn sync(&self, node_anchor: &mut Anchor, background: &mut Option<crate::ui::fill::Fill>, content: &mut UiNodeContent) {
+    /// Its look for its value - every frame (see UiNode::input): the knob at
+    /// the matching end, the track's and knob's colors (eased by their
+    /// transitions). True if the toggle's own anchor or track changed; the
+    /// knob marks its own change.
+    pub(crate) fn sync(&self, node_anchor: &mut Anchor, background: &mut Option<crate::ui::fill::Fill>, content: &mut UiNodeContent) -> bool {
         let on = self.on.get();
-        *node_anchor = if on { Anchor::End } else { Anchor::Start };
-        *background = Some((if on { self.style.track_on } else { self.style.track_off }).into());
-        let UiNodeContent::Container(container) = content else { return };
-        if let Some((_, knob)) = container.children.iter_mut().find(|(id, _)| id == "knob") {
-            knob.style.background_color = Some((if on { self.style.knob_on } else { self.style.knob_off }).into());
+        let anchor = if on { Anchor::End } else { Anchor::Start };
+        let track = Some((if on { self.style.track_on } else { self.style.track_off }).into());
+        let changed = *node_anchor != anchor || *background != track;
+        *node_anchor = anchor;
+        *background = track;
+        if let UiNodeContent::Container(container) = content {
+            if let Some((_, knob)) = container.children.iter_mut().find(|(id, _)| id == "knob") {
+                let fill = Some((if on { self.style.knob_on } else { self.style.knob_off }).into());
+                if knob.style.background_color != fill {
+                    knob.style.background_color = fill;
+                    knob.mark_look();
+                }
+            }
         }
+        changed
     }
 }
 

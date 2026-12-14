@@ -49,7 +49,14 @@ pub struct Ui {
     pub(crate) layers: Vec<(String, UiLayer)>,
     pub ui_rendering: UiRendering,
     pub text: TextRendering,
+    /// Paints every layer again next frame, whether it changed or not.
     pub has_changed: bool,
+    /// The last layer painting's number (see `LayerBatch::version`).
+    pub(crate) paintings: u64,
+    /// Which paintings are on the GPU now, bottom to top, and the layer
+    /// the on-top pass starts at - the same next frame, nothing is sent.
+    pub(crate) drawn: Vec<u64>,
+    pub(crate) drawn_split: usize,
     // Lets the UI shader sample BlurRender's sharp scene_color texture directly
     // for any node with background_blur set (see UiNode::set_background_blur) -
     // rebuilt (texture view + screen_size contents both change) on resize, see
@@ -68,9 +75,8 @@ pub struct Ui {
     // frame and only made bigger when they don't fit (see grow_buffer).
     pub(crate) image_vertex_buffer: Buffer,
     pub(crate) image_index_buffer: Buffer,
-    // Toggled by "toggle_ui_debug" (no key any more - set it, see App::run) - draws an outline at every
-    // node's resolved rect, recursively, so layout bugs (like a hover hit-test not
-    // lining up with what's visually drawn) can be seen directly.
+    // Draws an outline at every node's rect, over each layer, so layout bugs
+    // (like a hover hit-test not lining up with what's drawn) can be seen.
     pub debug_bounds: bool,
     /// The toasts showing now, and where they stack - see widgets::toast.
     pub toasts: Toasts,
@@ -265,8 +271,6 @@ impl Ui {
             }),
             vertices: Vec::new(),
             indices: Vec::new(),
-            uploaded_vertices: Vec::new(),
-            uploaded_indices: Vec::new(),
             num_vertices: 0,
             num_indices: 0,
             main_index_count: 0,
@@ -291,6 +295,9 @@ impl Ui {
             ui_rendering,
             layers: Vec::new(),
             has_changed: true,
+            paintings: 0,
+            drawn: Vec::new(),
+            drawn_split: 0,
             blur_bind_group_layout,
             blur_bind_group,
             blur_bind_group_on_top,
@@ -356,10 +363,10 @@ impl Ui {
         paths
     }
 
-    // Rebuilds this frame's batched image draw calls from UiRendering::image_quads -
+    // Rebuilds the batched image draw calls from UiRendering::image_quads -
     // one draw per distinct image path (and material), however many nodes share
     // it, all written into the two shared image buffers. Called from
-    // App::prepare_ui_content, same place ui_rendering's own buffers get rebuilt.
+    // App::prepare_ui_content when what's drawn changed.
     pub fn build_image_draws(&mut self, device: &Device, queue: &Queue) {
         self.image_draws.clear();
         let mut all_vertices: Vec<ImageVertex> = Vec::new();

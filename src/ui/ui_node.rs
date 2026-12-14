@@ -1,10 +1,10 @@
-use glyphon::{cosmic_text::Align, Color as GlyphonColor, FontSystem, SwashCache, TextArea};
+use glyphon::{cosmic_text::Align, Color as GlyphonColor, FontSystem, TextArea};
 use nalgebra::vector;
 use crate::app::{App, Size};
-use crate::input::input::Input;
 use crate::scene_manager::node::Node;
 use crate::scene_manager::scene_access::SceneAccess;
-use crate::ui::render::batch::UiRendering;
+use crate::ui::frame::UiFrame;
+use crate::ui::render::batch::LayerBatch;
 use crate::scene_manager::node::properties::Material;
 use crate::rendering::vertex::{ImageVertex, VertexUi};
 use crate::utils::lerps::lerp;
@@ -15,7 +15,7 @@ use crate::ui::widgets::dropdown::DropdownState;
 use crate::common::color::{lerp_rgba, Color};
 use super::fill::Fill;
 use crate::common::fonts::{Font, DEFAULT_FONT_SIZE};
-use super::components::label::{Label, min_height_for_font_size};
+use super::components::label::{Label, TextPlacement, min_height_for_font_size};
 use super::text_style::TextStyle;
 use super::components::container::{Container, Scrollbar};
 use super::components::image::ImageNode;
@@ -39,7 +39,7 @@ pub enum UiNodeContent {
 
 // Resolved background+border+radius for a single frame's quad - not stored on
 // UiNode, just built fresh from the merged Style each frame (see
-// node_content_preparation). background_color/border_color are the actual `Fill`
+// restyle). background_color/border_color are the actual `Fill`
 // (not pre-flattened to a handful of colors) so compute_vertices has everything
 // it needs to subdivide the quad for a multi-stop gradient (see
 // Fill::axis_split) - a Fill::Solid still renders as a single plain quad.
@@ -102,7 +102,7 @@ pub struct Style {
 impl Style {
     /// Fields this doesn't set fall back to `fallback`'s - every field participates.
     /// Used for layering a hover override on top of a node's resting style (see
-    /// `node_content_preparation`), where overriding a child's own background/border
+    /// `restyle`), where overriding a child's own background/border
     /// is exactly the point (e.g. highlighting a button on hover).
     fn or(&self, fallback: &Style) -> Style {
         Style {
@@ -124,7 +124,7 @@ impl Style {
     /// numbers `.set_transition(...)` actually interpolates between, since you can't
     /// lerp toward `None`. `align` isn't included - it's not meaningfully
     /// interpolable (there's no "halfway between Left and Center"), so it always
-    /// snaps instantly, see `node_content_preparation`.
+    /// snaps instantly, see `restyle`.
     // Mirrors the subset of UiNode's own style setters that are pure Style field
     // writes (no self.transform/font_system involvement, unlike UiNode::
     // set_font_size/set_padding) - lets .on_hover(...)/.on_press(...)/
@@ -232,10 +232,10 @@ fn lerp_fill(from: &Fill, to: &Fill, t: f32) -> Fill {
 
 /// Every animatable `Style` field, resolved to a concrete value (no `Option`s left)
 /// - what `.set_transition(...)` actually interpolates frame to frame, see
-/// `ResolvedStyle::lerp`/`node_content_preparation`. `text_color` is kept as
+/// `ResolvedStyle::lerp`/`restyle`. `text_color` is kept as
 /// normalized `[f32; 4]` (not `glyphon::Color`) purely so it can share `lerp_rgba`
 /// with a `Fill::Solid`'s own lerp instead of needing its own u8-channel lerp.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct ResolvedStyle {
     background_color: Fill,
     border_color: Fill,
@@ -261,6 +261,21 @@ impl ResolvedStyle {
         }
     }
 
+    /// Near enough `target` to be drawn as it - see `UiNode::restyle`.
+    fn close_to(&self, target: &ResolvedStyle) -> bool {
+        // Under a UI unit's twentieth, and under one 8-bit color step.
+        let near = |a: f32, b: f32| (a - b).abs() < 0.05;
+        let colors_near = |a: [[f32; 4]; 4], b: [[f32; 4]; 4]| a.iter().flatten().zip(b.iter().flatten()).all(|(a, b)| (a - b).abs() < 1.0 / 255.0);
+        colors_near(self.background_color.corner_colors(), target.background_color.corner_colors())
+            && colors_near(self.border_color.corner_colors(), target.border_color.corner_colors())
+            && colors_near([self.text_color; 4], [target.text_color; 4])
+            && near(self.border_width, target.border_width)
+            && near(self.corner_radius, target.corner_radius)
+            && near(self.font_size, target.font_size)
+            && (self.alpha - target.alpha).abs() < 1.0 / 255.0
+            && near(self.background_blur, target.background_blur)
+    }
+
     fn text_color(&self) -> GlyphonColor {
         GlyphonColor::rgba(
             (self.text_color[0] * 255.0) as u8,
@@ -278,17 +293,17 @@ pub struct UiNode {
     // When false, this node - and everything under it, recursively - renders
     // nothing, is skipped entirely by its parent's layout (takes up no space, same
     // as CSS `display: none` rather than `visibility: hidden`), and can't be
-    // hovered/clicked. See `.active(...)`/`set_active`/`node_content_preparation`.
+    // hovered/clicked. See `.active(...)`/`set_active`/`input`.
     pub(crate) is_active: bool,
     // Inset between this node's own box edges and its content - for a Container,
-    // between its edges and its children (see node_content_preparation); for
+    // between its edges and its children (see UiNode::layout); for
     // Text/Image, between its edges and the rendered text/image itself, growing
     // transform.width/height to make room (see apply_padding).
     pub(crate) padding: Padding,
     pub(crate) hover: Option<Style>,
     // Style overrides applied while the mouse is held down over this node - CSS's
     // `:active` (distinct from `:hover`, which alone doesn't imply the button is
-    // being pressed). Layers on top of hover (see node_content_preparation) rather
+    // being pressed). Layers on top of hover (see UiNode::restyle) rather
     // than replacing it, so a press can override just e.g. border_color while
     // hover's background/text_color stay in effect underneath.
     pub(crate) press: Option<Style>,
@@ -307,7 +322,7 @@ pub struct UiNode {
     transition_ms: Option<f32>,
     // The style actually being rendered this frame - equals the resolved target
     // instantly when there's no transition_ms, otherwise eases toward it a little
-    // more each frame (see node_content_preparation). `None` until the first frame
+    // more each frame (see restyle). `None` until the first frame
     // this node renders, at which point it snaps to the target once (nothing to
     // transition *from* yet) and stays `Some` from then on.
     current_style: Option<ResolvedStyle>,
@@ -331,9 +346,9 @@ pub struct UiNode {
     // and a bare-default field can't tell that case apart from "really is
     // fading out from BorderEdges::ALL", which showed up as the very first
     // selected sidebar tab flashing a full 4-side border before ever being
-    // hovered. See node_content_preparation for how this is actually updated.
+    // hovered. See UiNode::restyle for how this is actually updated.
     border_edges_hold: Option<BorderEdges>,
-    // Recomputed every frame in node_content_preparation from the current mouse
+    // Recomputed every frame in UiNode::input from the current mouse
     // position - exposed read-only in case callers want to react to it too, not
     // wired up here beyond driving the hover style.
     pub(crate) is_hovered: bool,
@@ -349,7 +364,7 @@ pub struct UiNode {
     // the node's life.
     on_click: Option<ClickHandler>,
     // Recomputed every frame alongside is_hovered - true only on the exact frame the
-    // click happened (see node_content_preparation), so take_click_handlers firing
+    // click happened (see UiNode::input), so take_click_handlers firing
     // every frame regardless still only calls on_click once per actual click.
     is_clicked: bool,
     // The mouse cursor shown while the mouse is over this node - set by
@@ -357,10 +372,10 @@ pub struct UiNode {
     // nothing does). Not passed down - a child over it with its own wins.
     pub(crate) cursor: Option<CursorIcon>,
     // Set on a `widgets::text_input` box - what's typed in it, its caret and
-    // focus. Updated every frame in node_content_preparation.
+    // focus. Updated every frame in UiNode::input.
     text_input: Option<Box<TextInputState>>,
     // Set on a `widgets::toggle` - whether it's on. Its look follows it every
-    // frame in node_content_preparation.
+    // frame in UiNode::input.
     toggle: Option<ToggleState>,
     // Set on a `widgets::dropdown` - its options and which is selected.
     dropdown: Option<DropdownState>,
@@ -378,6 +393,18 @@ pub struct UiNode {
     material: Option<Material>,
     // What changed since the UI last looked (see `take_changes`).
     changes: Changes,
+    // Whether it's disabled now, its own setting or an ancestor's - kept by
+    // `input`, so a change of it is noticed.
+    disabled_now: bool,
+    // Its style is still easing toward its target (see `restyle`).
+    moving: bool,
+    // The edges its border is drawn along now, and its text's alignment -
+    // from `restyle`.
+    edges: BorderEdges,
+    align: Align,
+    // The clip in effect for it - its nearest clipping ancestor's content
+    // rect, from `layout`. None: not clipped.
+    clip: Option<Rect>,
 }
 
 /// What changed in a node, or in a whole tree, since the UI last looked -
@@ -389,15 +416,24 @@ pub(crate) struct Changes {
     pub(crate) layout: bool,
     /// How it looks: colors, style, alpha, a widget's value.
     pub(crate) look: bool,
+    /// A container's children were replaced - paths may lead elsewhere now.
+    pub(crate) structure: bool,
 }
 
 impl Changes {
-    #[cfg_attr(not(test), allow(dead_code))] // read by the layer update, see docs/ui.md
     fn merge(&mut self, other: Changes) {
         self.layout |= other.layout;
         self.look |= other.look;
+        self.structure |= other.structure;
     }
 }
+
+/// How far one notch of the mouse wheel scrolls, in UI units.
+const SCROLL_SPEED: f32 = 60.0;
+/// About how long a scroll takes to settle (see `UiNode::animate`).
+const SCROLL_SMOOTH_MS: f32 = 150.0;
+/// Between a scrollable's content and its scrollbar.
+const SCROLLBAR_GAP: f32 = 4.0;
 
 fn point_in_rect(x: f32, y: f32, rect: &Rect) -> bool {
     x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom
@@ -442,6 +478,11 @@ impl UiNode {
             pending_position: None,
             material: None,
             changes: Changes::default(),
+            disabled_now: false,
+            moving: false,
+            edges: BorderEdges::ALL,
+            align: Align::Left,
+            clip: None,
         }
     }
 
@@ -455,14 +496,16 @@ impl UiNode {
 
     /// What changed in this tree - this node, its content and everything
     /// under it - since the last call, which clears it.
-    #[cfg_attr(not(test), allow(dead_code))] // read by the layer update, see docs/ui.md
     pub(crate) fn take_changes(&mut self) -> Changes {
         let mut changes = std::mem::take(&mut self.changes);
         match &mut self.content {
             UiNodeContent::Text(label) => changes.layout |= label.take_changed(),
             UiNodeContent::Image(image) => changes.look |= image.take_changed(),
             UiNodeContent::Container(container) => {
-                changes.layout |= container.take_changed();
+                if container.take_changed() {
+                    changes.layout = true;
+                    changes.structure = true;
+                }
                 for (_, child) in &mut container.children {
                     changes.merge(child.take_changes());
                 }
@@ -626,7 +669,7 @@ impl UiNode {
 
     /// Shows/hides this node (and, recursively, everything under it) - not rendered,
     /// not hovered/clicked, and skipped entirely by its parent's layout while
-    /// inactive (see `node_content_preparation`). Resets `is_hovered`/the internal
+    /// inactive (see `input`). Resets `is_hovered`/the internal
     /// click flag when turning inactive, so a node deactivated mid-hover doesn't
     /// keep reporting stale state to anything reading `.is_hovered` directly.
     pub fn set_active(&mut self, active: bool) {
@@ -693,7 +736,7 @@ impl UiNode {
     /// A node's own box, inset by `padding` on every side - what the actual content
     /// (label text, an image) renders into, as opposed to `transform.rect` itself
     /// which is the *outer* box the background/border quad fills. Shared by the Text
-    /// and Image branches of `node_content_preparation`. Takes `transform`/`padding`
+    /// and Image branches of `layout`. Takes `transform`/`padding`
     /// as plain parameters rather than being a `&self` method - the call sites need
     /// it while `self.content` is already mutably borrowed (via `match &mut
     /// self.content`), and a method call borrows all of `self` as far as the borrow
@@ -708,12 +751,12 @@ impl UiNode {
     }
 
     /// Sizes every Fit container in this tree from its children, deepest
-    /// first. The layout pass (`node_content_preparation`) sizes a container
+    /// first. The layout pass (`layout`) sizes a container
     /// before laying out its children, so on its own it reads their sizes
     /// from the frame before - a freshly built tree (a modal just opened)
     /// would then grow into its size one nesting level per frame, sliding
     /// as it does when centered. Run on every top-level node right before
-    /// it (see App::prepare_ui_content).
+    /// it (see UiLayer::update).
     pub(crate) fn measure_fit(&mut self) {
         if !self.is_active {
             return;
@@ -743,243 +786,227 @@ impl UiNode {
         }
     }
 
-    // ── Rendering ──
+    // ── The frame's phases (see docs/ui.md) ──
 
-    /// `hit_testable` is false for everything behind a modal (see
-    /// `App::prepare_ui_content`, the only caller that ever
-    /// passes false) - a node processed with it false still renders and lays out
-    /// completely normally, it just can't be hovered/pressed/clicked, so a modal
-    /// visually sitting on top of the rest of the UI also actually blocks input
-    /// to it, instead of every node hit-testing independently with no concept of
-    /// what's occluding what.
-    /// `clip_rect` is the tightest ancestor scroll-clip in effect for this node
-    /// (`None` = unclipped) - set by an ancestor `Container` with
-    /// `scrollable: true` to its own content rect, see `UiNode::set_scrollable`.
-    /// Only ever tightens as it's passed down (see the Container branch below) -
-    /// there's no support for a scrollable container nested inside another
-    /// scrollable container narrowing this further via intersection, since
-    /// nothing in this codebase does that yet.
-    /// `ancestor_hover_text` is a color an ancestor asked every descendant to
-    /// draw while that ancestor is hovered (its own `.on_hover` text color).
-    /// `None` leaves each label on its own color.
-    /// `ancestor_disabled`: an ancestor is disabled (see `set_enabled`) - so
-    /// this node is too, whatever its own setting.
-    pub fn node_content_preparation(&mut self, size: &Size, dpi_scale: f32, ui: &mut UiRendering, input: &Input, font_system: &mut FontSystem, text_cache: &mut SwashCache, delta_time: f32, hit_testable: bool, clip_rect: Option<&Rect>, ancestor_hover_text: Option<Color>, ancestor_disabled: bool) -> Vec<TextArea<'_>> {
-        // Inactive nodes render nothing and can't be hovered/clicked - their
-        // *parent's* layout loop is what skips giving them any space (this alone
-        // wouldn't stop them occupying a stacking slot), see the Container branch
-        // below.
+    /// Input: hover, press and click from the mouse over where each node was
+    /// last laid out, the cursor asked for, the wheel on a scrollable, and a
+    /// widget's own input (a toggle's value, a dropdown's choice, typing). A
+    /// change it sees is marked like a setter's, so the layer is drawn again.
+    /// `hit_testable` is false under a layer that blocks input: nothing there
+    /// is hovered or clicked. `ancestor_disabled`: a node above is disabled
+    /// (see `set_enabled`), so this one is too.
+    pub(crate) fn input(&mut self, frame: &mut UiFrame, fonts: &mut FontSystem, hit_testable: bool, ancestor_disabled: bool) {
         if !self.is_active {
             self.is_hovered = false;
             self.is_pressed = false;
             self.is_clicked = false;
-            return Vec::new();
+            return;
         }
 
-        let mut text_areas: Vec<TextArea> = Vec::new();
-
-        // Disabled (its own setting or an ancestor's - see set_enabled): no
-        // hover, press, click or cursor, for it and everything under it - the
-        // same as being under a modal - and drawn with its disabled look.
         let disabled = ancestor_disabled || !self.enabled;
+        if disabled != self.disabled_now {
+            self.disabled_now = disabled;
+            self.mark_look();
+        }
         let hit_testable = hit_testable && !disabled;
 
-        // A toggle (see widgets::toggle): its knob's side and its colors for
-        // its value, before its style is read below.
         if let Some(toggle) = &self.toggle {
-            toggle.sync(&mut self.transform.child_anchor.horizontal, &mut self.style.background_color, &mut self.content);
+            if toggle.sync(&mut self.transform.child_anchor.horizontal, &mut self.style.background_color, &mut self.content) {
+                self.mark_layout();
+                self.mark_look();
+            }
         }
 
-        // Hover hit-test, redone fresh every frame from the live mouse position and
-        // this node's already-resolved rect - naturally stays correct as the node
-        // moves/resizes or the mouse moves, no caching/invalidation needed.
-        // is_clicked piggybacks on the same hit-test - is_action_just_pressed is
-        // itself already edge-triggered (true for exactly the one frame the button
-        // goes down), so this only needs "was the mouse over this node this frame",
-        // not any click-specific state of its own. Forced false when !hit_testable,
-        // regardless of actual mouse position - see this fn's own doc comment.
-        // Also forced false outside clip_rect (when Some) - otherwise a node
-        // scrolled out of a scrollable ancestor's visible area, but still
-        // numerically overlapping the cursor, could phantom-hover/click even
-        // though it isn't actually being drawn there (see clip_rect's own doc
-        // comment on this fn).
-        // In UI units, like every rect here (see Ui::scale_factor).
-        let (mouse_x, mouse_y) = ui.mouse(input);
+        // Outside the clip it isn't drawn, so it can't be hovered there.
+        let (mouse_x, mouse_y) = frame.mouse;
         let mouse_over = hit_testable
             && point_in_rect(mouse_x, mouse_y, &self.transform.rect)
-            && clip_rect.map_or(true, |clip| point_in_rect(mouse_x, mouse_y, clip));
-        self.is_hovered = self.hover.is_some() && mouse_over;
+            && self.clip.map_or(true, |clip| point_in_rect(mouse_x, mouse_y, &clip));
+        let hovered = self.hover.is_some() && mouse_over;
         // The left mouse button itself, not a game action - the UI works
         // whatever bindings the game loads.
-        self.is_pressed = self.press.is_some() && mouse_over && input.mouse_left_button_down();
-
-        // Hover's Some(...) fields win over the resting style, its None fields fall
-        // back to it - built fresh every frame (not written back into self.style),
-        // so un-hovering next frame just goes back to reading the untouched resting
-        // style, no restore/undo bookkeeping needed. Press then layers the same way
-        // on top of THAT (not the resting style directly) - a press implies the
-        // mouse is also hovering, so whatever hover changed stays in effect unless
-        // press explicitly overrides that same field too.
-        let hover_applied = if self.is_hovered {
-            self.hover.as_ref().unwrap().or(&self.style)
-        } else {
-            self.style.clone()
-        };
-        let effective_style = if self.is_pressed {
-            self.press.as_ref().unwrap().or(&hover_applied)
-        } else {
-            hover_applied
-        };
-        let effective_style = match &self.disabled_style {
-            Some(disabled_style) if disabled => disabled_style.or(&effective_style),
-            _ => effective_style,
-        };
-        self.is_clicked = mouse_over && input.mouse_left_button_just_pressed();
-        // Parents run before their children and higher layers after lower ones, so
-        // the last node to write here is the one drawn on top.
+        let pressed = self.press.is_some() && mouse_over && frame.input.mouse_left_button_down();
+        if (hovered, pressed) != (self.is_hovered, self.is_pressed) {
+            self.is_hovered = hovered;
+            self.is_pressed = pressed;
+            self.mark_look();
+        }
+        self.is_clicked = mouse_over && frame.input.mouse_left_button_just_pressed();
+        // Parents go before their children and lower layers before higher
+        // ones, so the last node to set it is the one drawn on top.
         if mouse_over && self.cursor.is_some() {
-            ui.hover_cursor = self.cursor;
+            frame.cursor = self.cursor;
         }
 
-        // A dropdown (see widgets::dropdown): its selected option shown, and
-        // where it is, for its list to open at.
         if let Some(dropdown) = &self.dropdown {
-            dropdown.sync(&mut self.content, font_system, &self.transform.rect);
+            dropdown.sync(&mut self.content, fonts, &self.transform.rect);
         }
 
-        // A text input (see widgets::text_input): focus and typing, then its
-        // text and caret into its children, and its focus look over its style.
-        let effective_style = match self.text_input.as_deref_mut() {
-            Some(text_input) => {
-                // Disabled while being typed into - it stops there.
-                if disabled {
-                    text_input.focused = false;
-                }
-                let text_left = self.transform.rect.left + self.padding.left;
-                let text_room = self.transform.width - self.padding.left - self.padding.right;
-                text_input.update(&mut self.content, font_system, input, self.is_clicked, delta_time, mouse_x - text_left, text_room);
-                if text_input.focused {
-                    ui.text_input_focused = true;
-                    text_input.focus.or(&effective_style)
-                } else {
-                    effective_style
-                }
+        if let Some(text_input) = self.text_input.as_deref_mut() {
+            if disabled {
+                text_input.focused = false;
             }
-            None => effective_style,
-        };
+            let was_focused = text_input.focused;
+            let text_left = self.transform.rect.left + self.padding.left;
+            let text_room = self.transform.width - self.padding.left - self.padding.right;
+            text_input.update(&mut self.content, fonts, frame.input, self.is_clicked, frame.delta_time, mouse_x - text_left, text_room);
+            if text_input.focused {
+                frame.typing = true;
+            }
+            // Typing, the caret's blink and the selection move its children
+            // directly - drawn again every frame it has focus.
+            if text_input.focused || was_focused {
+                self.mark_layout();
+                self.mark_look();
+            }
+        }
 
-        // The target this frame's animatable fields are heading toward (or already
-        // at, with no .set_transition(...) set) - see ResolvedStyle/UiNode.current_style.
-        let target = effective_style.resolve_concrete();
-        // The first frame (nothing drawn yet) starts from the enter style, if
-        // there is one - see `set_enter`.
-        let previous = self.current_style.take()
-            .or_else(|| self.enter.as_ref().map(|enter| enter.or(&effective_style).resolve_concrete()));
-        let current = match (previous, self.transition_ms) {
-            (Some(current), Some(ms)) if ms > 0.0 => {
+        let UiNodeContent::Container(container) = &mut self.content else { return };
+        if container.scrollable && mouse_over {
+            let wheel = frame.input.mouse_scroll_y();
+            if wheel != 0.0 {
+                // `animate` eases the content to it.
+                container.scroll_target = (container.scroll_target - wheel * SCROLL_SPEED).clamp(0.0, container.max_scroll);
+            }
+        }
+        for (_, child) in &mut container.children {
+            child.input(frame, fonts, hit_testable, disabled);
+        }
+    }
+
+    /// Animate: the style it's drawn with this frame, eased toward its target
+    /// with `.set_transition(...)`, and a scrollable's content eased toward
+    /// where it was scrolled to. Only nodes whose look changed or that are
+    /// still easing do any work.
+    pub(crate) fn animate(&mut self, delta_time: f32) {
+        if !self.is_active {
+            return;
+        }
+        if self.changes.look || self.moving || self.current_style.is_none() {
+            self.restyle(delta_time);
+        }
+        let mut scrolled = false;
+        if let UiNodeContent::Container(container) = &mut self.content {
+            if container.scroll_offset != container.scroll_target {
+                let t = (delta_time / (SCROLL_SMOOTH_MS / 1000.0)).min(1.0);
+                let next = lerp(container.scroll_offset, container.scroll_target, t);
+                container.scroll_offset = if (next - container.scroll_target).abs() < 0.05 { container.scroll_target } else { next };
+                scrolled = true;
+            }
+            for (_, child) in &mut container.children {
+                child.animate(delta_time);
+            }
+        }
+        if scrolled {
+            self.mark_layout();
+        }
+    }
+
+    /// Works out the style it's drawn with now - see `animate`.
+    fn restyle(&mut self, delta_time: f32) {
+        // Hover's fields over the resting style, press's over that, then the
+        // disabled look and a text input's focus look - built fresh, so
+        // leaving hover goes straight back to the untouched resting style.
+        let mut style = match (&self.hover, self.is_hovered) {
+            (Some(hover), true) => hover.or(&self.style),
+            _ => self.style.clone(),
+        };
+        if let (Some(press), true) = (&self.press, self.is_pressed) {
+            style = press.or(&style);
+        }
+        if let (Some(disabled), true) = (&self.disabled_style, self.disabled_now) {
+            style = disabled.or(&style);
+        }
+        if let Some(text_input) = self.text_input.as_deref().filter(|input| input.focused) {
+            style = text_input.focus.or(&style);
+        }
+
+        let target = style.resolve_concrete();
+        // The first frame starts from the enter style, if there is one - see
+        // `set_enter`.
+        let previous = self.current_style.take();
+        let from = previous.clone().or_else(|| self.enter.as_ref().map(|enter| enter.or(&style).resolve_concrete()));
+        let current = match (from, self.transition_ms) {
+            (Some(from), Some(ms)) if ms > 0.0 => {
                 let t = (delta_time / (ms / 1000.0)).min(1.0);
-                current.lerp(&target, t)
+                let next = from.lerp(&target, t);
+                // Close enough, or stuck (a color in whole steps that a small
+                // step rounds back to): it stops - an ease like this never
+                // quite arrives on its own.
+                if next.close_to(&target) || (t > 0.0 && next == from) { target.clone() } else { next }
             }
-            _ => target,
+            _ => target.clone(),
         };
-        self.current_style = Some(current.clone());
+        self.moving = current != target;
 
-        // border_edges isn't part of ResolvedStyle/ever lerped (there's no
-        // meaningful halfway point between e.g. BorderEdges::LEFT and
-        // BorderEdges::ALL) - while actively hovered/pressed, it just snaps
-        // straight to whatever this frame's effective style says (and records
-        // that in border_edges_hold, in case hover ends before the color has
-        // caught up). The instant a hover/press ENDS, effective_style reverts to
-        // the resting style immediately, while the border's own *color* is
-        // still smoothly fading out over the transition above - snapping edges
-        // too would flash the resting shape for a color that's still visibly
-        // present, so this keeps reusing the held edges for as long as the
-        // border still has meaningful alpha. But that hold only ever applies to
-        // an actual hover/press fade-out (border_edges_hold is `None` otherwise,
-        // including a node that's never been hovered at all) - a resting style
-        // whose border is already visible on its own (e.g. a sidebar tab styled
-        // as "selected" via a direct .style.border_color write - see
-        // main_menu::ui::show_settings_tab) isn't fading out from anything, so
-        // it just reads its own resting edges directly, same as if it had
-        // already fully settled.
-        let border_edges = if self.is_hovered || self.is_pressed {
-            let edges = effective_style.border_edges.unwrap_or_default();
+        // Which edges the border is drawn along. They can't be eased, so
+        // while a hover or press border fades out they stay what they were
+        // (held), instead of snapping to the resting edges under a border
+        // that's still visible. A resting border that was never hovered has
+        // nothing held and uses its own edges.
+        self.edges = if self.is_hovered || self.is_pressed {
+            let edges = style.border_edges.unwrap_or_default();
             self.border_edges_hold = Some(edges);
             edges
-        } else if let Some(held) = self.border_edges_hold {
-            if current.border_color.corner_colors()[0][3] > 0.01 {
-                held
-            } else {
-                self.border_edges_hold = None;
-                effective_style.border_edges.unwrap_or_default()
-            }
+        } else if let Some(held) = self.border_edges_hold.filter(|_| current.border_color.corner_colors()[0][3] > 0.01) {
+            held
         } else {
-            effective_style.border_edges.unwrap_or_default()
+            self.border_edges_hold = None;
+            style.border_edges.unwrap_or_default()
         };
+        // Not eased - there's no halfway between two alignments.
+        let align = style.align.unwrap_or(Align::Left);
+        let aligned = align != self.align;
+        self.align = align;
 
-        // .clone() (not moved) - current.text_color()/font_size/alpha are still
-        // read further down, in each UiNodeContent branch below, and a method call
-        // like .text_color() needs the whole struct intact, not just its own field.
-        let mut effective_visibility = Visibility::new(current.background_color.clone(), current.border_color.clone(), current.corner_radius, current.border_width, border_edges, current.background_blur);
-        if current.background_blur > 0.0 {
-            ui.uses_blur = true;
+        // A new font size or alignment shapes the text again (see `layout`).
+        if aligned || previous.as_ref().map_or(true, |previous| previous.font_size != current.font_size) {
+            self.mark_layout();
         }
-        // A triangle (negative corner radius) takes its hover color from the
-        // square around it, which passes that color down as text color.
-        if current.corner_radius < 0.0 {
-            if let Some(color) = ancestor_hover_text {
-                effective_visibility.background_color = Fill::Solid(color);
-                effective_visibility.border_color = Fill::Solid(color);
-            }
+        self.mark_look();
+        self.current_style = Some(current);
+    }
+
+    /// Layout: places and sizes every node under this one from its parent's
+    /// place, padding, gap and anchors - a container's children stacked along
+    /// its orientation, Grow children sharing what's left, Fit containers
+    /// sized to their children, a scrollable's content moved by its scroll.
+    /// `clip` is the clip in effect here, from the nearest ancestor that clips.
+    /// Only run when something changed its layout (see `UiLayer::update`).
+    pub(crate) fn layout(&mut self, fonts: &mut FontSystem, clip: Option<Rect>) {
+        if !self.is_active {
+            return;
         }
+        self.clip = clip;
 
         match &mut self.content {
             UiNodeContent::Text(label) => {
-                // Background/border quad still fills the whole (already padding-grown,
-                // see apply_padding) box - only the text itself renders inset within it.
-                let (vertices_slice, indice_slice) = Self::compute_quad(&self.transform, &effective_visibility, size, dpi_scale, ui.num_vertices, Self::clip_rect_array(clip_rect));
+                // The text sits inside the padding (see apply_padding).
                 let inner_rect = Self::inner_rect(&self.transform, &self.padding);
-                label.buffer.set_size(font_system, Some(inner_rect.right - inner_rect.left), Some(inner_rect.bottom - inner_rect.top));
-                // align isn't part of ResolvedStyle/current - not meaningfully
-                // interpolable, so it always uses this frame's target directly.
-                label.apply_style(font_system, current.font_size, effective_style.align.unwrap_or(Align::Left));
-
-                let text_color = ancestor_hover_text.map(GlyphonColor::from).unwrap_or_else(|| current.text_color());
-                ui.use_material(self.material.as_ref());
-                ui.vertices.extend_from_slice(&vertices_slice);
-                ui.indices.extend_from_slice(&indice_slice);
-                ui.num_vertices += vertices_slice.len() as u16;
-                ui.num_indices += indice_slice.len() as u32;
-                text_areas.push(label.text_area(&inner_rect, dpi_scale, text_color, clip_rect));
-            },
+                label.buffer.set_size(fonts, Some(inner_rect.right - inner_rect.left), Some(inner_rect.bottom - inner_rect.top));
+                let font_size = self.current_style.as_ref().map_or(DEFAULT_FONT_SIZE, |style| style.font_size);
+                label.apply_style(fonts, font_size, self.align);
+            }
+            UiNodeContent::Image(_) => {}
             UiNodeContent::Container(container) => {
                 let auto_width = self.transform.width == 0.0 || self.transform.fit.horizontal;
                 let auto_height = self.transform.height == 0.0 || self.transform.fit.vertical;
-                // Inactive children are skipped everywhere below - not measured for
-                // Fit-sizing, not counted for gaps, not given a slot in the stacking
-                // cursor, and never have node_content_preparation called on them (so
-                // they render nothing) - same as CSS `display: none`, not
-                // `visibility: hidden` (which would still reserve their space).
-                // Positioned children stay out of this count: they paint over
-                // the flow, they don't reserve a slot or a gap in it.
+                let direction = self.transform.direction;
+                // Inactive children take no space and no gap (CSS `display:
+                // none`); positioned ones are placed on their own, over the flow.
                 let flow_count = container.children.iter().filter(|(_, c)| in_flow(c)).count();
+                let gaps = container.gap * (flow_count.saturating_sub(1) as f32);
+                let main_size = |c: &UiNode| match direction {
+                    Orientation::Vertical => c.transform.height,
+                    Orientation::Horizontal => c.transform.width,
+                };
 
-                // Fit/auto-size width: measure children first, then grow from
-                // whichever edge self_anchor didn't pin - an End/Center-anchored axis
-                // resolved (see resolve_position) against a 0.0 placeholder size, so
-                // growing right from rect.left unconditionally would grow away from
-                // the corner the node was actually anchored to.
+                // Auto width: from the children, grown away from the edge it's
+                // anchored to (sum along the main axis, the widest across).
                 if auto_width {
-                    // Same Vertical/Horizontal split as auto_height below (sum
-                    // along the main axis, max along the cross axis) - children
-                    // stack along width for Horizontal, so that's the sum here;
-                    // for Vertical they're side by side only in the sense that
-                    // each sits at its own cross-axis offset, so the widest one
-                    // determines the container's width.
-                    let natural_width: f32 = match self.transform.direction {
-                        Orientation::Horizontal => container.children.iter().filter(|(_, c)| in_flow(c)).map(|(_, c)| c.transform.width).sum::<f32>()
-                            + container.gap * (flow_count.saturating_sub(1) as f32),
-                        Orientation::Vertical => container.children.iter().filter(|(_, c)| in_flow(c)).map(|(_, c)| c.transform.width).fold(0.0f32, |a, b| a.max(b)),
+                    let natural_width = match direction {
+                        Orientation::Horizontal => container.children.iter().filter(|(_, c)| in_flow(c)).map(|(_, c)| c.transform.width).sum::<f32>() + gaps,
+                        Orientation::Vertical => container.children.iter().filter(|(_, c)| in_flow(c)).map(|(_, c)| c.transform.width).fold(0.0f32, f32::max),
                     };
                     let new_width = natural_width + self.padding.left + self.padding.right;
                     self.transform.width = new_width;
@@ -994,48 +1021,29 @@ impl UiNode {
                     }
                 }
 
-                // Same idea for an End/Center-anchored height, but it has to happen
-                // before children are laid out below (unlike the Start case further
-                // down, which sizes from where children actually ended up after
-                // layout) - otherwise children would be positioned relative to a
-                // rect.top that's about to move, leaving them visually detached from
-                // their own container's background this frame.
+                // An End/Center-anchored auto height is known before the
+                // children are placed, so they're placed in the final box. A
+                // Start one grows down from where they end up (below).
                 if auto_height && self.transform.self_anchor.vertical != Anchor::Start {
-                    let direction = &self.transform.direction;
-                    let natural_height: f32 = match direction {
-                        Orientation::Vertical => container.children.iter().filter(|(_, c)| in_flow(c)).map(|(_, c)| c.transform.height).sum::<f32>()
-                            + container.gap * (flow_count.saturating_sub(1) as f32),
-                        Orientation::Horizontal => container.children.iter().filter(|(_, c)| in_flow(c)).map(|(_, c)| c.transform.height).fold(0.0f32, |a, b| a.max(b)),
+                    let natural_height = match direction {
+                        Orientation::Vertical => container.children.iter().filter(|(_, c)| in_flow(c)).map(|(_, c)| c.transform.height).sum::<f32>() + gaps,
+                        Orientation::Horizontal => container.children.iter().filter(|(_, c)| in_flow(c)).map(|(_, c)| c.transform.height).fold(0.0f32, f32::max),
                     };
                     let new_height = natural_height + self.padding.top + self.padding.bottom;
                     self.transform.height = new_height;
-                    match self.transform.self_anchor.vertical {
-                        Anchor::End => self.transform.rect.top = self.transform.rect.bottom - new_height,
-                        Anchor::Center => {
-                            let center_y = (self.transform.rect.top + self.transform.rect.bottom) / 2.0;
-                            self.transform.rect.top = center_y - new_height / 2.0;
-                            self.transform.rect.bottom = center_y + new_height / 2.0;
-                        }
-                        Anchor::Start => unreachable!(),
+                    if self.transform.self_anchor.vertical == Anchor::End {
+                        self.transform.rect.top = self.transform.rect.bottom - new_height;
+                    } else {
+                        let center_y = (self.transform.rect.top + self.transform.rect.bottom) / 2.0;
+                        self.transform.rect.top = center_y - new_height / 2.0;
+                        self.transform.rect.bottom = center_y + new_height / 2.0;
                     }
                 }
 
-                // Render container background - clipped by whatever ancestor clip
-                // this node itself received (not the clip it's about to establish
-                // for its own children below - this is its own box, not theirs).
-                let (vertices_slice, indice_slice) = Self::compute_quad(&self.transform, &effective_visibility, size, dpi_scale, ui.num_vertices, Self::clip_rect_array(clip_rect));
-                ui.use_material(self.material.as_ref());
-                let (cv, ci) = container.ui_node_data_creation(size, &mut ui.vertices, &vertices_slice, &mut ui.indices, &indice_slice);
-                ui.num_vertices += cv;
-                ui.num_indices += ci;
-
-                // Layout children
-                let parent_rect = &self.transform.rect.clone();
-                let direction = &self.transform.direction.clone();
-                let child_anchor = &self.transform.child_anchor.clone();
+                let parent_rect = self.transform.rect;
+                let child_anchor = self.transform.child_anchor;
                 let padding = self.padding;
                 let gap = container.gap;
-
                 let content_left = parent_rect.left + padding.left;
                 let content_top = parent_rect.top + padding.top;
                 let content_right = parent_rect.right - padding.right;
@@ -1043,31 +1051,20 @@ impl UiNode {
                 let content_w = content_right - content_left;
                 let content_h = content_bottom - content_top;
 
-                // Grow children (see SizeValue::Grow) split whatever main-axis space
-                // is left after every other active child's own size and the gaps
-                // between ALL active children are subtracted - same idea as CSS
-                // flexbox's flex-grow: 1. Has to run before total_children_main
-                // below, since that needs every active child's real main-axis size,
-                // Grow children included.
+                // Grow children (SizeValue::Grow) share the main-axis room the
+                // others and the gaps leave - CSS's flex-grow: 1.
                 let is_grow = |c: &UiNode| match direction {
                     Orientation::Vertical => c.transform.grow.vertical,
                     Orientation::Horizontal => c.transform.grow.horizontal,
                 };
                 let grow_count = container.children.iter().filter(|(_, c)| in_flow(c) && is_grow(c)).count();
                 if grow_count > 0 {
-                    let fixed_main: f32 = container.children.iter()
-                        .filter(|(_, c)| in_flow(c) && !is_grow(c))
-                        .map(|(_, c)| match direction {
-                            Orientation::Vertical => c.transform.height,
-                            Orientation::Horizontal => c.transform.width,
-                        })
-                        .sum();
+                    let fixed_main: f32 = container.children.iter().filter(|(_, c)| in_flow(c) && !is_grow(c)).map(|(_, c)| main_size(c)).sum();
                     let content_main = match direction {
                         Orientation::Vertical => content_h,
                         Orientation::Horizontal => content_w,
                     };
-                    let available = (content_main - fixed_main - gap * (flow_count.saturating_sub(1) as f32)).max(0.0);
-                    let grow_size = available / grow_count as f32;
+                    let grow_size = (content_main - fixed_main - gaps).max(0.0) / grow_count as f32;
                     for (_, child) in &mut container.children {
                         if child.is_active && is_grow(child) {
                             match direction {
@@ -1079,33 +1076,19 @@ impl UiNode {
                     }
                 }
 
-                // A scrollable that overflows draws its scrollbar at the right of
-                // its content area (see below) - its children get the area left of
-                // the bar, so nothing sits behind it. Heights are final by now
-                // (main-axis Grow above), so whether it overflows is known before
-                // any child is stretched or placed across.
-                const SCROLLBAR_GAP: f32 = 4.0;
+                // A scrollable that overflows draws its scrollbar at the right
+                // of its content (see `paint`) - its children get the room left
+                // of the bar, so nothing sits behind it.
                 let overflows = container.scrollable
                     && matches!(direction, Orientation::Vertical)
-                    && container.children.iter().filter(|(_, c)| in_flow(c)).map(|(_, c)| c.transform.height).sum::<f32>()
-                        + gap * (flow_count.saturating_sub(1) as f32) > content_h;
+                    && container.children.iter().filter(|(_, c)| in_flow(c)).map(|(_, c)| c.transform.height).sum::<f32>() + gaps > content_h;
                 let bar_room = if overflows { container.scrollbar.width + SCROLLBAR_GAP } else { 0.0 };
                 let child_right = (content_right - bar_room).max(content_left);
                 let child_w = child_right - content_left;
                 let child_rect = Rect { top: content_top, left: content_left, bottom: content_bottom, right: child_right };
 
-                // Cross-axis Grow ("stretch to fill the container's other axis" -
-                // CSS flexbox's align-items: stretch equivalent) - unlike main-axis
-                // Grow above, this used to only be resolved once, at build time
-                // (see resolve_size's Grow case), against whatever the parent's size
-                // happened to be then. If the parent is itself Grow/Fit-sized on ITS
-                // own parent's main axis, its real size isn't final until that
-                // ancestor's own per-frame pre-pass runs - so a cross-axis Grow
-                // child resolved once against the parent's earlier, too-generous
-                // estimate could end up wider/taller than the parent actually
-                // settles to. Reapplying it here, every frame, against this
-                // container's real current content_w/content_h keeps it correct
-                // regardless of how ancestors resize.
+                // Cross-axis Grow - stretched to the container's other axis
+                // (CSS align-items: stretch), against its size now.
                 for (_, child) in &mut container.children {
                     if !in_flow(child) {
                         continue;
@@ -1123,72 +1106,21 @@ impl UiNode {
                     }
                 }
 
-                // Calculate total children size for centering/end alignment on main axis
-                let total_children_main: f32 = container.children.iter()
-                    .filter(|(_, c)| in_flow(c))
-                    .map(|(_, c)| match direction {
-                        Orientation::Vertical => c.transform.height,
-                        Orientation::Horizontal => c.transform.width,
-                    })
-                    .sum::<f32>() + gap * (flow_count.saturating_sub(1) as f32);
+                let total_children_main: f32 = container.children.iter().filter(|(_, c)| in_flow(c)).map(|(_, c)| main_size(c)).sum::<f32>() + gaps;
 
-                // Scroll (see UiNode::set_scrollable) - Vertical orientation only.
-                // max_scroll is how much of total_children_main doesn't fit in
-                // content_h; scroll_target is nudged by wheel input while this
-                // container itself is hovered (mouse_over, computed once up top -
-                // already respects hit_testable/the incoming clip_rect, no need to
-                // hit-test again here), then clamped every frame regardless (so
-                // content shrinking, e.g. a binding deleted, can't leave it stuck
-                // scrolled past the new end). scroll_offset is the actual, lerped
-                // value children are laid out against below - same per-frame
-                // exponential ease-out as Style transitions (see ResolvedStyle::lerp/
-                // this fn's own `t = delta_time / (ms/1000.0)` above), just applied
-                // to a plain f32 instead of a whole style.
-                const SCROLL_SPEED: f32 = 60.0;
-                const SCROLL_SMOOTH_MS: f32 = 150.0;
-                let scrollable = container.scrollable;
-                let max_scroll = if scrollable && matches!(direction, Orientation::Vertical) {
-                    let max_scroll = (total_children_main - content_h).max(0.0);
-                    if mouse_over {
-                        container.scroll_target -= input.mouse_scroll_y() * SCROLL_SPEED;
-                    }
-                    container.scroll_target = container.scroll_target.clamp(0.0, max_scroll);
-                    let t = (delta_time / (SCROLL_SMOOTH_MS / 1000.0)).min(1.0);
-                    container.scroll_offset = lerp(container.scroll_offset, container.scroll_target, t);
-                    max_scroll
-                } else {
-                    0.0
-                };
-                // Captured now (rather than read again after the children loop
-                // below) since that loop's per-child node_content_preparation
-                // calls return TextAreas borrowing from inside container.children
-                // (see the two-pass take/restore comment in App::prepare_ui_content
-                // for the same underlying reason) - those borrows stay alive in
-                // `text_areas` for the rest of this match arm, which blocks any
-                // further borrow of `container` as a whole (e.g. a method call
-                // needing `&self`) afterward, even a read-only one. Plain field
-                // reads captured into locals before that point aren't affected.
+                // How far it can scroll (Vertical only) - the content that
+                // doesn't fit. Scrolled past it (content got shorter), it eases
+                // back (see `animate`).
+                container.max_scroll = if container.scrollable && matches!(direction, Orientation::Vertical) { (total_children_main - content_h).max(0.0) } else { 0.0 };
+                container.content_length = total_children_main;
+                container.scroll_target = container.scroll_target.clamp(0.0, container.max_scroll);
                 let scroll_offset = container.scroll_offset;
-                let scrollbar = container.scrollbar;
-                // Scrollable containers clip their children to their own content
-                // rect (replacing whatever clip this node itself received, not
-                // intersecting it - see this fn's own doc comment on clip_rect for
-                // why that's fine here); a plain container just passes its own
-                // incoming clip straight through, so clipping still reaches deeply
-                // nested descendants (e.g. a scrollable list's rows' own nested
-                // chip buttons) transparently through non-scrollable wrappers.
-                let child_clip_rect: Option<&Rect> = if scrollable || container.clip_children { Some(&child_rect) } else { clip_rect };
 
-                // Cross-axis natural height for a Horizontal container's auto-height
-                // Start case below - computed here (before the mutable child loop
-                // borrows container.children) since that loop's borrow otherwise
-                // outlives this function's return, see the E0502 this avoided.
-                let horizontal_cross_natural_height: f32 = container.children.iter()
-                    .filter(|(_, c)| in_flow(c))
-                    .map(|(_, c)| c.transform.height)
-                    .fold(0.0f32, |a, b| a.max(b));
+                // A scrollable (or clipping) container clips its children to its
+                // content; any other passes its own clip on, so it reaches nodes
+                // nested deep inside.
+                let child_clip = if container.scrollable || container.clip_children { Some(child_rect) } else { clip };
 
-                // Starting cursor on main axis based on child_anchor
                 let mut cursor = match direction {
                     Orientation::Vertical => match child_anchor.vertical {
                         Anchor::Start => content_top,
@@ -1201,60 +1133,23 @@ impl UiNode {
                         Anchor::End => content_right - total_children_main,
                     },
                 };
-
                 let mut end_extent = cursor;
-                // A hovered container can ask every label under it to draw in
-                // its hover text color, so one row lights up as a whole. A
-                // container that has its own hover text color keeps that for
-                // the moment it is actually hovered, and does not pass a
-                // parent's color through while it is resting - the arrow
-                // square uses this so the row's white doesn't recolor the
-                // triangle until the square itself is hovered.
-                let child_hover_text = if self.is_hovered {
-                    self.hover.as_ref().and_then(|style| style.text_color).or(ancestor_hover_text)
-                } else if self.hover.as_ref().and_then(|style| style.text_color).is_some() {
-                    None
-                } else {
-                    ancestor_hover_text
-                };
+                let mut cross_height = 0.0f32;
 
-                for (_id, child) in &mut container.children {
+                for (_, child) in &mut container.children {
                     if !child.is_active {
-                        // Never call node_content_preparation on it either - it
-                        // renders nothing and takes no space, see the is_active
-                        // check at the top of this function.
                         continue;
                     }
-
                     if let Some((x, y)) = child.pending_position {
-                        // This child called its own .set_position(...) - CSS
-                        // position:absolute, roughly: it opts out of the
-                        // cursor/child_anchor flow-stacking below entirely and
-                        // re-resolves its own Start/Center/End-plus-offset position
-                        // (see UiTransform::resolve_position_in_rect) against this
-                        // container's current content rect every frame instead - a
-                        // Fit-sized self-positioned child's real width/height isn't
-                        // known until its own layout pass runs below, so (like every
-                        // other per-frame measurement in this function) this has to
-                        // be recomputed fresh each frame, not resolved once.
-                        // Out of the stacking flow entirely (`in_flow`): no cursor
-                        // slot, no gap, and not counted in the parent's Fit size,
-                        // so it can hang over later siblings. Put it after those
-                        // siblings in the child list so it paints on top of them.
+                        // Placed on its own (`.set_position(...)`) in the content
+                        // rect - out of the flow, over later siblings.
                         child.transform.resolve_position_in_rect(x, y, &child_rect);
                     } else {
-                        // Position on main axis
                         match direction {
                             Orientation::Vertical => {
-                                // scroll_offset is 0.0 unless this container is
-                                // scrollable (see above) - unconditionally
-                                // subtracting it is a no-op for every other
-                                // Vertical container.
-                                child.transform.y = cursor - container.scroll_offset;
+                                child.transform.y = cursor - scroll_offset;
                                 cursor += child.transform.height + gap;
                                 end_extent = child.transform.y + child.transform.height;
-
-                                // Cross-axis alignment
                                 child.transform.x = match child_anchor.horizontal {
                                     Anchor::Start => content_left,
                                     Anchor::Center => content_left + (child_w - child.transform.width) / 2.0,
@@ -1265,8 +1160,6 @@ impl UiNode {
                                 child.transform.x = cursor;
                                 cursor += child.transform.width + gap;
                                 end_extent = child.transform.x + child.transform.width;
-
-                                // Cross-axis alignment
                                 child.transform.y = match child_anchor.vertical {
                                     Anchor::Start => content_top,
                                     Anchor::Center => content_top + (content_h - child.transform.height) / 2.0,
@@ -1274,115 +1167,196 @@ impl UiNode {
                                 };
                             }
                         }
-
                         child.transform.apply_transformation();
                     }
-
-                    let child_text_areas = child.node_content_preparation(size, dpi_scale, ui, input, font_system, text_cache, delta_time, hit_testable, child_clip_rect, child_hover_text, disabled);
-                    text_areas.extend(child_text_areas);
+                    child.layout(fonts, child_clip);
+                    if in_flow(child) {
+                        cross_height = cross_height.max(child.transform.height);
+                    }
                 }
 
-                // Scrollbar - a track + a proportionally-sized/positioned thumb,
-                // built as two more plain quads directly (not real child UiNodes -
-                // this is a passive position indicator, not draggable, so no
-                // hit-testing/click complexity needed). Unclipped (NO_CLIP) -
-                // chrome, always fully visible, not part of the scrolled content.
-                // Appends straight into ui.vertices/ui.indices (not via
-                // container.ui_node_data_creation, despite it doing the exact same
-                // two lines - calling anything needing `&container` as a whole
-                // here conflicts with the TextArea borrows the children loop just
-                // above left alive in `text_areas`, see scroll_offset's own
-                // comment) - and reads scrollable/scroll_offset/max_scroll, all
-                // already captured as plain locals before that loop ran, not from
-                // `container` directly, for the same reason.
-                if scrollable && max_scroll > 0.0 {
-                    ui.use_material(None);
-                    let bar_width = scrollbar.width;
-                    let bar_left = content_right - bar_width;
-
-                    let track_transform = UiTransform::new(bar_left, content_top, content_h, bar_width);
-                    let track_visibility = Visibility::new(Fill::Solid(scrollbar.track), Fill::Solid(Color::TRANSPARENT), bar_width / 2.0, 0.0, BorderEdges::ALL, 0.0);
-                    let (track_v, track_i) = Self::compute_quad(&track_transform, &track_visibility, size, dpi_scale, ui.num_vertices, Self::NO_CLIP);
-                    ui.num_vertices += track_v.len() as u16;
-                    ui.num_indices += track_i.len() as u32;
-                    ui.vertices.extend(track_v);
-                    ui.indices.extend(track_i);
-
-                    // Proportional to the visible fraction of the full content,
-                    // floored so it's never a barely-visible sliver when content is
-                    // much taller than the viewport.
-                    let thumb_height = (content_h * content_h / total_children_main).max(24.0).min(content_h);
-                    let thumb_top = content_top + (content_h - thumb_height) * (scroll_offset / max_scroll);
-                    let thumb_transform = UiTransform::new(bar_left, thumb_top, thumb_height, bar_width);
-                    let thumb_visibility = Visibility::new(Fill::Solid(scrollbar.thumb), Fill::Solid(Color::TRANSPARENT), bar_width / 2.0, 0.0, BorderEdges::ALL, 0.0);
-                    let (thumb_v, thumb_i) = Self::compute_quad(&thumb_transform, &thumb_visibility, size, dpi_scale, ui.num_vertices, Self::NO_CLIP);
-                    ui.num_vertices += thumb_v.len() as u16;
-                    ui.num_indices += thumb_i.len() as u32;
-                    ui.vertices.extend(thumb_v);
-                    ui.indices.extend(thumb_i);
-                }
-
-                // Auto-height for the Start case (grows down from a fixed top, using
-                // where children actually ended up post-layout) - End/Center already
-                // handled above, before children were positioned. end_extent tracks
-                // the main-axis cursor, which only doubles as "total height" when the
-                // main axis IS height (Vertical) - for Horizontal it's the stacked
-                // *width*, so the cross-axis height still has to come from the
-                // children's own heights directly (max, same as auto_width's
-                // Horizontal->sum/Vertical->max split above, mirrored here).
+                // A Start-anchored auto height grows down to where the children
+                // ended up (Vertical), or to the tallest one (Horizontal).
                 if auto_height && self.transform.self_anchor.vertical == Anchor::Start {
-                    let target_bottom = match direction {
+                    self.transform.rect.bottom = match direction {
                         Orientation::Vertical => end_extent + padding.bottom,
-                        Orientation::Horizontal => content_top + horizontal_cross_natural_height + padding.bottom,
+                        Orientation::Horizontal => content_top + cross_height + padding.bottom,
                     };
-                    self.transform.rect.bottom = target_bottom;
                     self.transform.height = self.transform.rect.bottom - self.transform.rect.top;
                 }
-            },
-            UiNodeContent::Image(image) => {
-                // Queued by path (not drawn here) - Ui batches every node sharing the
-                // same image into one draw call, see prepare_ui_content/render_ui_pass.
-                // The image itself renders inset within the (already padding-grown,
-                // see apply_padding) box - same treatment as Text, though there's no
-                // background quad behind an Image node today to show through the gap.
-                let inner_rect = Self::inner_rect(&self.transform, &self.padding);
-                let vertices = Self::compute_image_vertices(&inner_rect, size, current.alpha, image.quarter_turns);
-                let material = ui.material_key(self.material.as_ref());
-                ui.image_quads.entry((material, image.path.clone())).or_default().extend_from_slice(&vertices);
-            },
+            }
         }
-
-        text_areas
     }
 
-    /// Debug-only: draws an outline (transparent fill, opaque border - reuses the
-    /// same border rendering every node's own border color already gets, see
-    /// ui_template.wgsl) at this node's resolved `rect`, recursing into children.
-    /// Call after `node_content_preparation` has already run this frame (needs
-    /// `self.transform.rect` to be current) - see `App::prepare_ui_content`, gated
-    /// behind `Ui::debug_bounds` (no key any more).
-    pub fn debug_bounds_preparation(&self, size: &Size, dpi_scale: f32, ui: &mut UiRendering) {
+    /// Every active node's rect in this tree, hashed - `UiLayer::update` lays
+    /// out until it stops changing.
+    pub(crate) fn hash_rects(&self, hasher: &mut impl std::hash::Hasher) {
+        if !self.is_active {
+            return;
+        }
+        let rect = self.transform.rect;
+        for value in [rect.left, rect.top, rect.right, rect.bottom] {
+            hasher.write_u32(value.to_bits());
+        }
+        if let UiNodeContent::Container(container) = &self.content {
+            for (_, child) in &container.children {
+                child.hash_rects(hasher);
+            }
+        }
+    }
+
+    /// Paint: this node's box, its image or where its text goes, then its
+    /// children's - into its layer's batch, where they're kept until the
+    /// layer changes again. `ancestor_hover_text` is a color a hovered
+    /// ancestor asks every label under it to draw in (its own `.on_hover`
+    /// text color), so a row lights up as a whole.
+    pub(crate) fn paint(&mut self, batch: &mut LayerBatch, size: &Size, dpi_scale: f32, ancestor_hover_text: Option<Color>) {
+        if !self.is_active {
+            return;
+        }
+        let Some(current) = &self.current_style else { return };
+
+        let mut visibility = Visibility::new(current.background_color.clone(), current.border_color.clone(), current.corner_radius, current.border_width, self.edges, current.background_blur);
+        if current.background_blur > 0.0 {
+            batch.uses_blur = true;
+        }
+        // A triangle (negative corner radius) takes its hover color from the
+        // square around it, which passes that color down as text color.
+        if current.corner_radius < 0.0 {
+            if let Some(color) = ancestor_hover_text {
+                visibility.background_color = Fill::Solid(color);
+                visibility.border_color = Fill::Solid(color);
+            }
+        }
+        let clip = Self::clip_rect_array(self.clip.as_ref());
+
+        match &mut self.content {
+            UiNodeContent::Text(label) => {
+                batch.push_box(self.material.as_ref(), Self::compute_quad(&self.transform, &visibility, size, dpi_scale, batch.next_vertex(), clip));
+                let color = ancestor_hover_text.map(GlyphonColor::from).unwrap_or_else(|| current.text_color());
+                label.placed = Some(TextPlacement { rect: Self::inner_rect(&self.transform, &self.padding), color, clip: self.clip });
+            }
+            UiNodeContent::Image(image) => {
+                // Inside the padding, batched by image (see Ui::build_image_draws).
+                let inner_rect = Self::inner_rect(&self.transform, &self.padding);
+                let vertices = Self::compute_image_vertices(&inner_rect, size, current.alpha, image.quarter_turns);
+                let material = batch.material_key(self.material.as_ref());
+                batch.image_quads.entry((material, image.path.clone())).or_default().extend_from_slice(&vertices);
+            }
+            UiNodeContent::Container(container) => {
+                batch.push_box(self.material.as_ref(), Self::compute_quad(&self.transform, &visibility, size, dpi_scale, batch.next_vertex(), clip));
+
+                // A container with its own hover text color passes it down only
+                // while it's hovered, and doesn't pass a parent's through while
+                // resting - so the arrow square in a row keeps its triangle's
+                // color until the square itself is hovered.
+                let own_hover_text = self.hover.as_ref().and_then(|style| style.text_color);
+                let child_hover_text = match (self.is_hovered, own_hover_text) {
+                    (true, own) => own.or(ancestor_hover_text),
+                    (false, Some(_)) => None,
+                    (false, None) => ancestor_hover_text,
+                };
+                for (_, child) in &mut container.children {
+                    child.paint(batch, size, dpi_scale, child_hover_text);
+                }
+
+                // The scrollbar: a track and a thumb sized to the share of the
+                // content in view. Not clipped - it's not part of the content.
+                if container.scrollable && container.max_scroll > 0.0 {
+                    let content_top = self.transform.rect.top + self.padding.top;
+                    let content_right = self.transform.rect.right - self.padding.right;
+                    let content_h = self.transform.rect.bottom - self.padding.bottom - content_top;
+                    let scrollbar = container.scrollbar;
+                    let bar_left = content_right - scrollbar.width;
+                    let bar = |top: f32, height: f32, color: Color| {
+                        let transform = UiTransform::new(bar_left, top, height, scrollbar.width);
+                        let visibility = Visibility::new(Fill::Solid(color), Fill::Solid(Color::TRANSPARENT), scrollbar.width / 2.0, 0.0, BorderEdges::ALL, 0.0);
+                        (transform, visibility)
+                    };
+                    let thumb_height = (content_h * content_h / container.content_length).max(24.0).min(content_h);
+                    let thumb_top = content_top + (content_h - thumb_height) * (container.scroll_offset / container.max_scroll);
+                    for (transform, visibility) in [bar(content_top, content_h, scrollbar.track), bar(thumb_top, thumb_height, scrollbar.thumb)] {
+                        batch.push_box(None, Self::compute_quad(&transform, &visibility, size, dpi_scale, batch.next_vertex(), Self::NO_CLIP));
+                    }
+                }
+            }
+        }
+    }
+
+    /// Debug only (`Ui::debug_bounds`): an outline at every node's rect, over
+    /// the layer - unclipped, to show where scrolled-out nodes really are.
+    pub(crate) fn paint_bounds(&self, batch: &mut LayerBatch, size: &Size, dpi_scale: f32) {
         if !self.is_active {
             return;
         }
         let outline = Visibility::new(Fill::Solid(Color::TRANSPARENT), Fill::Solid(Color::Rgb(255, 0, 0)), 0.0, 2.0, BorderEdges::ALL, 0.0);
-        // Deliberately unclipped, even for a node inside a scrollable container -
-        // a debug overlay showing exactly where every node's real rect is,
-        // including whatever's currently scrolled out of view, is more useful for
-        // debugging than a clipped one would be.
-        let (vertices_slice, indice_slice) = Self::compute_quad(&self.transform, &outline, size, dpi_scale, ui.num_vertices, Self::NO_CLIP);
-
-        ui.use_material(None);
-        ui.num_vertices += vertices_slice.len() as u16;
-        ui.num_indices += indice_slice.len() as u32;
-        ui.vertices.extend_from_slice(&vertices_slice);
-        ui.indices.extend_from_slice(&indice_slice);
-
+        batch.push_box(None, Self::compute_quad(&self.transform, &outline, size, dpi_scale, batch.next_vertex(), Self::NO_CLIP));
         if let UiNodeContent::Container(container) = &self.content {
             for (_, child) in &container.children {
-                child.debug_bounds_preparation(size, dpi_scale, ui);
+                child.paint_bounds(batch, size, dpi_scale);
             }
         }
+    }
+
+    /// The text of every label in this tree, where `paint` last put it, in
+    /// drawing order.
+    pub(crate) fn text_areas<'a>(&'a self, dpi_scale: f32, out: &mut Vec<TextArea<'a>>) {
+        if !self.is_active {
+            return;
+        }
+        match &self.content {
+            UiNodeContent::Text(label) => {
+                if let Some(placed) = &label.placed {
+                    out.push(label.text_area(&placed.rect, dpi_scale, placed.color, placed.clip.as_ref()));
+                }
+            }
+            UiNodeContent::Container(container) => {
+                for (_, child) in &container.children {
+                    child.text_areas(dpi_scale, out);
+                }
+            }
+            UiNodeContent::Image(_) => {}
+        }
+    }
+
+    /// The child positions leading to the node at `path` - see
+    /// `UiLayer::get_mut`.
+    pub(crate) fn route_to(&self, path: &str) -> Option<Vec<u16>> {
+        let mut route = Vec::new();
+        let mut node = self;
+        for key in path.split('/').filter(|key| !key.is_empty()) {
+            let UiNodeContent::Container(container) = &node.content else { return None };
+            let index = container.children.iter().position(|(id, _)| id == key)?;
+            route.push(index as u16);
+            node = &container.children[index].1;
+        }
+        Some(route)
+    }
+
+    /// The node `route` leads to, if it still leads to `path` there (each
+    /// step's id checked) - see `UiLayer::get_mut`.
+    pub(crate) fn follow(&self, route: &[u16], path: &str) -> Option<&UiNode> {
+        let mut node = self;
+        let mut keys = path.split('/').filter(|key| !key.is_empty());
+        for &index in route {
+            let UiNodeContent::Container(container) = &node.content else { return None };
+            let (id, child) = container.children.get(index as usize)?;
+            if Some(id.as_str()) != keys.next() {
+                return None;
+            }
+            node = child;
+        }
+        keys.next().is_none().then_some(node)
+    }
+
+    /// `follow`, to change it - only call with a route `follow` accepted.
+    pub(crate) fn follow_mut(&mut self, route: &[u16]) -> Option<&mut UiNode> {
+        let mut node = self;
+        for &index in route {
+            let UiNodeContent::Container(container) = &mut node.content else { return None };
+            node = &mut container.children.get_mut(index as usize)?.1;
+        }
+        Some(node)
     }
 
     /// The paths (see `find_mut`) of every node in this tree clicked this
@@ -1703,7 +1677,7 @@ impl UiNode {
     /// both through the builder instead of the constructor: `.set_size(...)` then
     /// `.set_position(...)`. Chain `.set_child(...)`/`.set_padding(...)`/etc. to
     /// fill it in, then hand the result to `Ui::add_to_ui`. No RON file needed - the
-    /// per-frame layout pass (`node_content_preparation`) doesn't care whether a
+    /// per-frame layout pass (`layout`) doesn't care whether a
     /// node came from RON or code, so containers built this way lay out and render
     /// identically either way.
     pub fn container() -> Self {
@@ -1744,12 +1718,12 @@ impl UiNode {
     /// children (containers only) using this node's own just-resolved width/height
     /// as their parent size. Runs exactly once per node, top-down, starting from
     /// the UI system laying a `UiLayer` out (again after a resize) - not the same thing as the per-frame layout pass in
-    /// `node_content_preparation`, which repositions children within their
+    /// `layout`, which repositions children within their
     /// container's padding/gap/orientation every frame regardless.
     pub fn resolve(&mut self, parent_width: f32, parent_height: f32) {
         if let Some((width, height)) = self.pending_size {
             // SizeValue::Fit resolves to 0.0 on the assumption that a later pass
-            // fills in the real value from children (see node_content_preparation's
+            // fills in the real value from children (see UiNode::layout's
             // auto_width/auto_height) - true for containers, but Text/Image nodes
             // have no such pass. Requesting Fit on one of those isn't meaningful
             // (there are no children to size to), but silently collapsing to a
@@ -1764,7 +1738,7 @@ impl UiNode {
             self.transform.resolve_position(x, y, parent_width, parent_height);
         } else {
             // resolve_position is what syncs `rect` (the actual field layout and
-            // rendering read - see node_content_preparation/compute_vertices) from
+            // rendering read - see UiNode::layout/compute_vertices) from
             // x/y/width/height, via apply_transformation - resolve_size above
             // never touches rect itself. A node that never calls .set_position(...)
             // (e.g. a full-screen overlay only ever sized via Grow, relying on
@@ -1778,7 +1752,7 @@ impl UiNode {
             // Children resolve Percent/Grow against this container's *content* box
             // (its own size minus its own padding), not its outer box - the same
             // content_w/content_h every frame's layout pass already uses (see
-            // node_content_preparation) for the exact same reason: a child sized
+            // UiNode::layout) for the exact same reason: a child sized
             // against the outer box would size itself out past this container's own
             // padding instead of stopping at it.
             let width = (self.transform.width - self.padding.left - self.padding.right).max(0.0);
@@ -1790,7 +1764,7 @@ impl UiNode {
     }
 
     /// Sets the style overrides this node uses while the mouse is over it (see
-    /// `Style`, checked fresh every frame in `node_content_preparation`) - works on
+    /// `Style`, checked fresh every frame in `restyle`) - works on
     /// any node type, same as `.set_background_color`/`.set_border_color`. Takes a
     /// closure over `Style`'s own builder (see `impl Style`'s `set_*` methods)
     /// rather than a `Style` value directly, so a hover override reads exactly
@@ -1812,7 +1786,7 @@ impl UiNode {
     }
 
     /// Sets the style overrides this node uses while the mouse is held down over it
-    /// - CSS's `:active`, checked fresh every frame in `node_content_preparation`
+    /// - CSS's `:active`, checked fresh every frame in `restyle`
     /// alongside `.on_hover(...)`, and layered on top of it (a press implies the
     /// mouse is also hovering, so hover's effects stay live underneath - a press
     /// style only needs to state what's *different* about being pressed, e.g. just
@@ -2076,7 +2050,7 @@ impl UiNode {
     /// (`[top, bottom, left, right]`).
     ///
     /// For a Container, only insets its *children* from its own edges (see
-    /// `node_content_preparation`) - its own size already comes from
+    /// `layout`) - its own size already comes from
     /// `.set_size(...)`/fitting to those children, so padding doesn't touch it here.
     /// For Text/Image, there's no child to inset, so instead this grows/shrinks
     /// `self.transform`'s own width/height by exactly the delta between the old and
@@ -2134,7 +2108,7 @@ impl UiNode {
     /// vertically, instead of always growing to fit every child - give it a
     /// bounded height (`SizeValue::Grow`/`Pixels`, not `Fit`) for there to be
     /// anything to scroll *within*. See `Container`'s own fields and
-    /// `node_content_preparation`'s Container branch for the actual
+    /// `layout`'s Container branch for the actual
     /// scroll/clip/scrollbar logic. No-op if this node isn't a container.
     pub fn set_scrollable(mut self, scrollable: bool) -> Self {
         if let UiNodeContent::Container(container) = &mut self.content {
@@ -2281,10 +2255,10 @@ mod tests {
         assert_eq!(node.take_changes(), Changes::default(), "same values change nothing");
 
         node.update_style(|style| style.set_background_color(Color::WHITE));
-        assert_eq!(node.take_changes(), Changes { layout: false, look: true });
+        assert_eq!(node.take_changes(), Changes { layout: false, look: true, structure: false });
 
         node.set_width(40.0);
-        assert_eq!(node.take_changes(), Changes { layout: true, look: false });
+        assert_eq!(node.take_changes(), Changes { layout: true, look: false, structure: false });
 
         let label = node.as_container_mut().unwrap().child_mut("label").unwrap().as_label_mut().unwrap();
         label.set_text_with(&mut fonts(), "a");
@@ -2294,7 +2268,73 @@ mod tests {
         assert!(node.take_changes().layout, "a child's text counts for the tree");
 
         node.as_container_mut().unwrap().set_children(Vec::new());
-        assert!(node.take_changes().layout);
+        assert_eq!(node.take_changes(), Changes { layout: true, look: false, structure: true });
+    }
+
+    #[test]
+    fn a_transition_settles() {
+        let mut node = UiNode::container().set_transition(100.0);
+        node.animate(0.016);
+        node.take_changes();
+        assert!(!node.moving, "the first frame snaps to its style");
+
+        node.update_style(|style| style.set_background_color(Color::WHITE));
+        node.animate(0.016);
+        assert!(node.moving);
+        let mut frames = 0;
+        while node.moving {
+            node.animate(0.016);
+            frames += 1;
+            assert!(frames < 200, "it never settled");
+        }
+        assert!(node.take_changes().look);
+        node.animate(0.016);
+        assert_eq!(node.take_changes(), Changes::default(), "settled, it does nothing");
+        assert!(node.current_style.as_ref().unwrap().background_color == Fill::Solid(Color::WHITE));
+    }
+
+    #[test]
+    fn painting_twice_gives_the_same_batch() {
+        let mut fonts = fonts();
+        let mut node = UiNode::container()
+            .set_padding(4.0)
+            .set_background_color(Color::WHITE)
+            .set_child("a", UiNode::label_with(&mut fonts, "a", None, None))
+            .set_child("b", UiNode::container().set_size(SizeValue::Pixels(10.0), SizeValue::Pixels(10.0)));
+        node.resolve(800.0, 600.0);
+        node.animate(0.016);
+        node.measure_fit();
+        node.layout(&mut fonts, None);
+        let size = Size { width: 800, height: 600 };
+        let mut first = LayerBatch::default();
+        node.paint(&mut first, &size, 1.0, None);
+        let mut second = LayerBatch::default();
+        node.paint(&mut second, &size, 1.0, None);
+        assert_eq!(first.indices, second.indices);
+        assert!(!first.vertices.is_empty());
+        assert_eq!(bytemuck::cast_slice::<_, u8>(&first.vertices), bytemuck::cast_slice::<_, u8>(&second.vertices));
+        assert_eq!(first.runs.len(), 1, "one material, one run");
+    }
+
+    #[test]
+    fn get_mut_remembers_the_way_and_follows_changes() {
+        let mut fonts = fonts();
+        let mut layer = crate::ui::layer::UiLayer::new(UiNode::container()
+            .set_child("panel", UiNode::container()
+                .set_child("a", UiNode::label_with(&mut fonts, "a", None, None))
+                .set_child("b", UiNode::label_with(&mut fonts, "b", None, None))));
+        assert_eq!(layer.label_mut("panel/b").unwrap().text(), "b");
+        assert_eq!(layer.label_mut("panel/b").unwrap().text(), "b", "found again by its remembered way");
+
+        // "b" moves to the front - the remembered way leads to "a" now.
+        let panel = layer.container_mut("panel").unwrap();
+        let mut children = std::mem::take(&mut panel.children);
+        children.reverse();
+        panel.set_children(children);
+        assert_eq!(layer.label_mut("panel/b").unwrap().text(), "b");
+        assert_eq!(layer.get("panel/a").and_then(UiNode::as_label).unwrap().text(), "a");
+        assert!(layer.get_mut("panel/c").is_none());
+        assert!(layer.get_mut("").is_some(), "the root");
     }
 
     #[test]

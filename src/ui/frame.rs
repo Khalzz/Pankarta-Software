@@ -1,54 +1,68 @@
-//! The UI's part of each frame, run by `App::render`: laying out and
-//! building every layer (`prepare_ui_content`), the mouse cursor, and
-//! running what was clicked.
+//! The UI's part of each frame, run by `App::render`: every layer's update
+//! (`prepare_ui_content`), the mouse cursor, and running what was clicked.
 
 use glyphon::TextArea;
 
-use crate::app::App;
+use crate::app::{App, Size};
+use crate::input::input::Input;
 use crate::ui::layer::UiLayer;
 use crate::scene_manager::node::Node;
 use crate::scene_manager::scene_access::{SceneAccess, SceneChanges};
 use crate::scene_manager::scene::Scene;
 use crate::ui::ui_node::{ClickHandler, UiNode};
+use crate::window::CursorIcon;
+
+/// What every layer's update reads this frame, and what it found - see
+/// `UiLayer::update`.
+pub(crate) struct UiFrame<'a> {
+    pub(crate) input: &'a Input,
+    /// The mouse, in UI units.
+    pub(crate) mouse: (f32, f32),
+    pub(crate) delta_time: f32,
+    /// The room the layers lay out in, in UI units (see `Ui::size`).
+    pub(crate) room: (f32, f32),
+    /// `room` rounded - what positions become screen space with.
+    pub(crate) size: Size,
+    /// Real backing pixels per UI unit.
+    pub(crate) dpi_scale: f32,
+    pub(crate) debug_bounds: bool,
+    /// Paint every layer, changed or not (`Ui::has_changed`).
+    pub(crate) repaint: bool,
+    /// The number of the last painting (see `LayerBatch::version`).
+    pub(crate) paintings: u64,
+    /// The cursor the topmost node under the mouse asks for.
+    pub(crate) cursor: Option<CursorIcon>,
+    /// A text input is being typed into.
+    pub(crate) typing: bool,
+}
 
 impl App {
-    // Rebuilds UI vertex/index/text buffers from this frame's UI - every frame
-    // while there's any: this pass is also where hover, press, clicks,
-    // scrolling and style transitions are worked out, so it has to run for
-    // them to respond. With none, only when something marked it changed (the
-    // last layer removed, say) - then it's cleared once and skipped after.
-    //
-    // Every visible layer is drawn, the scene's and the engine's (a
-    // dropdown's list, toasts), bottom to top by z index (see `layer_order`).
-    // A layer that blocks input keeps hover and clicks from every layer under
-    // it. Text is drawn after the boxes of its pass, so there are two passes:
-    // the second starts at the lowest blocking layer or the first engine
-    // layer, so a modal's box covers the text under it.
+    // Every visible layer, the scene's and the engine's (a dropdown's list,
+    // toasts), bottom to top by z index (see `layer_order`), each updated (see
+    // UiLayer::update) - only a layer that changed is laid out and painted
+    // again. When what's to be drawn is what's on the GPU already, nothing is
+    // sent. A layer that blocks input keeps hover and clicks from every layer
+    // under it. Text is drawn after the boxes of its pass, so there are two
+    // passes: the second starts at the lowest blocking layer or the first
+    // engine layer, so a modal's box covers the text under it.
     pub(crate) fn prepare_ui_content(&mut self) {
-        let scene_layers = self.scene_manager.active_scene.as_ref().is_some_and(|scene| !scene_layer_order(scene).is_empty());
-        if !self.ui.has_changed && self.ui.layers.is_empty() && !scene_layers {
-            self.ui.ui_rendering.hover_cursor = None;
-            return;
-        }
+        let size = self.ui.layout_size();
+        let mut frame = UiFrame {
+            input: &self.input,
+            mouse: self.ui.ui_rendering.mouse(&self.input),
+            delta_time: self.time.unscaled_delta_time,
+            room: self.ui.size(),
+            size,
+            // UI units -> real backing pixels: the display's own (see
+            // Window::pixel_size) times the UI's scale (see UiScaling).
+            dpi_scale: self.window.pixel_size.width as f32 / size.width as f32,
+            debug_bounds: self.ui.debug_bounds,
+            repaint: self.ui.has_changed,
+            paintings: self.ui.paintings,
+            cursor: None,
+            typing: false,
+        };
 
-        // Two separate batches (see TextRendering::text_renderer_on_top's own doc
-        // comment for why one shared Vec/one glyphon TextRenderer can't do this).
-        let mut text_areas: Vec<TextArea> = Vec::new();
-        let mut text_areas_on_top: Vec<TextArea> = Vec::new();
-
-        self.ui.ui_rendering.clear();
-
-        // UI units -> real backing pixels: the display's own (see
-        // Window::pixel_size's own doc comment) times the UI's scale (see
-        // UiScaling) - node_content_preparation needs this to place glyphon
-        // TextAreas and draw every box. Worked out from the same rounded room
-        // the layout uses, so the two always agree.
-        let ui_size = self.ui.layout_size();
-        let dpi_scale = self.window.pixel_size.width as f32 / ui_size.width as f32;
-        let (room_width, room_height) = self.ui.size();
-
-        // Every visible layer, bottom to top (as `layer_order`), each laid out
-        // in the window's room - again whenever that changes.
         let scene_nodes = self.scene_manager.active_scene.as_mut().map(|scene| scene.content.nodes.iter_mut());
         let mut layers: Vec<(LayerKey, &mut UiLayer)> = scene_nodes.into_iter().flatten()
             .filter_map(|node| {
@@ -59,98 +73,79 @@ impl App {
             .filter(|(_, layer)| layer.visible)
             .collect();
         layers.sort_by(|(a_key, a), (b_key, b)| (a.z_index, a_key).cmp(&(b.z_index, b_key)));
-        for (_, layer) in &mut layers {
-            layer.lay_out(room_width, room_height);
-        }
 
         // The topmost layer that blocks input - nothing under it takes any.
         let topmost_blocking = layers.iter().rposition(|(_, layer)| layer.blocks_input);
-        let hit_testable = |index: usize| topmost_blocking.map_or(true, |topmost| index >= topmost);
         // Where the second pass starts.
-        let second_pass_start = layers.iter()
+        let split = layers.iter()
             .position(|(key, layer)| layer.blocks_input || matches!(key, LayerKey::Engine(_)))
             .unwrap_or(layers.len());
 
-        // The engine's one font system, held for the whole pass (and handed
-        // down) - text shaped in here can't take it again.
+        // The engine's one font system, held for the whole update.
         let mut fonts = crate::common::fonts::font_system();
-        let delta_time = self.time.unscaled_delta_time;
+        let updating = crate::tooling::profile::scope("ui: update");
+        for (index, (_, layer)) in layers.iter_mut().enumerate() {
+            let hit_testable = topmost_blocking.map_or(true, |topmost| index >= topmost);
+            layer.update(&mut frame, &mut fonts, hit_testable);
+        }
+        drop(updating);
+        self.ui.paintings = frame.paintings;
+        self.ui.ui_rendering.hover_cursor = frame.cursor;
+        self.ui.ui_rendering.text_input_focused = frame.typing;
+        self.ui.has_changed = false;
 
-        // Debug bounds overlay (Ui::debug_bounds, no key) - has to run before
-        // node_content_preparation, not after: that call's returned TextAreas
-        // keep the node borrowed until text_areas is consumed. Reads the rect
-        // from the start of this frame - an invisible tradeoff for a debug
-        // overlay. A macro rather than a closure, since a closure capturing
-        // &mut self.ui.ui_rendering would conflict with the borrows of the
-        // nodes around it.
-        let mut index = 0usize;
-        let mut first_pass_closed = false;
-        let laying_out = crate::tooling::profile::scope("ui: layout and input");
-        macro_rules! prepare_node {
-            ($ui_node:expr) => {
-                // Everything up to here is the first pass - see UiRendering::
-                // main_index_count's own doc comment.
-                if !first_pass_closed && index >= second_pass_start {
-                    self.ui.ui_rendering.main_index_count = self.ui.ui_rendering.num_indices;
-                    self.ui.ui_rendering.main_uses_blur = std::mem::take(&mut self.ui.ui_rendering.uses_blur);
-                    first_pass_closed = true;
-                }
-                if self.ui.debug_bounds {
-                    $ui_node.debug_bounds_preparation(&ui_size, dpi_scale, &mut self.ui.ui_rendering);
-                }
-                $ui_node.measure_fit();
-                // None - a tree's root starts unclipped; a scrollable
-                // container clips its own descendants.
-                let areas = $ui_node.node_content_preparation(&ui_size, dpi_scale, &mut self.ui.ui_rendering, &self.input, &mut fonts, &mut self.ui.text.text_cache, delta_time, hit_testable(index), None, None, false);
-                if first_pass_closed { text_areas_on_top.extend(areas) } else { text_areas.extend(areas) }
-                index += 1;
-            };
-        }
+        let unchanged = split == self.ui.drawn_split
+            && layers.len() == self.ui.drawn.len()
+            && layers.iter().zip(&self.ui.drawn).all(|((_, layer), drawn)| layer.batch.version == *drawn);
+        // Unless every layer's latest painting is on the GPU already, in
+        // this order: all of them put together and sent, with the text and
+        // the image draws.
+        if !unchanged {
+            self.ui.drawn.clear();
+            self.ui.drawn.extend(layers.iter().map(|(_, layer)| layer.batch.version));
+            self.ui.drawn_split = split;
 
-        for (_, layer) in &mut layers {
-            prepare_node!(layer.root);
-        }
-        if !first_pass_closed {
-            self.ui.ui_rendering.main_index_count = self.ui.ui_rendering.num_indices;
-            self.ui.ui_rendering.main_uses_blur = std::mem::take(&mut self.ui.ui_rendering.uses_blur);
-        }
-        drop(laying_out);
+            let uploading = crate::tooling::profile::scope("ui: upload");
+            let rendering = &mut self.ui.ui_rendering;
+            rendering.compose(layers.iter().map(|(_, layer)| &layer.batch), split);
+            if !rendering.vertices.is_empty() {
+                rendering.ensure_vertex_capacity(&self.renderer.device);
+                self.renderer.queue.write_buffer(&rendering.vertex_buffer, 0, bytemuck::cast_slice(rendering.vertices.as_slice()));
+            }
+            if !rendering.indices.is_empty() {
+                rendering.ensure_index_capacity(&self.renderer.device);
+                // write_buffer needs a multiple of 4 bytes - an odd number of
+                // u16 indices can't happen, every box has 6.
+                self.renderer.queue.write_buffer(&rendering.index_buffer, 0, bytemuck::cast_slice(&rendering.indices));
+            }
+            drop(uploading);
 
-        // The boxes, written only when they differ from what the buffers hold
-        // (see docs/ui_rendering.md).
-        let uploading = crate::tooling::profile::scope("ui: upload");
-        let rendering = &mut self.ui.ui_rendering;
-        let same = |a: &[crate::rendering::vertex::VertexUi], b: &[crate::rendering::vertex::VertexUi]| bytemuck::cast_slice::<_, u8>(a) == bytemuck::cast_slice::<_, u8>(b);
-        if !rendering.vertices.is_empty() && !same(&rendering.vertices, &rendering.uploaded_vertices) {
-            rendering.ensure_vertex_capacity(&self.renderer.device);
-            self.renderer.queue.write_buffer(&rendering.vertex_buffer, 0, bytemuck::cast_slice(rendering.vertices.as_slice()));
-            rendering.uploaded_vertices.clone_from(&rendering.vertices);
+            // The text, prepared only when it differs from what each renderer was
+            // last prepared with - an empty list too, since prepare is what clears
+            // the last batch (the frame a modal closes).
+            let preparing_text = crate::tooling::profile::scope("ui: text");
+            let mut text_areas: [Vec<TextArea>; 2] = [Vec::new(), Vec::new()];
+            for (index, (_, layer)) in layers.iter().enumerate() {
+                layer.root.text_areas(frame.dpi_scale, &mut text_areas[usize::from(index >= split)]);
+            }
+            let [text_areas, text_areas_on_top] = text_areas;
+            let keys = [crate::ui::render::text::text_areas_key(&text_areas), crate::ui::render::text::text_areas_key(&text_areas_on_top)];
+            let text = &mut self.ui.text;
+            if text.prepared[0] != Some(keys[0]) {
+                text.text_renderer.prepare(&self.renderer.device, &self.renderer.queue, &mut fonts, &mut text.text_atlas, &self.renderer.glyphon.viewport, text_areas, &mut text.text_cache).unwrap();
+                text.prepared[0] = Some(keys[0]);
+            }
+            if text.prepared[1] != Some(keys[1]) {
+                text.text_renderer_on_top.prepare(&self.renderer.device, &self.renderer.queue, &mut fonts, &mut text.text_atlas, &self.renderer.glyphon.viewport, text_areas_on_top, &mut text.text_cache).unwrap();
+                text.prepared[1] = Some(keys[1]);
+            }
+            drop(preparing_text);
         }
-        if !rendering.indices.is_empty() && rendering.indices != rendering.uploaded_indices {
-            rendering.ensure_index_capacity(&self.renderer.device);
-            self.renderer.queue.write_buffer(&rendering.index_buffer, 0, bytemuck::cast_slice(&rendering.indices));
-            rendering.uploaded_indices.clone_from(&rendering.indices);
-        }
-        drop(uploading);
-
-        // The text, prepared only when it differs from what each renderer was
-        // last prepared with - an empty list too, since prepare is what clears
-        // the last batch (the frame a modal closes).
-        let preparing_text = crate::tooling::profile::scope("ui: text");
-        let keys = [crate::ui::render::text::text_areas_key(&text_areas), crate::ui::render::text::text_areas_key(&text_areas_on_top)];
-        let text = &mut self.ui.text;
-        if text.prepared[0] != Some(keys[0]) {
-            text.text_renderer.prepare(&self.renderer.device, &self.renderer.queue, &mut fonts, &mut text.text_atlas, &self.renderer.glyphon.viewport, text_areas, &mut text.text_cache).unwrap();
-            text.prepared[0] = Some(keys[0]);
-        }
-        if text.prepared[1] != Some(keys[1]) {
-            text.text_renderer_on_top.prepare(&self.renderer.device, &self.renderer.queue, &mut fonts, &mut text.text_atlas, &self.renderer.glyphon.viewport, text_areas_on_top, &mut text.text_cache).unwrap();
-            text.prepared[1] = Some(keys[1]);
-        }
-        drop(preparing_text);
         drop(fonts);
-
         drop(layers);
+        if !unchanged {
+            self.ui.build_image_draws(&self.renderer.device, &self.renderer.queue);
+        }
 
         // An image that turned up while the scene runs loads now. Not while
         // a scene loads - its images are on the loading thread.
@@ -158,10 +153,6 @@ impl App {
             let paths = self.ui.ui_rendering.image_quads.keys().map(|(_, path)| path.as_str());
             self.assets.images.load_missing(&self.renderer.device, &self.renderer.queue, paths);
         }
-
-        self.ui.build_image_draws(&self.renderer.device, &self.renderer.queue);
-
-        self.ui.has_changed = false;
     }
 
     // The mouse cursor for this frame: a debug window's while the mouse is over

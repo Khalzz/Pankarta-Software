@@ -1,7 +1,6 @@
 //! The `UiNodeContent::Text` payload - deliberately thin, since color/font_size/
 //! alignment/alpha all live on the owning `UiNode`'s `Style` instead (see
-//! `UiNode.style`/`.hover`), resolved fresh every relevant frame in
-//! `node_content_preparation`. That's what lets a hover override apply uniformly to
+//! `UiNode.style`/`.hover`), worked out in `UiNode::restyle`. That's what lets a hover override apply uniformly to
 //! every content type without `Label` needing its own copy/restore logic.
 //!
 //! Text is shaped with the engine's one font system (see
@@ -49,8 +48,18 @@ pub struct TextWidth {
     pub buffer_width: f32,
 }
 
+/// Where `UiNode::paint` put a label's text - read when the layer's text is
+/// gathered (see `UiNode::text_areas`).
+#[derive(Clone, Copy)]
+pub(crate) struct TextPlacement {
+    pub(crate) rect: Rect,
+    pub(crate) color: Color,
+    pub(crate) clip: Option<Rect>,
+}
+
 pub struct Label {
     pub(crate) buffer: Buffer,
+    pub(crate) placed: Option<TextPlacement>,
     text: String,
     font: Font,
     /// Its width was measured from its text (no width given) - so a later
@@ -77,7 +86,7 @@ impl Label {
     }
 
     /// Builds the buffer at `DEFAULT_FONT_SIZE` with no particular alignment set -
-    /// `node_content_preparation` calls `apply_style` before this label is ever
+    /// `UiNode::layout` calls `apply_style` before this label is ever
     /// rendered, so the real font size/alignment (from the owning UiNode's resolved
     /// Style) takes over before anyone sees this initial state.
     pub(crate) fn new(font_system: &mut FontSystem, text: &str, width: f32, height: f32) -> Self {
@@ -88,7 +97,7 @@ impl Label {
         buffer.set_wrap(font_system, glyphon::Wrap::None);
         buffer.shape_until_scroll(font_system, true);
 
-        Self { buffer, text: text.to_owned(), font: Font::default(), auto_width: false, changed: true }
+        Self { buffer, placed: None, text: text.to_owned(), font: Font::default(), auto_width: false, changed: true }
     }
 
     /// The text shown.
@@ -127,11 +136,9 @@ impl Label {
         natural_line_width(font_system, &self.text, font_size, self.font)
     }
 
-    /// Re-shapes this label's buffer at `font_size`/`align` - called fresh every
-    /// applicable frame (see `UiNode::node_content_preparation`) from whatever the
-    /// owning node's resolved `Style` says this frame (its own, or hover-
-    /// overridden), so leaving hover naturally re-shapes back to the resting value
-    /// next frame - no restore bookkeeping needed.
+    /// Re-shapes this label's buffer at `font_size`/`align` - from its node's
+    /// style now (its own, or hover-overridden), each time its layer is laid
+    /// out (see `UiNode::layout`).
     pub(crate) fn apply_style(&mut self, font_system: &mut FontSystem, font_size: f32, align: Align) {
         self.buffer.set_metrics(font_system, Metrics::new(font_size, font_size * LINE_HEIGHT_RATIO));
         self.buffer.lines.iter_mut().for_each(|line| {
@@ -182,8 +189,7 @@ impl Label {
     }
 
     // Intersected with clip_rect (this label's tightest scrollable ancestor's
-    // own content rect, if any - see UiNode::set_scrollable/
-    // node_content_preparation's clip_rect) rather than just this label's own
+    // own content rect, if any - see UiNode::set_scrollable) rather than just this label's own
     // rect - glyphon already clips every glyph to TextBounds on its own, so a
     // scrolled-out label's text needs no shader-side work, unlike the
     // background/border quads (see ui_template.wgsl's clip discard).
@@ -215,7 +221,6 @@ impl Label {
     }
 
     /// Whether its text or font changed since the last call, which clears it.
-    #[cfg_attr(not(test), allow(dead_code))] // read by the layer update, see docs/ui.md
     pub(crate) fn take_changed(&mut self) -> bool {
         std::mem::take(&mut self.changed)
     }

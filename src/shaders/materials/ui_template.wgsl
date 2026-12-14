@@ -22,7 +22,7 @@ struct VertexInput {
     @location(7) border_edges: u32,
     // [top, left, bottom, right] (same packing as `rect` above), in the same
     // screen-pixel space as `rect`/`clip_position.xy` - see UiNode::
-    // set_scrollable/node_content_preparation's clip_rect (Rust side). Any
+    // set_scrollable/UiNode::layout's clip_rect (Rust side). Any
     // fragment outside this gets discarded (see fs_main below) - a huge
     // sentinel rect (Self::NO_CLIP, Rust side) is the "no clip" default, not a
     // smaller real one, so this never triggers for the overwhelming majority
@@ -170,7 +170,7 @@ struct UiIn {
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     engine = engine_values();
-    // Scroll clipping (see UiNode::set_scrollable/node_content_preparation's
+    // Scroll clipping (see UiNode::set_scrollable/UiNode::layout's
     // clip_rect, Rust side) - discard anything outside the tightest scrollable
     // ancestor's own content rect, same [top, left, bottom, right] packing as
     // `rect` below. A no-op for the overwhelming majority of nodes, which carry

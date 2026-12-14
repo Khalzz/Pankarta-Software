@@ -36,11 +36,11 @@ Everything about the UI lives here:
 | Where | What |
 |---|---|
 | `ui.rs` | `Ui` (`app.ui`): the engine's own UI, GPU buffers, blur bindings, scale. It also registers the UI's shaders. |
-| `frame.rs` | The UI's part of each frame (`App::prepare_ui_content`, the cursor, running clicks), as `impl App` for now. |
-| `layer.rs` | `UiLayer`, the property that puts a UI tree on a scene node. |
+| `frame.rs` | The UI's part of each frame (`App::prepare_ui_content`: every layer's update, then sending what changed; the cursor; running clicks), as `impl App` for now. |
+| `layer.rs` | `UiLayer`, the property that puts a UI tree on a scene node. Its `update` runs the four phases (see [ui_rendering.md](ui_rendering.md)). |
 | `ui_node.rs`, `ui_transform.rs`, `fill.rs`, `text_style.rs` | The nodes, their layout, gradients and text styles. |
 | `components/`, `widgets/` | Labels, containers and images, plus the ready-made controls. |
-| `render/` | `batch.rs` (the boxes), `text.rs` (glyphon and the text key), `pass.rs` (drawing, `UiPass`). |
+| `render/` | `batch.rs` (each layer's boxes, and all of them put together), `text.rs` (glyphon and the text key), `pass.rs` (drawing, `UiPass`). |
 | `shaders/` | The icon shaders. |
 
 The two UI material templates (`ui_template.wgsl`, `ui_image_template.wgsl`)

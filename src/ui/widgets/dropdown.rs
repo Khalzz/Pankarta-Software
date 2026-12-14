@@ -273,7 +273,7 @@ pub struct DropdownState {
 }
 
 impl DropdownState {
-    /// Every frame (see UiNode::node_content_preparation): the selected
+    /// Every frame (see UiNode::input): the selected
     /// option into the "value" label, and where the box is now.
     pub(crate) fn sync(&self, content: &mut UiNodeContent, font_system: &mut FontSystem, rect: &Rect) {
         self.rect.set([rect.left, rect.top, rect.right, rect.bottom]);

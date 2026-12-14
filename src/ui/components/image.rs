@@ -1,8 +1,7 @@
 /// A UI node that displays a loaded texture. Deliberately thin - the actual GPU
 /// texture lives in app.assets, cached by path (see ImageCache::get), not here; this
 /// just remembers which cached image this node wants drawn each frame. Alpha lives
-/// in the owning UiNode's Style instead (see UiNode.style/hover), resolved fresh
-/// each frame in node_content_preparation - same reasoning as Label not storing its
+/// in the owning UiNode's Style instead (see UiNode.style/hover) - same reasoning as Label not storing its
 /// own color/font_size.
 pub struct ImageNode {
     pub(crate) path: String,
@@ -34,7 +33,6 @@ impl ImageNode {
         }
     }
 
-    #[cfg_attr(not(test), allow(dead_code))] // read by the layer update, see docs/ui.md
     pub(crate) fn take_changed(&mut self) -> bool {
         std::mem::take(&mut self.changed)
     }

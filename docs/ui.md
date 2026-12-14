@@ -16,6 +16,13 @@ layer.get_mut("menu/apply")?.set_active(false);
 container's children are reached with `children_mut()` or `child_mut(id)`, and
 replaced with `set_children(..)`.
 
+A path is searched for once. After that, the layer remembers the way there: the
+child positions from the root, in `UiLayer::routes`. On each use, the remembered
+way is checked one step at a time against the path's ids, with no search. If the
+children were replaced or reordered so the way no longer leads there, the node
+is searched for again and the new way is remembered. Replacing a container's
+children (`set_children`) clears every remembered way in the layer.
+
 ## Reading
 
 | Method | What it gives |
@@ -49,9 +56,14 @@ shown or hidden, and **look** for colors, style and a widget's value. Labels,
 images and containers keep their own flag, because they're reached and changed
 directly. `UiNode::take_changes` gathers and clears every flag in a tree.
 
-The layer update will use this to lay out and rebuild a layer only when
-something in it changed. Until then, the flags are kept but nothing reads them
-outside the tests.
+Each frame, the layer gathers them (`UiLayer::update`). It lays the layer out
+only when something changed its layout, and paints it only when something
+changed at all. See [ui_rendering.md](ui_rendering.md) for the phases and what
+each one costs.
+
+After adding nodes that use `.set_size(..)` or `.set_position(..)` values, call
+`UiLayer::relayout`, so those values are worked out again against their parent.
+Any other change lays the layer out by itself.
 
 ## The engine's own layers
 

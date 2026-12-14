@@ -362,7 +362,6 @@ pub(crate) fn update_toasts(ui: &mut Ui, delta_seconds: f32, screen_height: f32)
         layer.root.move_to(*margin, toast.y.unwrap_or_default());
         true
     });
-    ui.has_changed = true;
 }
 
 fn ease_out(t: f32) -> f32 {

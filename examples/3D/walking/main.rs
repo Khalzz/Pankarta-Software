@@ -46,7 +46,7 @@ async fn main() {
 
     // The sign glass's shader, from its file - saving it while this runs
     // reloads it.
-    app.renderer.shaders.add_file(
+    app.shaders.add_file(
         "sign_glass",
         concat!(
             env!("CARGO_MANIFEST_DIR"),

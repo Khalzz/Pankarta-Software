@@ -1,7 +1,7 @@
 use wgpu::{util::DeviceExt, BindGroup, BindGroupLayoutDescriptor, Buffer, Device, RenderPipeline, SurfaceConfiguration, TextureView};
 
-use crate::rendering::vertex::QuadVertex;
-use crate::rendering::models::textures::Texture;
+use crate::core::gpu::QuadVertex;
+use crate::core::texture::Texture;
 
 const QUAD_VERTICES: &[QuadVertex] = &[
     QuadVertex { position: [-1.0, -1.0, 0.0], tex_coords: [0.0, 1.0] },
@@ -268,7 +268,7 @@ impl BlurRender {
         });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Blur Shader"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("../../shaders/post/blur.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/blur.wgsl").into()),
         });
         let down_pipeline = fullscreen_pipeline(device, &pipeline_layout, &shader, "fs_down", format);
         let up_pipeline = fullscreen_pipeline(device, &pipeline_layout, &shader, "fs_up", format);

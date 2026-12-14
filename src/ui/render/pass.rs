@@ -47,10 +47,10 @@ impl App {
         if which == UiPass::All {
             self.draw_ui_layers(encoder, view, UiPass::Main, true, false);
         }
-        let captured = self.renderer.blur.blur_backdrop(encoder, frame);
+        let captured = self.frame.blur.blur_backdrop(encoder, frame);
         if !captured {
             // Can't copy the screen - the scene's blur, as before.
-            self.renderer.blur.blur_scene(encoder);
+            self.frame.blur.blur_scene(encoder);
         }
         self.draw_ui_layers(encoder, view, UiPass::OnTop, which == UiPass::OnTop, captured);
     }
@@ -109,7 +109,7 @@ impl App {
             render_pass.set_vertex_buffer(0, self.ui.image_vertex_buffer.slice(..));
             render_pass.set_index_buffer(self.ui.image_index_buffer.slice(..), wgpu::IndexFormat::Uint16);
             for draw in &self.ui.image_draws {
-                let material = self.renderer.overlay_materials.get(&draw.material).and_then(|key| self.renderer.shaders.overlay(key, Overlay::UiImage));
+                let material = self.frame.overlay_materials.get(&draw.material).and_then(|key| self.shaders.overlay(key, Overlay::UiImage));
                 if let (Some(image), Some((pipeline, material))) = (self.assets.images.get(&draw.path), material) {
                     render_pass.set_pipeline(pipeline);
                     render_pass.set_bind_group(0, material, &[]);
@@ -146,7 +146,7 @@ impl App {
         render_pass.set_bind_group(2, blur, &[]);
         render_pass.set_bind_group(3, &self.renderer.light.rendering_data.bind_group, &[]);
         for (range, key) in self.ui.ui_rendering.runs_between(from, to) {
-            let Some((pipeline, material)) = self.renderer.overlay_materials.get(key).and_then(|key| self.renderer.shaders.overlay(key, Overlay::UiBox)) else { continue };
+            let Some((pipeline, material)) = self.frame.overlay_materials.get(key).and_then(|key| self.shaders.overlay(key, Overlay::UiBox)) else { continue };
             render_pass.set_pipeline(pipeline);
             render_pass.set_bind_group(0, material, &[]);
             render_pass.draw_indexed(range, 0, 0..1);

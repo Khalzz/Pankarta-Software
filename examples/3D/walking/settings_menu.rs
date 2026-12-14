@@ -6,7 +6,7 @@
 //! and `update` shows them back every frame, so the keys (1-7, F6, F7) and
 //! the menu stay in step.
 //!
-//! The times come from `Renderer::frame_stats`, which needs measuring on
+//! The times come from `Frame::stats`, which needs measuring on
 //! (`profile::set_enabled`, the "Measure" toggle): each second's average, in
 //! ms per frame. CPU times are the engine's sections (`profile::scope`); GPU
 //! times are its steps, timed with timestamp queries on some of the frames.
@@ -138,7 +138,7 @@ pub fn menu_node(app: &App, choice: &ShadowChoice) -> Node {
                 }))
             .set_child("copy", button("Copy all", &ButtonStyle::default().width(120.0))
                 .on_click(|_node, _scene, app| {
-                    let lines = time_lines(app.renderer.frame_stats(), profile::is_enabled());
+                    let lines = time_lines(app.frame.stats(), profile::is_enabled());
                     set_clipboard(&lines.join("\n"));
                     show_toast(app, "Frame times copied", &ToastStyle::info());
                 })))
@@ -192,7 +192,7 @@ pub fn update_menu(scene: &mut Scene, app: &App, choice: &ShadowChoice) {
     if let Some(label) = layer.label_mut("times/actions/sort") {
         label.set_text(sort_label(BIGGEST_FIRST.load(Ordering::Relaxed)));
     }
-    let lines = time_lines(app.renderer.frame_stats(), profile::is_enabled());
+    let lines = time_lines(app.frame.stats(), profile::is_enabled());
     for index in 0..TIME_LINES {
         if let Some(label) = layer.label_mut(&format!("times/lines/line{index}")) {
             label.set_text(lines.get(index).map_or("", String::as_str));

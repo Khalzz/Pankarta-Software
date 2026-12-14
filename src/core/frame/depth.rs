@@ -1,7 +1,7 @@
 use wgpu::{util::DeviceExt, BindGroup, BindGroupLayout, BindGroupLayoutDescriptor, Buffer, Device, RenderPipeline, SurfaceConfiguration};
 
-use crate::rendering::models::textures::Texture;
-use crate::rendering::vertex::QuadVertex;
+use crate::core::texture::Texture;
+use crate::core::gpu::QuadVertex;
 
 const DEPTH_VERTICES: &[QuadVertex] = &[
     QuadVertex {
@@ -141,7 +141,7 @@ impl DepthRender {
 
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Shadow Display Shader"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("../../shaders/debug/depth_map.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/depth_map.wgsl").into()),
         });
 
         let render_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {

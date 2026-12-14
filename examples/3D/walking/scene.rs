@@ -420,7 +420,7 @@ impl WalkingScene {
         app.add_text_set(PLANE_NAME, false);
         // The sign glass is drawn in its own pass, after the solid world it's
         // seen against (see sign_glass.ron).
-        app.renderer.frame_plan = FramePlan::engine_default()
+        app.frame.plan = FramePlan::engine_default()
             .insert_after_scene("opaque", |steps| steps.scene("hud"))
             .lines(AIM_LINE)
             .text(PLANE_NAME);

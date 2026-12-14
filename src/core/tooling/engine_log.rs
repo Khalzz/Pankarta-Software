@@ -126,7 +126,7 @@ pub struct FrameStats {
 }
 
 /// What the engine did since its last line in the log, and how long frames
-/// usually take - `Renderer::frame_log`.
+/// usually take - `Frame::log`.
 #[derive(Default)]
 pub(crate) struct FrameLog {
     /// Maps of the still shadow casters drawn again.
@@ -157,7 +157,7 @@ pub(crate) struct FrameLog {
     usual: f32,
     measured: u32,
     /// The last second's, while the frame's measured (see
-    /// profile::set_enabled) - `Renderer::frame_stats`.
+    /// profile::set_enabled) - `Frame::stats`.
     pub latest: Option<FrameStats>,
 }
 

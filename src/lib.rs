@@ -7,10 +7,21 @@
 /// docs/engine_structure.md.
 pub mod core {
     pub mod app;
-    pub mod frame;
+    /// The frame: its plan, the images every step draws into and reads
+    /// (`blur`, `depth`), and the frame's timing log - `app.frame`.
+    pub mod frame {
+        pub mod blur;
+        pub mod depth;
+        pub mod frame;
+        pub mod plan;
+
+        pub use frame::Frame;
+        pub use plan::{CustomStep, FramePlan, FrameStep};
+    }
     pub mod gpu;
     pub mod graphics_backend;
     pub mod shader_library;
+    pub mod texture;
     /// The frame's timing - `app.time`.
     pub mod timing;
     pub mod window {
@@ -235,12 +246,9 @@ pub mod rendering {
     }
     pub mod models {
         pub mod model;
-        pub mod textures;
     }
     pub mod render_pipeline {
-        pub mod blur_renderer;
         pub mod culling;
-        pub mod depth_renderer;
         pub(crate) mod draw_list;
         pub mod render_pass;
         pub mod shadow_renderer;

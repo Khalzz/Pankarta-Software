@@ -36,7 +36,7 @@
 //! hook run for every pixel of the target (fullscreen_template.wgsl). It reads
 //! the images its `.ron` names in `inputs` ("scene" - the world drawn so far,
 //! "blurred" - the scene blurred, last frame's - or one of the game's own
-//! targets, by its name: see Renderer::add_target),
+//! targets, by its name: see Frame::add_target),
 //! each declared for it like a texture, after its textures; its params are
 //! the material `key`'s the step names (see `set_instance`). One that can't
 //! be used falls back to engine/blit (the scene, plain) - said once.
@@ -75,7 +75,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::rendering::instance_management::InstanceRaw;
 use crate::rendering::models::model::{self, Vertex};
-use crate::rendering::models::textures::Texture;
+use crate::core::texture::Texture;
 use crate::rendering::render_pipeline::shadow_renderer::{create_shadow_pipeline, shadow_bias};
 
 pub const STANDARD: &str = "engine/standard";
@@ -93,7 +93,7 @@ pub const SDF_TEXT: &str = "engine/sdf_text";
 /// What thick line sets are drawn with unless they say otherwise.
 pub const THICK_LINES: &str = "engine/thick_lines";
 /// The engine's own images a Fullscreen shader can read (its `.ron`'s
-/// `inputs`) - besides the game's targets (see Renderer::add_target).
+/// `inputs`) - besides the game's targets (see Frame::add_target).
 pub const BUILTIN_SCREEN_INPUTS: [&str; 2] = ["scene", "blurred"];
 const FULLSCREEN_TEMPLATE: &str = include_str!("../shaders/materials/fullscreen_template.wgsl");
 const BLIT_HOOKS: &str = "fn fragment(f: ScreenIn) -> vec4<f32> {\n    return textureSample(scene, scene_sampler, f.uv);\n}\n";
@@ -531,7 +531,7 @@ pub struct ShaderLibrary {
     /// `reads: [Depth]` gets. Set at startup and again on every resize.
     depth_copy: Option<(wgpu::TextureView, wgpu::Sampler)>,
     /// The images Fullscreen shaders read, by name (see BUILTIN_SCREEN_INPUTS
-    /// and Renderer::add_target) - set
+    /// and Frame::add_target) - set
     /// at startup and again on every resize.
     screen_inputs: HashMap<String, (wgpu::TextureView, wgpu::Sampler)>,
     folders: Vec<PathBuf>,

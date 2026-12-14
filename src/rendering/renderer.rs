@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 
 use wgpu::{Device, Queue, SurfaceConfiguration};
 use glyphon::{Cache, Resolution, Viewport};
@@ -8,15 +7,12 @@ use crate::gizmos::lines::{LineRenderer, Lines};
 use crate::rendering::camera::handler::CameraResources;
 use crate::rendering::enviroment::environment::{Environment, PreparedEnvironment};
 use crate::rendering::enviroment::light::Light;
-use crate::core::frame::FramePlan;
 use crate::core::gpu::Gpu;
 use crate::rendering::models::model::Mesh;
-use crate::rendering::models::textures::Texture;
-use crate::rendering::render_pipeline::blur_renderer::{offscreen_texture, BlurRender};
-use crate::rendering::render_pipeline::depth_renderer::DepthRender;
+use crate::core::texture::Texture;
 use crate::rendering::render_pipeline::shadow_renderer::{shadow_bias, ShadowRender, Shadows};
 use crate::visuals::render_sets::RenderSets;
-use crate::core::shader_library::{Placement, ShaderLibrary, BUILTIN_SCREEN_INPUTS};
+use crate::core::shader_library::ShaderLibrary;
 
 pub struct Glyphon {
   pub(crate) cache: Cache,
@@ -37,15 +33,12 @@ const WHITE_BY_DEFAULT: &str = "(params: { \"color\": (1.0, 1.0, 1.0, 1.0) })";
 
 pub struct Renderer {
   /// `app.gpu`'s device and queue (wgpu's are shared handles), for the
-  /// methods here a game calls - `set_shadows`, `add_target`.
+  /// methods here a game calls - `set_shadows`.
   device: Device,
   queue: Queue,
   /// The surface's settings as of the last resize - what the textures here
   /// are sized and formatted for.
   screen: SurfaceConfiguration,
-  pub depth_texture: Texture,
-  pub depth_render: DepthRender,
-  pub blur: BlurRender,
   pub glyphon: Glyphon,
 
   /// The active camera's GPU buffer and bind group - filled from whichever
@@ -60,20 +53,6 @@ pub struct Renderer {
   pub(crate) shadows: ShadowRender,
   /// See `set_shadows`.
   shadow_settings: Shadows,
-  /// The shaders models are drawn with, by name (see
-  /// core::shader_library) - and where each material in use is drawn
-  /// this frame (worked out at the start of the frame plan).
-  pub shaders: ShaderLibrary,
-  pub material_placements: HashMap<String, Placement>,
-  /// What each 2D material in use (the UI's, the line and text sets') is
-  /// drawn with this frame - itself, or its flashing magenta stand-in (see
-  /// ShaderLibrary::prepare_overlay).
-  pub overlay_materials: HashMap<String, String>,
-  /// The fingerprint of what the last full material setup read, and the
-  /// Fullscreen steps it got ready - see App::place_materials.
-  pub(crate) placed: Option<(u64, std::collections::HashSet<String>)>,
-  /// How many full material setups there have been - which one this is.
-  pub(crate) material_setup: u64,
   /// What the scene passes draw - see render_pipeline::draw_list.
   pub(crate) draw_list: Option<crate::rendering::render_pipeline::draw_list::DrawList>,
   /// Frustum culling for the scene passes - see render_pipeline::culling.
@@ -84,17 +63,10 @@ pub struct Renderer {
   /// Staging memory for those uploads, used again every frame - a
   /// `queue.write_buffer` per model makes a new staging buffer each time.
   pub(crate) instance_belt: wgpu::util::StagingBelt,
-  /// Some passes' GPU times, for the engine log - see tooling::gpu_timer.
-  pub(crate) gpu_timer: crate::core::tooling::gpu_timer::GpuTimer,
   /// 2D nodes' shapes, refilled each frame (see App::prepare_node_visuals).
   pub shapes_2d: crate::visuals::shapes_2d::Shapes2D,
   /// Nodes' text and lines, refilled each frame (see visuals::node_visuals).
   pub(crate) node_visuals: crate::visuals::node_visuals::NodeVisuals,
-  /// What a frame draws, in order (see core::frame) - the active
-  /// scene's, set in its start; back to `default_frame_plan` on a scene
-  /// change.
-  pub frame_plan: FramePlan,
-  pub default_frame_plan: FramePlan,
   /// The line and text sets the frame plan's steps draw - the active
   /// scene's, registered in its start, dropped on a scene change (see
   /// visuals::render_sets).
@@ -118,10 +90,8 @@ pub struct Renderer {
   /// changed, the one before it - and the `Environment` it was built from.
   pub(crate) prepared_environment: PreparedEnvironment,
   pub(crate) prepared_from: Environment,
-  /// The game's own images to draw into - see `add_target`.
-  pub(crate) targets: HashMap<String, Texture>,
-  /// What the engine log says about the frames - see tooling::engine_log.
-  pub(crate) frame_log: crate::core::tooling::engine_log::FrameLog,
+  /// The shadow bias this GPU can do - see shadow_renderer::shadow_bias.
+  pub(crate) shadow_bias: wgpu::DepthBiasState,
 }
 
 impl Renderer {
@@ -150,10 +120,6 @@ impl Renderer {
     );
     // G L Y P H O N
 
-    let depth_texture = Texture::create_depth_texture(&device, &config, "depth_texture");
-    let depth_render = DepthRender::new(&device, &config);
-    let blur = BlurRender::new(&device, &config);
-
     let camera_resources = CameraResources::new(&device, &config);
     let shadow_settings = Shadows::default();
     // The shadow pass is bound like the models are (see below).
@@ -171,28 +137,6 @@ impl Renderer {
     let shadows = ShadowRender::new(&device, &shadow_settings, &model_layout, &camera_resources.bind_group_layout, config.format, shadow_bias);
     let light = Light::new(&device, &config, &camera_resources, &shadows.map);
 
-    // Every model is drawn with a shader from here, by its material's name
-    // (see core::shader_library) - built when first used, with these
-    // bind groups: the mesh's texture, the camera, the mesh's transform, the
-    // light.
-    let mut shaders = ShaderLibrary::new(
-        device.clone(),
-        queue.clone(),
-        config.format,
-        [
-            Texture::create_bind_group_layout(&device),
-            camera_resources.bind_group_layout.clone(),
-            Mesh::create_bind_group_layout(&device),
-            light.rendering_data.bind_group_layout.clone(),
-        ],
-    );
-    shaders.shadow_bias = shadow_bias;
-    // What shaders that `reads: [Depth]` get - see ShaderLibrary::set_depth_copy.
-    shaders.set_depth_copy(depth_render.foam_depth_copy.view.clone(), depth_render.foam_depth_copy.sampler.clone());
-    shaders.set_screen_inputs(Self::screen_inputs(&blur, &HashMap::new()));
-    shaders.add(crate::core::shader_library::TILED, include_str!("../shaders/materials/tiled.wgsl"), Some(WHITE_BY_DEFAULT));
-    shaders.add(crate::core::shader_library::COLORED, include_str!("../shaders/materials/colored.wgsl"), Some(WHITE_BY_DEFAULT));
-
     let line_renderer = LineRenderer::new(&device, config.format, &light.rendering_data.bind_group_layout, &camera_resources.bind_group_layout);
     let wireframe = WireframeRenderer::new(&device, config.format, &camera_resources.bind_group_layout);
     let gizmo_renderer = crate::gizmos::renderer::GizmoRenderer::new(&device, config.format, &camera_resources.bind_group_layout);
@@ -203,15 +147,11 @@ impl Renderer {
     let prepared_environment = crate::rendering::enviroment::environment::prepare_environment(&device, &queue, &camera_resources.bind_group_layout, &config, environment.clone());
 
     let culling = crate::rendering::render_pipeline::culling::Culling::new(&device);
-    let gpu_timer = crate::core::tooling::gpu_timer::GpuTimer::new(&device, &queue);
 
     Renderer {
       device: device.clone(),
       queue: queue.clone(),
       screen: config.clone(),
-      depth_texture,
-      depth_render,
-      blur,
       glyphon: Glyphon {
         cache,
         viewport,
@@ -220,20 +160,11 @@ impl Renderer {
       light,
       shadows,
       shadow_settings,
-      shaders,
-      material_placements: HashMap::new(),
-      overlay_materials: HashMap::new(),
-      placed: None,
-      material_setup: 0,
       draw_list: None,
       culling,
       instance_uploads: Vec::new(),
       instance_belt: wgpu::util::StagingBelt::new(64 * 1024),
-      gpu_timer,
-      frame_log: Default::default(),
       shapes_2d,
-      frame_plan: FramePlan::engine_default(),
-      default_frame_plan: FramePlan::engine_default(),
       node_visuals: Default::default(),
       render_sets: Default::default(),
       lines: Lines::default(),
@@ -246,8 +177,30 @@ impl Renderer {
       prepared_from: environment.clone(),
       environment,
       prepared_environment,
-      targets: HashMap::new(),
+      shadow_bias,
     }
+  }
+
+  /// The shader library every model is drawn from (see core::shader_library):
+  /// built when first used, with these bind groups - the mesh's texture, the
+  /// camera, the mesh's transform, the light - and the world's own materials.
+  pub(crate) fn shader_library(&self, gpu: &Gpu) -> ShaderLibrary {
+    let device = &gpu.device;
+    let mut shaders = ShaderLibrary::new(
+        device.clone(),
+        gpu.queue.clone(),
+        gpu.config.format,
+        [
+            Texture::create_bind_group_layout(device),
+            self.camera_resources.bind_group_layout.clone(),
+            Mesh::create_bind_group_layout(device),
+            self.light.rendering_data.bind_group_layout.clone(),
+        ],
+    );
+    shaders.shadow_bias = self.shadow_bias;
+    shaders.add(crate::core::shader_library::TILED, include_str!("../shaders/materials/tiled.wgsl"), Some(WHITE_BY_DEFAULT));
+    shaders.add(crate::core::shader_library::COLORED, include_str!("../shaders/materials/colored.wgsl"), Some(WHITE_BY_DEFAULT));
+    shaders
   }
 
   /// Frustum culling on: the scene passes skip what the camera can't see
@@ -261,18 +214,10 @@ impl Renderer {
     self.culling.enabled
   }
 
-  // Everything here is sized off the surface, so it all gets touched together -
-  // called from App::resize, after `gpu` was resized.
+  // Everything here is sized off the surface - called from App::resize,
+  // after `gpu` was resized.
   pub(crate) fn resize(&mut self, gpu: &Gpu) {
     self.screen = gpu.config.clone();
-    let (width, height) = (self.screen.width, self.screen.height);
-    self.depth_render.resize(&self.device, &self.screen);
-    self.depth_texture = Texture::create_depth_texture(&self.device, &self.screen, "depth_texture");
-    self.blur.resize(&self.device, &self.screen);
-    for (name, target) in self.targets.iter_mut() {
-      *target = offscreen_texture(&self.device, width.max(1), height.max(1), self.screen.format, name);
-    }
-
     self.glyphon.viewport.update(
       &self.queue,
       Resolution {
@@ -280,50 +225,7 @@ impl Renderer {
           height: self.screen.height,
       },
     );
-
-    self.camera_resources.resize(width, height);
-    // The depth copy and blur targets were just rebuilt at the new size - the
-    // shaders that read them need the new ones (a bind group is tied to the
-    // specific texture view it was created against). Particles read the
-    // depth copy too - App::resize hands it to them.
-    self.shaders.set_depth_copy(self.depth_render.foam_depth_copy.view.clone(), self.depth_render.foam_depth_copy.sampler.clone());
-    self.shaders.set_screen_inputs(Self::screen_inputs(&self.blur, &self.targets));
-  }
-
-  /// The images Fullscreen shaders read, by name - the world drawn this
-  /// frame ("scene"), the world blurred ("blurred"), and every one of the
-  /// game's own targets (see `add_target`).
-  fn screen_inputs<'a>(blur: &BlurRender, targets: &'a HashMap<String, Texture>) -> Vec<(&'a str, wgpu::TextureView, wgpu::Sampler)> {
-    let mut inputs = vec![
-        ("scene", blur.scene_color.view.clone(), blur.scene_color.sampler.clone()),
-        ("blurred", blur.blurred_view.clone(), blur.sampler.clone()),
-    ];
-    inputs.extend(targets.iter().map(|(name, target)| (name.as_str(), target.view.clone(), target.sampler.clone())));
-    inputs
-  }
-
-  /// An image of the game's own, `name`d, the size of the screen - drawn
-  /// into by the frame plan's steps between `.target(name, clear)` and
-  /// `.end_target()`, and read by a Fullscreen shader that has `name` in its
-  /// `inputs` (a HUD drawn apart, then blended over the world). Kept for the
-  /// app's life, through every scene. "scene" and "blurred" are the
-  /// engine's own images, and can't be taken.
-  pub fn add_target(&mut self, name: &str) {
-    if BUILTIN_SCREEN_INPUTS.contains(&name) {
-      eprintln!("add_target: \"{name}\" is one of the engine's own images ({}) - pick another name", BUILTIN_SCREEN_INPUTS.join(", "));
-      return;
-    }
-    if self.targets.contains_key(name) {
-      return;
-    }
-    let target = offscreen_texture(&self.device, self.screen.width.max(1), self.screen.height.max(1), self.screen.format, name);
-    self.targets.insert(name.to_owned(), target);
-    self.shaders.set_screen_inputs(Self::screen_inputs(&self.blur, &self.targets));
-  }
-
-  /// Whether the game added a target `name` (see `add_target`).
-  pub fn has_target(&self, name: &str) -> bool {
-    self.targets.contains_key(name)
+    self.camera_resources.resize(self.screen.width, self.screen.height);
   }
 
   /// What's drawn behind everything.
@@ -371,12 +273,6 @@ impl Renderer {
   }
 
   /// How shadows look, and whether there are any - see `set_shadows`.
-  /// The last second's frames, measured - only while measuring is on (see
-  /// tooling::profile::set_enabled), and from a second after it's turned on.
-  pub fn frame_stats(&self) -> Option<&crate::core::tooling::engine_log::FrameStats> {
-    self.frame_log.latest.as_ref()
-  }
-
   pub fn shadows(&self) -> Shadows {
     self.shadow_settings
   }

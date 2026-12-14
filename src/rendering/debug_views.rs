@@ -13,7 +13,7 @@ use wgpu::util::DeviceExt;
 
 use crate::rendering::instance_management::{InstanceRaw, ModelDataInstance};
 use crate::rendering::models::model::Mesh;
-use crate::rendering::models::textures::Texture;
+use crate::core::texture::Texture;
 
 /// Which debug views are on - see the module doc.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

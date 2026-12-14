@@ -30,7 +30,7 @@ use wgpu::util::DeviceExt;
 
 use super::effect::{Blend, EmissionShape, Facing, ParticleEffect, ParticleShape, TrailEffect, TrailFacing, WaterResponse};
 use super::emitter::{Emitter, EmitterKind};
-use crate::rendering::models::textures::Texture;
+use crate::core::texture::Texture;
 
 /// Particle slots across every emitter (64 bytes each - 16 MB). Room for
 /// dozens of missiles' smoke trails at once (4096 puffs each, kept while they

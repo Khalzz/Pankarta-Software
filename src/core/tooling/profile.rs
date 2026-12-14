@@ -7,7 +7,7 @@
 //! The section lasts until the value's dropped. Sections may sit inside one
 //! another, so they don't add up to the frame. Nothing is measured unless the
 //! log is at `debug`, or the game turned measuring on (`set_enabled`) to show
-//! the times itself (`Renderer::frame_stats`).
+//! the times itself (`Frame::stats`).
 
 use std::borrow::Cow;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -20,7 +20,7 @@ static SECTIONS: Mutex<Vec<(Cow<'static, str>, Duration)>> = Mutex::new(Vec::new
 static ENABLED: AtomicBool = AtomicBool::new(false);
 
 /// Measures the frame's sections and the GPU's steps whatever the log says,
-/// for the game to show them: `Renderer::frame_stats` then gives the last
+/// for the game to show them: `Frame::stats` then gives the last
 /// second's. Measuring costs a little, so it's off until asked for.
 pub fn set_enabled(on: bool) {
     ENABLED.store(on, Ordering::Relaxed);

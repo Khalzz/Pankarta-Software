@@ -15,19 +15,20 @@ time, logging and profiling. Without these nothing starts or draws a frame.
 | `app.rs` | `App`: creating everything, the loop, and the order each frame runs in. |
 | `window/` | The window, its mode, the display and the mouse cursor. |
 | `gpu.rs`, `graphics_backend.rs` | `Gpu` (`app.gpu`: the device, queue, surface and its settings, vsync, `backend()`), GPU helpers (`grow_buffer`, pipelines), and which graphics API is used. |
-| `frame.rs` | The frame plan: what a frame draws, in order. |
-| `shader_library.rs` | Every shader and material, compiled and kept by key. |
+| `frame/` | `app.frame`: the frame plan (`plan.rs`, what a frame draws, in order), the images its steps draw into and read (the depth buffer, `depth.rs`'s depth copy and view, `blur.rs`'s world image and blur, the game's own targets from `add_target`), the GPU timer and the frame log (`app.frame.stats()`). |
+| `shader_library.rs` | `app.shaders`: every shader and material, compiled and kept by key. `app.frame` hands it the images shaders read when they're rebuilt. |
+| `texture.rs` | `Texture`, the GPU image type every system uses. |
 | `timing.rs` | `app.time`. |
 | `tooling/` | The engine log, profiling, the GPU timer, the debug console and the egui overlay. |
 
 A game reaches them as `pankarta_software::core::...`, for example
 `core::app::App` (also in the prelude) and `core::window::WindowMode`.
 
-`Renderer` (`app.renderer`) is the 3D world, not core. It still holds a few
-things that are core's (the shader library, the frame plan, the GPU timer and
-frame log) and the UI's glyphon cache, until they move out. It keeps handles to
-the GPU's device and queue for its own methods (`set_shadows`, `add_target`);
-everything else uses `app.gpu`.
+`Renderer` (`app.renderer`) is not core. It is being split into its owners:
+`environment` (lights, shadows, sky, ambient), `world3d` (models, cameras, 3D
+text and lines), `canvas` (2D, including the UI) and `gizmos`. Until then it
+also holds the camera and light buffers every 3D shader reads. Those become
+slots in `core/frame/` that the systems fill, so no system reads another.
 
 ## common: plain shared types
 

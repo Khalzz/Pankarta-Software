@@ -11,7 +11,7 @@ use wgpu::util::DeviceExt;
 
 use crate::asset_manager::models::{MeshData, ModelGeometry, ModelSource};
 use crate::rendering::models::model::{self, Model, ModelVertex};
-use crate::rendering::models::textures::Texture;
+use crate::core::texture::Texture;
 use crate::scene_manager::node::properties::{ProfileRing, Transform3D};
 
 /// Builds a `Cube`'s raw geometry - 4 vertices per face (24 total) rather

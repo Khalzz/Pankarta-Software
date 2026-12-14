@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use wgpu::{BindGroup, BindGroupLayout, Device, Queue};
 
 use super::folder::{asset_path, normalize};
-use crate::rendering::models::textures::Texture;
+use crate::core::texture::Texture;
 
 /// An image on the GPU, ready to draw.
 pub struct Image {

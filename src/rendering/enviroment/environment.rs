@@ -2,7 +2,7 @@ use wgpu::{BindGroupLayout, Device, Queue, SurfaceConfiguration};
 
 use crate::asset_manager::load_asset_binary;
 use crate::rendering::enviroment::skybox_renderer::SkyboxRender;
-use crate::rendering::models::textures::Texture;
+use crate::core::texture::Texture;
 use crate::common::color::Color;
 
 /// The clear color of `Environment::default()`.

@@ -13,7 +13,7 @@
 //!   over the world and hidden by it;
 //! - `Nodes2D` - the scene's 2D nodes' visuals (see `Shape2D`, `Text`, `Line`);
 //! - `Target`/`EndTarget` - the steps between draw into one of the game's
-//!   own images (see Renderer::add_target) instead of the screen (cleared
+//!   own images (see Frame::add_target) instead of the screen (cleared
 //!   first if asked), for a later step to read - a HUD drawn apart, then
 //!   blended over the world by a Fullscreen shader;
 //! - `Lines`/`Text` - a named set of thick lines or SDF text;
@@ -24,7 +24,7 @@
 //! - `Custom` - anything else, as code given the encoder and the target.
 //!
 //! Each scene can set its own (`App::frame_plan`, in its start); on a scene
-//! change it goes back to `App::default_frame_plan`, which the game sets
+//! change it goes back to `app.frame.default_plan`, which the game sets
 //! once (otherwise `engine_default`). Line and text sets are the scene's own
 //! too (see engine::visuals::render_sets); passes, targets and full-screen
 //! shaders are still the engine's, by name.
@@ -131,7 +131,7 @@ impl FramePlan {
     }
 
     /// The steps after this draw into the image `name` (added with
-    /// Renderer::add_target) - cleared to transparent first if `clear` -
+    /// Frame::add_target) - cleared to transparent first if `clear` -
     /// until `end_target`.
     pub fn target(self, name: impl Into<String>, clear: bool) -> Self {
         self.step(FrameStep::Target { name: name.into(), clear })

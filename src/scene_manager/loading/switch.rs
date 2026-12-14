@@ -25,11 +25,11 @@ impl SceneManager {
         // The factory sets its frame plan and line/text sets up from scratch,
         // apart from the running scene's.
         let running_sets = std::mem::take(&mut app.renderer.render_sets);
-        let running_plan = std::mem::replace(&mut app.renderer.frame_plan, app.renderer.default_frame_plan.clone());
+        let running_plan = std::mem::replace(&mut app.frame.plan, app.frame.default_plan.clone());
         let scene = factory(app);
         let frame = SceneFrame {
             render_sets: std::mem::replace(&mut app.renderer.render_sets, running_sets),
-            plan: std::mem::replace(&mut app.renderer.frame_plan, running_plan),
+            plan: std::mem::replace(&mut app.frame.plan, running_plan),
         };
         let after = GlobalSettings::capture(app);
         before.restore(app);
@@ -131,7 +131,7 @@ impl SceneManager {
         // nothing in the new one.
         app.gizmos.clear();
         app.renderer.render_sets = load.frame.render_sets;
-        app.renderer.frame_plan = load.frame.plan;
+        app.frame.plan = load.frame.plan;
         app.scene_manager.active = name;
 
         let mut keep = load.uses.clone();

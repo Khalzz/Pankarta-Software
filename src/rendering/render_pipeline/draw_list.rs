@@ -12,7 +12,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use crate::core::app::App;
 use crate::core::frame::{FramePlan, FrameStep};
 use crate::rendering::instance_management::InstanceRaw;
-use crate::rendering::models::textures::Texture;
+use crate::core::texture::Texture;
 use crate::rendering::render_pipeline::culling::{ArgList, ModelCull, CULL_FROM};
 use crate::rendering::render_pipeline::render_pass::{material_runs, run_mesh_material};
 use crate::core::shader_library::{Blend, Cull, PipelineKey, Placement};
@@ -81,7 +81,7 @@ impl App {
     pub(crate) fn update_draw_list(&mut self, plan: &FramePlan) {
         let light = &self.renderer.light.rendering_data;
         let made_from = MadeFrom {
-            setup: self.renderer.material_setup,
+            setup: self.frame.material_setup,
             models: self.drawn_models_key(),
             camera: self.renderer.camera_resources.bind_group.clone(),
             light: light.bind_group.clone(),
@@ -112,7 +112,7 @@ impl App {
             cull.finish(&self.gpu.device, &self.gpu.queue, &self.renderer.culling, &model.instance_buffer, args.remove(model_ref).unwrap_or_default());
         }
         self.renderer.draw_list = Some(DrawList { made_from, passes, culls });
-        self.renderer.frame_log.draw_lists += 1;
+        self.frame.log.draw_lists += 1;
     }
 
     /// See `MadeFrom::models`.
@@ -196,17 +196,17 @@ impl App {
                             let run = span;
                             let instances = runs[span].1.start..runs[span_end - 1].1.end;
                             span = span_end;
-                            let Some(placement) = self.renderer.material_placements.get(key) else { continue };
+                            let Some(placement) = self.frame.material_placements.get(key) else { continue };
                             let Some((single, double, shell)) = self.mesh_pipelines(key, placement, pass, list) else { continue };
-                            let Some(single) = self.renderer.shaders.pipeline(key, placement, single) else { continue };
-                            let double = double.and_then(|pipeline| self.renderer.shaders.pipeline(key, placement, pipeline));
-                            let shell = shell.and_then(|pipeline| self.renderer.shaders.pipeline(key, placement, pipeline));
+                            let Some(single) = self.shaders.pipeline(key, placement, single) else { continue };
+                            let double = double.and_then(|pipeline| self.shaders.pipeline(key, placement, pipeline));
+                            let shell = shell.and_then(|pipeline| self.shaders.pipeline(key, placement, pipeline));
                             let error = *placement == Placement::Error;
                             // Its own bind group 0 (params, textures), or the
                             // mesh's (just its texture).
-                            let own_texture = self.renderer.shaders.instance_texture(key).and_then(|path| self.assets.textures.get(path));
-                            let group0 = if !error && self.renderer.shaders.has_group0(key) {
-                                let Some(group0) = self.renderer.shaders.group0(key, model_ref, mesh.material) else { continue };
+                            let own_texture = self.shaders.instance_texture(key).and_then(|path| self.assets.textures.get(path));
+                            let group0 = if !error && self.shaders.has_group0(key) {
+                                let Some(group0) = self.shaders.group0(key, model_ref, mesh.material) else { continue };
                                 group0
                             } else if let (false, Some(texture)) = (error, own_texture) {
                                 &texture.bind_group
@@ -262,7 +262,7 @@ impl App {
                                 _ => draw(single),
                             }
                             draws = true;
-                            reads_depth |= !error && self.renderer.shaders.reads_depth(key);
+                            reads_depth |= !error && self.shaders.reads_depth(key);
                         }
                     }
                 }
@@ -287,7 +287,7 @@ impl App {
             (Placement::ByMesh, "opaque", "opaque") => Some((pipeline(Cull::Back, true, Blend::Alpha), Some(pipeline(Cull::None, true, Blend::Alpha)), None)),
             (Placement::ByMesh, "transparent", "transparent") => Some((pipeline(Cull::Back, false, Blend::Alpha), None, Some(pipeline(Cull::Front, false, Blend::Alpha)))),
             (Placement::Pass(own), _, _) if own == pass => {
-                let settings = self.renderer.shaders.settings(key)?;
+                let settings = self.shaders.settings(key)?;
                 Some((pipeline(settings.cull, settings.depth_write, settings.blend()), Some(pipeline(Cull::None, settings.depth_write, settings.blend())), None))
             }
             (Placement::Error, "opaque", _) => Some((pipeline(Cull::Back, true, Blend::None), Some(pipeline(Cull::None, true, Blend::None)), None)),

@@ -8,8 +8,8 @@ use crate::core::app::Size;
 use glyphon::{Cache, SwashCache, TextAtlas, TextRenderer};
 use wgpu::{util::DeviceExt, BindGroup, BindGroupLayout, BindGroupLayoutDescriptor, Buffer, Device, Queue, SurfaceConfiguration};
 
-use crate::rendering::models::textures::Texture;
-use crate::rendering::render_pipeline::blur_renderer::BlurRender;
+use crate::core::texture::Texture;
+use crate::core::frame::blur::BlurRender;
 use crate::rendering::vertex::ImageVertex;
 use crate::ui::layer::UiLayer;
 use crate::ui::widgets::toast::Toasts;

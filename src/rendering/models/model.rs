@@ -7,7 +7,7 @@ use wgpu::{BindGroupLayoutDescriptor, Device};
 
 use crate::scene_manager::node::properties::Transform3D;
 
-use super::textures::Texture;
+use crate::core::texture::Texture;
 
 pub trait Vertex {
     fn desc() -> wgpu::VertexBufferLayout<'static>;

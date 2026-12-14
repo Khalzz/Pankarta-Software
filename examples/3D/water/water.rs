@@ -285,11 +285,11 @@ async fn main() {
 
     // The water's shader - from its file, so saving it while this runs
     // rebuilds it.
-    app.renderer.shaders.add_file("water", concat!(env!("CARGO_MANIFEST_DIR"), "/examples/3D/water/water.wgsl"));
+    app.shaders.add_file("water", concat!(env!("CARGO_MANIFEST_DIR"), "/examples/3D/water/water.wgsl"));
 
     // The engine's frame, with the water put in after the solid world: a
     // copy of its depth for the water to read, then the water over it.
-    app.renderer.default_frame_plan = FramePlan::engine_default()
+    app.frame.default_plan = FramePlan::engine_default()
         .insert_after_scene("opaque", |steps| steps.copy_depth().scene("water"));
 
     app.scene_manager.create_scene("main", |_scene, _app| WaterScene { crates: 0 });

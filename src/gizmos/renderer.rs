@@ -17,7 +17,7 @@ use nalgebra::{Matrix4, Vector2, Vector3, Vector4};
 use crate::core::app::App;
 use crate::gizmos::gizmos::{GizmoColor, GizmoParts, LineGizmo, Shape};
 use crate::gizmos::icons::{ATLAS_SIZE, FIELD_SIZE, REF_SIZE};
-use crate::rendering::models::textures::Texture;
+use crate::core::texture::Texture;
 use crate::rendering::render_pipeline::render_pass::{color_attachment, depth_attachment};
 use crate::rendering::renderer::Renderer;
 use crate::visuals::sdf_text::{srgb_to_linear, SdfText, TextFrame};
@@ -466,7 +466,8 @@ impl App {
     /// the module doc. Before the frame's drawn.
     pub(crate) fn prepare_gizmos(&mut self) {
         let crate::core::gpu::Gpu { device, queue, config, .. } = &self.gpu;
-        let Renderer { gizmo_renderer: renderer, shaders, camera_resources, .. } = &mut self.renderer;
+        let shaders = &mut self.shaders;
+        let Renderer { gizmo_renderer: renderer, camera_resources, .. } = &mut self.renderer;
         renderer.clear();
         let view = self.scene_manager.cameras().filter(|cameras| cameras.has_active_camera()).map(|cameras| {
             let active = cameras.active();
@@ -557,7 +558,9 @@ impl App {
     pub(crate) fn render_gizmos(&mut self, encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView, on_screen: bool) {
         let screen = [self.window.pixel_size.width as f32, self.window.pixel_size.height as f32];
         let crate::core::gpu::Gpu { device, queue, .. } = &self.gpu;
-        let Renderer { gizmo_renderer: renderer, shaders, overlay_materials, camera_resources, light, depth_render, .. } = &mut self.renderer;
+        let shaders = &mut self.shaders;
+        let crate::core::frame::Frame { overlay_materials, depth: depth_render, .. } = &mut self.frame;
+        let Renderer { gizmo_renderer: renderer, camera_resources, light, .. } = &mut self.renderer;
         if renderer.drawn || renderer.is_empty() {
             return;
         }

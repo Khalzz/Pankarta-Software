@@ -94,7 +94,7 @@ A game can show the same numbers itself, for a performance overlay or a settings
 pankarta_software::core::tooling::profile::set_enabled(true);
 
 // Any frame after that:
-if let Some(stats) = app.renderer.frame_stats() {
+if let Some(stats) = app.frame.stats() {
     // stats.fps, stats.frame_ms
     // stats.cpu_systems:  the "cpu ms/frame" line
     // stats.cpu_sections: the "cpu sections" line - every profile::scope, the game's too
@@ -103,7 +103,7 @@ if let Some(stats) = app.renderer.frame_stats() {
 }
 ```
 
-All times are ms per frame. `frame_stats` is `None` while measuring is off, and for the first second after it's turned on. Measuring costs a little CPU time (a clock read per section), so it's off until asked for. The walking example's settings menu (Tab) shows them.
+All times are ms per frame. `app.frame.stats()` is `None` while measuring is off, and for the first second after it's turned on. Measuring costs a little CPU time (a clock read per section), so it's off until asked for. The walking example's settings menu (Tab) shows them.
 
 ## 3. What makes the engine redo work
 

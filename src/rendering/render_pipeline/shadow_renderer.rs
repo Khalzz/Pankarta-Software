@@ -37,7 +37,7 @@ use nalgebra::{Matrix4, Orthographic3, Point3, Vector3, Vector4};
 
 use crate::rendering::instance_management::InstanceRaw;
 use crate::rendering::models::model::{ModelVertex, Vertex};
-use crate::rendering::models::textures::Texture;
+use crate::core::texture::Texture;
 
 /// How every shadow looks - for every scene, until it's set again (see
 /// Renderer::set_shadows). Whether a light casts any is its own (see

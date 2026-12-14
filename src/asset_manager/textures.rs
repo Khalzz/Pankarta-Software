@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use wgpu::{BindGroup, BindGroupLayout, Device, Queue};
 
 use super::folder::{asset_path, normalize};
-use crate::rendering::models::textures::Texture;
+use crate::core::texture::Texture;
 
 /// An image ready to draw on a model, in place of its own texture - see
 /// `Material::texture`. It repeats past its edges, so a mesh whose texture

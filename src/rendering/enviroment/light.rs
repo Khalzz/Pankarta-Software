@@ -1,7 +1,8 @@
 use wgpu::{util::DeviceExt, BindGroup, BindGroupLayout, Buffer, Device, RenderPipeline, SurfaceConfiguration};
 
 use crate::rendering::render_pipeline::shadow_renderer::MAX_CASCADES;
-use crate::rendering::{camera::handler::CameraResources, models::{model::{self, Vertex}, textures::Texture}};
+use crate::rendering::{camera::handler::CameraResources, models::model::{self, Vertex}};
+use crate::core::texture::Texture;
 use crate::core::gpu as rendering_utils;
 
 // Byte layout has to match WGSL's own struct-member-offset rule exactly

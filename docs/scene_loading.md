@@ -150,7 +150,7 @@ A factory may call `app.renderer.set_environment(..)`, `set_ambient_light`, `set
 
 A setting the factory didn't touch stays as the game has it at that moment.
 
-The **frame plan** and **line/text sets** (`app.renderer.frame_plan`, `add_line_set`, `add_text_set`) work the same way. The factory sets them up for its own scene, and the renderer takes them when the scene opens.
+The **frame plan** and **line/text sets** (`app.frame.plan`, `add_line_set`, `add_text_set`) work the same way. The factory sets them up for its own scene, and the renderer takes them when the scene opens.
 
 ### Assets
 

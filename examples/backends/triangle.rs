@@ -82,7 +82,7 @@ struct TriangleScene {
 impl TriangleScene {
     fn new(scene: &mut Scene, app: &mut App) -> Self {
         app.renderer.set_environment(Environment::Color(Color::Rgb(0, 0, 0)));
-        app.renderer.shaders.add("triangle_unlit", UNLIT_WGSL, Some(UNLIT_RON));
+        app.shaders.add("triangle_unlit", UNLIT_WGSL, Some(UNLIT_RON));
 
         let triangle = Node::new("triangle")
             .with_property(Transform3D::default())

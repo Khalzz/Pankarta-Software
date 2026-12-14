@@ -48,6 +48,11 @@ pub struct SceneContent {
     /// (`Scene::set_world_transform`) - their buffers are written again (see
     /// App::write_instance_buffers).
     pub(crate) moved_models: HashSet<String>,
+    /// Each node's materials, as one number - what `App::place_materials`
+    /// compares them by - kept for the nodes that didn't change, and all of
+    /// them added up (see docs/change_tracking.md).
+    pub(crate) material_prints: HashMap<String, u64>,
+    pub(crate) material_print_total: u64,
     // Every node spawned with a body - a RigidBodyBuilder or Colliders (see
     // engine::scene_manager::physics_bridge) while the scene is built - made
     // into bodies when its physics starts (see Scene::start_physics). One
@@ -66,6 +71,8 @@ impl SceneContent {
         self.renderizable_instances.clear();
         self.instances_of.clear();
         self.moved_models.clear();
+        self.material_prints.clear();
+        self.material_print_total = 0;
         self.physics_bodies.clear();
         self.kinematic.clear();
     }

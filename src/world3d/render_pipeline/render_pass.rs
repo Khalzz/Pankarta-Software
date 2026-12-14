@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash};
 
 use gltf::material::AlphaMode;
@@ -8,13 +8,14 @@ use crate::core::frame::run::{hash_of, hash_step};
 use crate::core::gpu::{color_attachment, depth_attachment};
 use crate::world3d::World3D;
 use crate::core::frame::{FramePlan, FrameStep};
-use crate::world3d::instance_management::{mesh_material, ModelDataInstance};
+use crate::world3d::instance_management::{mesh_material, InstanceData, ModelDataInstance};
 use crate::environment::shadows::Cascade;
 use crate::visuals::render_sets::RenderSets;
 use crate::gizmos::renderer::GIZMO_TEXT;
 use crate::visuals::node_visuals::{NODE_LINES, NODE_TEXT};
 use crate::core::shader_library::{Kind, Placement, BLIT, SDF_TEXT, STANDARD, THICK_LINES};
 use crate::scene_manager::manager::SceneManager;
+use crate::scene_manager::node::node::Node;
 use crate::scene_manager::node::properties::Material;
 use crate::scene_manager::render_bridge::{self, Draw};
 use crate::ui::ui::Ui;
@@ -57,18 +58,36 @@ fn hash_material(material: &Material, hasher: &mut DefaultHasher) {
     }
 }
 
-/// Everything the active scene's nodes draw with a material of their own.
-fn node_materials(scenes: &SceneManager) -> Vec<Draw<'_>> {
-    scenes.content().into_iter()
-        .flat_map(|content| content.nodes.iter())
+/// Everything the active scene's nodes `ids` draw with a material of their
+/// own.
+fn node_materials<'a>(scenes: &'a SceneManager, ids: &[String]) -> Vec<Draw<'a>> {
+    let Some(content) = scenes.content() else { return Vec::new() };
+    ids.iter()
+        .filter_map(|id| content.nodes.get(id))
         .flat_map(render_bridge::draws)
         .filter(|draw| draw.material.is_some())
         .collect()
 }
 
+/// What `node` draws with materials of its own, as one number for
+/// `App::materials_fingerprint`: each draw hashed on its own, added up.
+fn node_material_print(node: &Node, instances: &HashMap<String, InstanceData>) -> u64 {
+    render_bridge::draws(node).iter()
+        .filter_map(|draw| {
+            let material = draw.material.as_ref()?;
+            Some(hash_of(|hasher| {
+                draw.id.hash(hasher);
+                hash_material(material, hasher);
+                instances.get(&draw.id).map(|instance| &instance.model_ref).hash(hasher);
+            }))
+        })
+        .fold(0u64, u64::wrapping_add)
+}
+
 /// Writes the values (params) that changed since they were last written, of
 /// every material set up - for a frame where nothing else about them did.
-/// `draws`: what the nodes draw (see `node_materials`); `fullscreen`:
+/// `draws`: what the nodes that may have changed draw (see `node_materials`
+/// - another's values haven't changed); `fullscreen`:
 /// the Fullscreen steps' materials that are ready.
 fn update_material_values(shaders: &mut crate::core::shader_library::ShaderLibrary, frame: &mut crate::core::frame::Frame, visuals: &crate::visuals::Visuals, ui: &Ui, origin: &WorldOrigin, draws: &[Draw], fullscreen: &HashSet<String>) {
     let mut written = 0;
@@ -234,23 +253,46 @@ impl App {
     /// (see `materials_fingerprint`) - otherwise what it set up then is still
     /// right, and kept, with just the values that changed written.
     fn place_materials(&mut self, plan: &FramePlan) -> HashSet<String> {
-        // Walked once for both - a node's draws take some working out.
-        let draws = node_materials(&self.scene_manager);
-        let fingerprint = self.materials_fingerprint(plan, &draws);
+        let changed = self.update_material_prints();
+        let fingerprint = self.materials_fingerprint(plan);
         if let Some((_, ready)) = self.frame.placed.as_ref().filter(|(last, _)| *last == fingerprint) {
             let ready = ready.clone();
+            let draws = node_materials(&self.scene_manager, &changed);
             update_material_values(&mut self.shaders, &mut self.frame, &self.visuals, &self.ui, &self.origin, &draws, &ready);
             return ready;
         }
-        drop(draws);
         self.frame.log.setups += 1;
         self.frame.material_setup += 1;
         let ready = self.set_up_materials(plan);
         // Building shaders just now counted as a change: what's built after
         // it, not before, is what the next frame compares against.
-        let fingerprint = self.materials_fingerprint(plan, &node_materials(&self.scene_manager));
+        let fingerprint = self.materials_fingerprint(plan);
         self.frame.placed = Some((fingerprint, ready.clone()));
         ready
+    }
+
+    /// The active scene's nodes whose materials may have changed - touched
+    /// since the last frame (see SceneNodes::take_touched), or changed since
+    /// the instance sync - with their prints (SceneContent::material_prints)
+    /// worked out again. A node that's gone has its print taken off. See
+    /// docs/change_tracking.md.
+    fn update_material_prints(&mut self) -> Vec<String> {
+        let Some(content) = self.scene_manager.content_mut() else { return Vec::new() };
+        let mut touched = content.nodes.take_touched();
+        touched.extend(content.nodes.iter().filter(|node| node.draw_changed()).map(|node| node.id.clone()));
+        let mut changed = Vec::with_capacity(touched.len());
+        for id in touched {
+            let print = content.nodes.get(&id).map(|node| node_material_print(node, &content.renderizable_instances));
+            let old = match print {
+                Some(print) => content.material_prints.insert(id.clone(), print),
+                None => content.material_prints.remove(&id),
+            };
+            content.material_print_total = content.material_print_total.wrapping_sub(old.unwrap_or(0)).wrapping_add(print.unwrap_or(0));
+            if print.is_some() {
+                changed.push(id);
+            }
+        }
+        changed
     }
 
     /// Everything `place_materials` reads, as one number: the frame plan's
@@ -263,22 +305,16 @@ impl App {
     ///
     /// The same whatever order maps hand their entries out in: each entry is
     /// hashed on its own, and the hashes added up.
-    fn materials_fingerprint(&self, plan: &FramePlan, draws: &[Draw]) -> u64 {
+    fn materials_fingerprint(&self, plan: &FramePlan) -> u64 {
         let mut total = hash_of(|hasher| {
             for step in &plan.steps {
                 hash_step(step, hasher);
             }
             self.shaders.changes().hash(hasher);
         });
+        // Every node's material, kept up to date by update_material_prints.
         if let Some(content) = self.scene_manager.content() {
-            for draw in draws {
-                let Some(material) = &draw.material else { continue };
-                total = total.wrapping_add(hash_of(|hasher| {
-                    draw.id.hash(hasher);
-                    hash_material(material, hasher);
-                    content.renderizable_instances.get(&draw.id).map(|instance| &instance.model_ref).hash(hasher);
-                }));
-            }
+            total = total.wrapping_add(content.material_print_total);
         }
         for (model_ref, model) in &self.assets.models.drawn {
             // Its stamp stands for its meshes: they're never others in the

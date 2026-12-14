@@ -118,6 +118,11 @@ impl Node {
         std::mem::take(&mut self.draw_changed)
     }
 
+    /// Whether what it draws may have changed since it was last synced.
+    pub(crate) fn draw_changed(&self) -> bool {
+        self.draw_changed
+    }
+
     /// Marks what it draws changed, so its instances are synced again.
     pub(crate) fn mark_draw_changed(&mut self) {
         self.draw_changed = true;

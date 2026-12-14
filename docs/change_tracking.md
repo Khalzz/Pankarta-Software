@@ -12,7 +12,8 @@ perf_bench (4000 still models, release build), before and after:
 |---|---|---|
 | sync instances | 1.50 ms | 0.04 ms |
 | instance buffers | 0.49 ms | 0.002 ms |
-| whole frame | 2.95 ms (339 fps) | 0.87 ms (1148 fps) |
+| place materials | 0.36 ms | 0.007 ms |
+| whole frame | 2.95 ms (339 fps) | 0.45 ms (~2100 fps) |
 
 A moving instance still costs what it did before. Only the still ones became
 free.
@@ -76,3 +77,28 @@ frame (`ShadowRun::local_center`), and its share of the still casters
 
 This depends on the instances being in the scene's local space, not
 camera-relative: see [camera_relative.md](camera_relative.md).
+
+## Materials: `SceneContent::material_prints`
+
+Before each frame's plan runs, `App::place_materials` checks whether anything
+about the materials in use changed (a fingerprint of all of them). If nothing
+did, it only writes the values (params) that changed. If something did, it sets
+every material up again. That fingerprint used to walk every node's draws on
+every frame.
+
+Now each node's part of the fingerprint is kept (`material_prints`), along with
+their sum. The parts are worked out again only for the nodes that may have
+changed:
+
+- the ones `SceneNodes::take_touched` gives (synced because they changed, given
+  an instance, or taken out of the scene)
+- the ones still marked by `Node::take_draw_changed`, which changed after this
+  frame's instance sync
+
+A node that's gone has its part taken off the sum. Only those nodes have their
+values written too: a material's values live in its node's `Model` or `Mesh`,
+so they can't change without the node being marked.
+
+perf_bench: place materials went from 0.36 ms to 0.007 ms, and the whole frame
+from 0.87 ms to about 0.45 ms. Spawning 2000 models in one frame went from
+13 ms to 16.6 ms, since each new node's part is worked out as it comes in.

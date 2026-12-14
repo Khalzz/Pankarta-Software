@@ -264,6 +264,10 @@ pub(crate) fn sync_instances(scene: &mut Scene, app: &mut App) {
         node.take_draw_changed();
         changed.push(node.id.clone());
     }
+    // What they draw with too (see App::place_materials).
+    for id in &changed {
+        scene.content.nodes.touch(id);
+    }
     let mut added = Vec::new();
     let mut gone = Vec::new();
     {
@@ -389,6 +393,7 @@ fn register_instance(scene: &mut Scene, app: &mut App, pending: Pending) -> Resu
             model.instances_changed = true;
         }
     }
+    scene.content.nodes.touch(&node_id);
     scene.content.instances_of.entry(node_id).or_default().push(instance.clone());
 
     let Some(model) = app.assets.models.drawn.get_mut(&model_ref) else { return Ok(()) };

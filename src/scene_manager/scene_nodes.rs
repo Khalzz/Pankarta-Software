@@ -35,6 +35,10 @@ pub struct SceneNodes {
     /// Each node's children by its id, so finding them isn't a look at every
     /// node - see `ChildIndex`.
     children: Mutex<Option<ChildIndex>>,
+    /// The nodes whose materials may have changed since they were last
+    /// looked at: synced because they changed, given an instance, or taken
+    /// out (see `take_touched`, docs/change_tracking.md).
+    touched: HashSet<String>,
 }
 
 /// Who's whose child: made when first asked for, kept in step as nodes come
@@ -141,7 +145,19 @@ impl SceneNodes {
     pub fn remove(&mut self, id: &str) -> Option<Node> {
         let node = self.nodes.remove(id)?;
         self.index_removed(&node);
+        self.touched.insert(id.to_owned());
         Some(node)
+    }
+
+    /// Marks node `id`'s materials as possibly changed - see `take_touched`.
+    pub(crate) fn touch(&mut self, id: &str) {
+        self.touched.insert(id.to_owned());
+    }
+
+    /// The nodes whose materials may have changed since this was last asked
+    /// (some may be gone) - and from now on, none.
+    pub(crate) fn take_touched(&mut self) -> HashSet<String> {
+        std::mem::take(&mut self.touched)
     }
 
     /// Puts back a node taken out with `remove` to be worked on (see
@@ -162,6 +178,7 @@ impl SceneNodes {
     /// automatically undone here - only the node/behavior itself goes away.
     pub fn clear(&mut self) {
         self.nodes.clear();
+        self.touched.clear();
         *self.children.get_mut().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
     }
 

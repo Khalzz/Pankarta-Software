@@ -641,7 +641,7 @@ impl App {
     fn write_instance_buffers(&mut self, camera_position: Vector3<f32>) {
         // One instance: its material, what it is to the shadows (0 a still
         // caster, 1 a moving one, 2 none), how it's drawn, where it is
-        // (camera-relative) and its biggest scale.
+        // (the scene's local space) and its biggest scale.
         struct Placed<'a> {
             material: &'a str,
             meshes: &'a MeshMaterials,
@@ -736,7 +736,7 @@ impl App {
                     hash_floats(&pose, &mut hasher);
                     still_casters = still_casters.wrapping_add(hasher.finish());
                 }
-                let mut raw = InstanceRaw::from_transform(transform, camera_position);
+                let mut raw = InstanceRaw::from_transform(transform);
                 raw.receives_shadows = if renderizable.receives_shadows { 1.0 } else { 0.0 };
                 raw.pose = own_pose.map_or(0.0, |slot| slot.pose as f32);
                 model_instances.entry(renderizable.model_ref.as_str()).or_default().push(Placed {
@@ -744,7 +744,7 @@ impl App {
                     meshes: &renderizable.mesh_materials,
                     shadows,
                     raw,
-                    position: transform.position - camera_position,
+                    position: transform.position,
                     size: transform.scale.abs().max(),
                 });
             }
@@ -808,7 +808,8 @@ impl App {
                             meshes: first.meshes.clone(),
                             instances: piece_start as u32..piece_end as u32,
                             still: first.shadows == 0,
-                            center: (low + high) / 2.0,
+                            // Camera-relative, like the cascades.
+                            center: (low + high) / 2.0 - camera_position,
                             radius: (high - low).norm() / 2.0 + radius * size,
                         });
                     }

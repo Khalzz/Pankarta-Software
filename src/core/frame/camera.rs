@@ -1,12 +1,15 @@
 //! The camera slot (`app.frame.camera`): the view everything 3D is drawn
 //! from this frame. world3d fills it from the active scene camera; every
-//! system that draws in the world binds it. See docs/engine_structure.md.
+//! system that draws in the world binds it. See docs/engine_structure.md, and
+//! docs/camera_relative.md for the spaces it uses.
 
 use nalgebra::{Matrix4, Vector3};
 use wgpu::{util::DeviceExt, BindGroup, BindGroupLayout, Buffer, Device, Queue};
 
-/// What shaders read as `camera` - camera-relative: the camera sits at the
-/// origin, so a world position is made relative to it before `view_proj`.
+/// What shaders read as `camera`. `view_proj` is camera-relative: the camera
+/// sits at the origin, so a position in the scene's local space has
+/// `position` taken off it before `view_proj` (model instances are placed in
+/// local space - see docs/camera_relative.md).
 #[repr(C)]
 #[derive(Debug, Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct CameraUniform {
@@ -22,12 +25,15 @@ pub struct CameraUniform {
     _padding: f32,
     // Which way the camera looks (unit length, w unused).
     forward: [f32; 4],
+    // Where the camera is in the scene's local space (w unused).
+    position: [f32; 4],
 }
 
 impl CameraUniform {
     /// A view: its projection times view matrix (camera at the origin), its
-    /// near and far planes, whether it's orthographic, and which way it looks.
-    pub fn new(view_proj: Matrix4<f32>, near: f32, far: f32, orthographic: bool, forward: Vector3<f32>) -> Self {
+    /// near and far planes, whether it's orthographic, which way it looks and
+    /// where it is (the scene's local space).
+    pub fn new(view_proj: Matrix4<f32>, near: f32, far: f32, orthographic: bool, forward: Vector3<f32>, position: Vector3<f32>) -> Self {
         Self {
             view_proj: view_proj.into(),
             view_position: [0.0, 0.0, 0.0, 1.0],
@@ -36,11 +42,16 @@ impl CameraUniform {
             orthographic: if orthographic { 1.0 } else { 0.0 },
             _padding: 0.0,
             forward: [forward.x, forward.y, forward.z, 0.0],
+            position: [position.x, position.y, position.z, 1.0],
         }
     }
 
     pub fn view_proj(&self) -> Matrix4<f32> {
         Matrix4::from(self.view_proj)
+    }
+
+    pub fn position(&self) -> Vector3<f32> {
+        Vector3::new(self.position[0], self.position[1], self.position[2])
     }
 }
 
@@ -54,7 +65,7 @@ pub struct CameraSlot {
 impl CameraSlot {
     pub(crate) fn new(device: &Device) -> Self {
         // Until the first frame: from then on the active camera's own.
-        let uniform = CameraUniform::new(Matrix4::identity(), 0.1, 4_000_000.0, false, Vector3::z());
+        let uniform = CameraUniform::new(Matrix4::identity(), 0.1, 4_000_000.0, false, Vector3::z(), Vector3::zeros());
         let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Camera Buffer"),
             contents: bytemuck::cast_slice(&[uniform]),
@@ -90,5 +101,11 @@ impl CameraSlot {
     /// The view last set: projection times view, camera at the origin.
     pub fn view_proj(&self) -> Matrix4<f32> {
         self.uniform.view_proj()
+    }
+
+    /// The view last set, from the scene's local space: `view_proj` with the
+    /// camera's position taken off first.
+    pub fn local_view_proj(&self) -> Matrix4<f32> {
+        self.uniform.view_proj() * nalgebra::Translation3::from(-self.uniform.position()).to_homogeneous()
     }
 }

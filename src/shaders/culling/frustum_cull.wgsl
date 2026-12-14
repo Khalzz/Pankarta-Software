@@ -9,7 +9,8 @@
 
 struct Frustum {
     // Each plane's normal points inward; a point is inside it when
-    // dot(normal, point) + w >= 0. Camera-relative, like the instances.
+    // dot(normal, point) + w >= 0. In the scene's local space, like the
+    // instances (see Culling::run).
     planes: array<vec4<f32>, 6>,
     // x: how many of `planes` are used
     count: vec4<u32>,

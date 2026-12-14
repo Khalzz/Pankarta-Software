@@ -122,7 +122,7 @@ impl App {
         // What the camera sees of every model, for the scene passes' draws
         // (see render_pipeline::culling).
         if let (Some(list), true) = (&self.world3d.draw_list, self.scene_manager.cameras().is_some_and(|c| c.has_active_camera())) {
-            let view_proj = self.frame.camera.view_proj();
+            let view_proj = self.frame.camera.local_view_proj();
             let drawn = &self.assets.models.drawn;
             let timestamps = self.frame.gpu_timer.compute_passes(crate::core::tooling::gpu_timer::Span::Cull);
             if !self.world3d.culling.run(&self.gpu.queue, encoder, view_proj, &list.culls, |model_ref| drawn.get(model_ref).map(|model| model.model.radius()), timestamps) {

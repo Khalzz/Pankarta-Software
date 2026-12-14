@@ -8,6 +8,13 @@
 struct CameraUniform {
     view_proj: mat4x4<f32>,
     view_pos: vec4<f32>,
+    near: f32,
+    far: f32,
+    orthographic: f32,
+    _padding: f32,
+    forward: vec4<f32>,
+    // The camera's position in the scene's local space.
+    position: vec4<f32>,
 };
 
 struct Transform {
@@ -64,7 +71,8 @@ fn vs_main(model: VertexInput, instance: InstanceInput) -> @builtin(position) ve
         instance.model_matrix_2,
         instance.model_matrix_3,
     );
-    return camera.view_proj * model_matrix * part_matrix(instance.pose) * vec4<f32>(model.position, 1.0);
+    let placed = model_matrix * part_matrix(instance.pose) * vec4<f32>(model.position, 1.0);
+    return camera.view_proj * vec4<f32>(placed.xyz - camera.position.xyz, 1.0);
 }
 
 @fragment

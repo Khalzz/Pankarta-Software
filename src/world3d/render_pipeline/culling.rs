@@ -216,8 +216,8 @@ impl Culling {
         Self { cull_pipeline: pipeline("cull"), count_pipeline: pipeline("count"), layout, frustum, enabled: true }
     }
 
-    /// Culls every model in `culls` against what `view_proj` (camera-relative,
-    /// like the instances) sees - before the scene passes, in `encoder`.
+    /// Culls every model in `culls` against what `view_proj` (from the scene's
+    /// local space, like the instances) sees - before the scene passes, in `encoder`.
     /// `radius` gives how far a model reaches (its meshes can move).
     /// `timestamps`: the GPU timer's, for the two passes (see
     /// tooling::gpu_timer). Whether it ran them - not with nothing to cull.

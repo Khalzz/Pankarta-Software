@@ -143,15 +143,13 @@ pub struct InstanceRaw {
 }
 
 impl InstanceRaw {
-    /// `transform`'s, drawn camera-relative: subtracting `camera_position`
-    /// here, once, on the CPU keeps the numbers the GPU multiplies small no
-    /// matter how far it is from the world origin, avoiding the precision
-    /// loss (z-fighting, vertex jitter) that absolute world coordinates in
-    /// the matrix cause.
-    pub fn from_transform(transform: &Transform3D, camera_position: Vector3<f32>) -> Self {
-        let relative = Transform3D { position: transform.position - camera_position, ..*transform };
+    /// `transform`'s, in the scene's local space: the shaders take the
+    /// camera's position off it (see docs/camera_relative.md), so an
+    /// instance that doesn't move keeps the same numbers while the camera
+    /// does.
+    pub fn from_transform(transform: &Transform3D) -> Self {
         InstanceRaw {
-            model: relative.matrix().into(),
+            model: transform.matrix().into(),
             normal: Matrix3::from(transform.rotation).into(),
             receives_shadows: 1.0,
             pose: 0.0,
@@ -220,11 +218,10 @@ impl InstanceRaw {
 }
 
 /// One instance buffer with room for `capacity` instances (at least one, and
-/// at least `instances`), starting with `instances` drawn from
-/// `camera_position` (see `InstanceRaw::from_transform`).
-pub fn create_instance_buffer(instances: &[&Transform3D], capacity: usize, device: &Device, camera_position: Vector3<f32>) -> Buffer {
+/// at least `instances`), starting with `instances`.
+pub fn create_instance_buffer(instances: &[&Transform3D], capacity: usize, device: &Device) -> Buffer {
     let raw_instances: Vec<InstanceRaw> = instances.iter()
-    .map(|transform| InstanceRaw::from_transform(transform, camera_position))
+    .map(|transform| InstanceRaw::from_transform(transform))
     .collect();
     let capacity = capacity.max(raw_instances.len()).max(1);
 

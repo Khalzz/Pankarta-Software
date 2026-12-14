@@ -555,6 +555,7 @@ In-depth docs, in [docs/](docs/):
 - [colliders.md](docs/colliders.md): bodies and colliders (Rapier's builders), mass, kinematic bodies, shapes from a model's meshes, `Meshes`, `.each()`, hiding collision meshes, sensors
 - [shapes_and_lines.md](docs/shapes_and_lines.md): `Line`, `Shape2D`, 2D `Text`
 - [gizmos.md](docs/gizmos.md): debug lines, icons and text drawn from any behavior (`app.gizmos`), channels, your own SVG icons
+- [camera_relative.md](docs/camera_relative.md): world, local and camera-relative positions, and what a shader that reads the instance matrix itself must do
 - [sign_glass.md](docs/sign_glass.md): a custom shader drawing a sign seen only through a glass
 - [animation_tracks.md](docs/animation_tracks.md): animation
 - [engine_log.md](docs/engine_log.md): the engine's log (`PANKARTA_LOG`), and what its shadow and material counts mean

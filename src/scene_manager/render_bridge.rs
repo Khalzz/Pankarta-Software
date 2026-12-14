@@ -348,14 +348,13 @@ fn register_instance(scene: &mut Scene, app: &mut App, pending: Pending) -> Resu
     let Pending { node, instance, data, variant, load } = pending;
     let model_ref = data.model_ref.clone();
     let transform = data.transform;
-    let camera_position = scene.cameras.active().camera.position().coords;
     if !app.assets.models.drawn.contains_key(&model_ref) {
         let mut model = models::load_scene_model(app, &load.map_err(|error| format!("node '{node}': {error}"))?, variant.as_deref())?;
         // A copy of its own: the meshes its Model hides off it.
         if variant.is_some() {
             hide_meshes(scene, &node, &mut model);
         }
-        let instance_buffer = create_instance_buffer(&[], 1, &app.gpu.device, camera_position);
+        let instance_buffer = create_instance_buffer(&[], 1, &app.gpu.device);
         app.assets.models.drawn.insert(model_ref.clone(), ModelDataInstance::new(model, instance_buffer));
     }
 
@@ -385,9 +384,9 @@ fn register_instance(scene: &mut Scene, app: &mut App, pending: Pending) -> Resu
             .map(|instance| &instance.transform)
             .collect();
         let capacity = (model.instance_count as usize).next_power_of_two();
-        model.instance_buffer = create_instance_buffer(&instances, capacity, &app.gpu.device, camera_position);
+        model.instance_buffer = create_instance_buffer(&instances, capacity, &app.gpu.device);
     } else {
-        let raw = InstanceRaw::from_transform(&transform, camera_position);
+        let raw = InstanceRaw::from_transform(&transform);
         let offset = (model.instance_count - 1) as u64 * std::mem::size_of::<InstanceRaw>() as u64;
         app.gpu.queue.write_buffer(&model.instance_buffer, offset, bytemuck::bytes_of(&raw));
     }

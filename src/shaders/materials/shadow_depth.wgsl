@@ -13,6 +13,11 @@ struct CameraUniform {
     view_pos: vec4<f32>,
     near: f32,
     far: f32,
+    orthographic: f32,
+    _padding: f32,
+    forward: vec4<f32>,
+    // The camera's position in the scene's local space.
+    position: vec4<f32>,
 };
 
 struct Transform {
@@ -59,8 +64,9 @@ fn vs_main(@location(0) position: vec3<f32>, @location(1) uv: vec2<f32>, instanc
         instance.model_matrix_2,
         instance.model_matrix_3,
     );
-    // Camera-relative, like everything drawn - so is the sun's matrix.
-    let world_position = model_matrix * part_matrix(instance.pose) * vec4<f32>(position, 1.0);
+    // Made camera-relative, like everything drawn - so is the sun's matrix.
+    let placed = model_matrix * part_matrix(instance.pose) * vec4<f32>(position, 1.0);
+    let world_position = vec4<f32>(placed.xyz - camera.position.xyz, 1.0);
     var out: VertexOutput;
     out.clip_position = camera.view_proj * world_position;
     out.uv = uv;

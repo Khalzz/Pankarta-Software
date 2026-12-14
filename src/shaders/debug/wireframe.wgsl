@@ -7,6 +7,13 @@
 struct CameraUniform {
     view_proj: mat4x4<f32>,
     view_pos: vec4<f32>,
+    near: f32,
+    far: f32,
+    orthographic: f32,
+    _padding: f32,
+    forward: vec4<f32>,
+    // The camera's position in the scene's local space.
+    position: vec4<f32>,
 };
 
 struct Transform {
@@ -58,7 +65,8 @@ fn vs_main(@builtin(vertex_index) number: u32, instance: InstanceInput) -> @buil
     let position = vec3<f32>(vertices[vertex], vertices[vertex + 1u], vertices[vertex + 2u]);
 
     let model_matrix = mat4x4<f32>(instance.model_matrix_0, instance.model_matrix_1, instance.model_matrix_2, instance.model_matrix_3);
-    var clip = camera.view_proj * model_matrix * part_matrix(instance.pose) * vec4<f32>(position, 1.0);
+    let placed = model_matrix * part_matrix(instance.pose) * vec4<f32>(position, 1.0);
+    var clip = camera.view_proj * vec4<f32>(placed.xyz - camera.position.xyz, 1.0);
     // A hair nearer than the surface it lies on (reversed-Z: nearer is
     // greater), so the surface doesn't hide it.
     clip.z = clip.z * 1.0005;

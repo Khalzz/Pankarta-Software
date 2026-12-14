@@ -75,7 +75,7 @@ impl CameraInstance {
         let view = self.camera.calc_matrix();
         // The view matrix's third row is the camera's back (it looks down -Z).
         let forward = -Vector3::new(view[(2, 0)], view[(2, 1)], view[(2, 2)]);
-        CameraUniform::new(self.projection.calc_matrix() * view, self.projection.znear, self.projection.zfar(), self.projection.is_orthographic(), forward)
+        CameraUniform::new(self.projection.calc_matrix() * view, self.projection.znear, self.projection.zfar(), self.projection.is_orthographic(), forward, self.camera.position().coords)
     }
 
     /// Where world point `pos_world` lands on a `screen_width` x

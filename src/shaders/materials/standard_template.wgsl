@@ -19,6 +19,9 @@ struct CameraUniform {
     _padding: f32,
     // Which way the camera looks (xyz, unit length).
     forward: vec4<f32>,
+    // Where the camera is in the scene's local space - what a model's
+    // position has taken off it to be camera-relative.
+    position: vec4<f32>,
 };
 
 struct Transform {
@@ -522,7 +525,10 @@ fn vs_main(model: VertexInput, instance: InstanceInput) -> VertexOutput {
         instance.normal_matrix_2,
     );
 
-    let world_position = model_matrix * part_matrix(instance.pose) * vec4<f32>(model.position, 1.0);
+    // Placed in the scene's local space, then made camera-relative - what
+    // everything after this works in.
+    let placed = model_matrix * part_matrix(instance.pose) * vec4<f32>(model.position, 1.0);
+    let world_position = vec4<f32>(placed.xyz - camera.position.xyz, 1.0);
     let v = vertex(VertexIn(world_position.xyz, normal_matrix * model.normal, model.tex_coords));
 
     var out: VertexOutput;
@@ -541,9 +547,12 @@ fn vs_main(model: VertexInput, instance: InstanceInput) -> VertexOutput {
 
     // Back into the object's own (scaled) space: the instance's matrix is
     // place x turn x size, and `normal_matrix` its turn alone - so undoing
-    // the place and the turn leaves the size in.
+    // the place and the turn leaves the size in. The place is in the
+    // scene's local space, `v.position` camera-relative: the camera comes
+    // off the place first.
     let unturn = transpose(normal_matrix);
-    out.local_position = unturn * (v.position - model_matrix[3].xyz);
+    let place = model_matrix[3].xyz - camera.position.xyz;
+    out.local_position = unturn * (v.position - place);
     out.local_normal = unturn * v.normal;
     // The corner sized like the object: its size is the length of each of
     // its matrix's first three columns.

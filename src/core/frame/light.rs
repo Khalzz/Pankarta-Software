@@ -44,11 +44,9 @@ pub struct LightUniform {
     // per-frame value into a second pipeline without also touching every
     // other pipeline's layout.
     pub time: f32,
-    // Camera's true world-space position, same piggyback trick as `time`.
-    // water.wgsl's vertex model matrix already bakes in camera-relative
-    // translation (see InstanceRaw::from_transform), so this is what lets the wave
-    // function recover true world position instead of sampling relative to
-    // wherever the camera happens to be.
+    // The camera's position in the scene's local space, same piggyback
+    // trick as `time`: what lets a shader working camera-relative (water's
+    // waves) recover where something really is.
     pub camera_position: [f32; 3],
     pub _padding2: u32,
     // The light from the whole sky - see `Sky::set_ambient_light`.

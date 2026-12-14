@@ -154,6 +154,9 @@ struct SunView {
     orthographic: f32,
     _padding: f32,
     forward: [f32; 4],
+    // The camera's position (the scene's local space): what the shadow pass
+    // takes off a model's position, as the camera pass does.
+    position: [f32; 4],
 }
 
 /// Every cascade's view from the sun, in one buffer, each at its own
@@ -461,7 +464,7 @@ impl ShadowRender {
             let raw: [[f32; 4]; 4] = view_proj.into();
             // The sun looks down its view's -z.
             let forward = -Vector3::new(view[(2, 0)], view[(2, 1)], view[(2, 2)]);
-            let sun_view = SunView { view_proj: raw, view_position: [0.0, 0.0, 0.0, 1.0], near: 0.0, far: 1.0, orthographic: 1.0, _padding: 0.0, forward: [forward.x, forward.y, forward.z, 0.0] };
+            let sun_view = SunView { view_proj: raw, view_position: [0.0, 0.0, 0.0, 1.0], near: 0.0, far: 1.0, orthographic: 1.0, _padding: 0.0, forward: [forward.x, forward.y, forward.z, 0.0], position: [camera_position.x, camera_position.y, camera_position.z, 1.0] };
             let offset = self.sun_views.stride as usize * index;
             views[offset..offset + std::mem::size_of::<SunView>()].copy_from_slice(bytemuck::bytes_of(&sun_view));
 

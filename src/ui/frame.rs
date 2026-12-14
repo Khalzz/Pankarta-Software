@@ -64,12 +64,9 @@ impl App {
         };
 
         let scene_nodes = self.scene_manager.active_scene.as_mut().map(|scene| scene.content.nodes.iter_mut());
-        let mut layers: Vec<(LayerKey, &mut UiLayer)> = scene_nodes.into_iter().flatten()
-            .filter_map(|node| {
-                let id = node.id.clone();
-                node.get_property_mut::<UiLayer>().map(|layer| (LayerKey::Scene(id), layer))
-            })
-            .chain(self.ui.layers.iter_mut().map(|(key, layer)| (LayerKey::Engine(key.clone()), layer)))
+        let mut layers: Vec<(LayerKey<&str>, &mut UiLayer)> = scene_nodes.into_iter().flatten()
+            .filter_map(|node| node.id_and_property_mut::<UiLayer>().map(|(id, layer)| (LayerKey::Scene(id), layer)))
+            .chain(self.ui.layers.iter_mut().map(|(key, layer)| (LayerKey::Engine(key.as_str()), layer)))
             .filter(|(_, layer)| layer.visible)
             .collect();
         layers.sort_by(|(a_key, a), (b_key, b)| (a.z_index, a_key).cmp(&(b.z_index, b_key)));
@@ -196,7 +193,7 @@ impl App {
         }
 
         // Everything clicked, in the order it's drawn (see prepare_ui_content).
-        let mut clicked: Vec<(LayerKey, String)> = Vec::new();
+        let mut clicked: Vec<(LayerKey<String>, String)> = Vec::new();
         let mut paths = Vec::new();
         for key in self.layer_order() {
             let layer = match &key {
@@ -273,11 +270,11 @@ impl App {
 
     /// Every visible layer, the scene's and the engine's, bottom to top: by
     /// z index, then by key - the order they're drawn and clicked in.
-    fn layer_order(&self) -> Vec<LayerKey> {
+    fn layer_order(&self) -> Vec<LayerKey<String>> {
         let scene_layers = self.scene_manager.active_scene.iter().flat_map(|scene| scene.content.nodes.iter())
             .filter_map(|node| node.get_property::<UiLayer>().map(|layer| (layer, LayerKey::Scene(node.id.clone()))));
         let engine_layers = self.ui.layers.iter().map(|(key, layer)| (layer, LayerKey::Engine(key.clone())));
-        let mut layers: Vec<(i32, LayerKey)> = scene_layers.chain(engine_layers)
+        let mut layers: Vec<(i32, LayerKey<String>)> = scene_layers.chain(engine_layers)
             .filter(|(layer, _)| layer.visible)
             .map(|(layer, key)| (layer.z_index, key))
             .collect();
@@ -303,9 +300,9 @@ impl App {
 /// A layer: on a scene's node (its id), or one of the engine's own (its key).
 /// Scene layers sort before engine ones at the same z index.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum LayerKey {
-    Scene(String),
-    Engine(String),
+enum LayerKey<S> {
+    Scene(S),
+    Engine(S),
 }
 
 /// The ids of the scene's visible `UiLayer` nodes, bottom to top: by z

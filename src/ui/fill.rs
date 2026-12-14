@@ -112,7 +112,7 @@ pub enum Fill {
     /// them, since an arbitrary lerp between two different gradients' (or a
     /// gradient's and a solid's) corners generally isn't itself expressible as a
     /// clean gradient. Renders through the same plain 4-corner fast path a
-    /// 2-stop gradient already does (see `UiNode::compute_quad`) -
+    /// 2-stop gradient already does (see `UiNode::push_quad`) -
     /// `Fill::axis_split` is always `None` for this, so a multi-stop gradient's
     /// exact per-stop subdivision only re-appears once the transition actually
     /// settles back onto a real `Gradient` target. Not meant to be built

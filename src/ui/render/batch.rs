@@ -20,10 +20,13 @@ use crate::window::CursorIcon;
 pub(crate) struct LayerBatch {
     pub(crate) vertices: Vec<VertexUi>,
     pub(crate) indices: Vec<u16>,
-    /// Where each material's boxes start in `indices` - see `UiRendering::runs`.
-    pub(crate) runs: Vec<(u32, String)>,
-    pub(crate) materials: HashMap<String, Material>,
-    pub(crate) image_quads: HashMap<(String, String), Vec<ImageVertex>>,
+    /// Where each material's boxes start in `indices`, and the material - its
+    /// place in `materials`.
+    pub(crate) runs: Vec<(u32, u16)>,
+    /// Every material it draws with, with its key (see `material_key`).
+    pub(crate) materials: Vec<(String, Material)>,
+    /// Its image quads: material, image path, the quads.
+    pub(crate) image_quads: Vec<(u16, String, Vec<ImageVertex>)>,
     pub(crate) uses_blur: bool,
     /// Which painting this is - a new number each time it's painted, so the
     /// UI can tell whether what's on the GPU is still every layer's latest.
@@ -32,6 +35,13 @@ pub(crate) struct LayerBatch {
     /// What it was painted for: the layout size, the scale to real pixels
     /// and the debug outlines - any of them different, it's painted again.
     pub(crate) painted_for: Option<(Size, u32, bool)>,
+}
+
+/// The key a material's shader instance is kept under - its shader, or (with
+/// values of its own) the shader and those, so nodes setting the same ones
+/// share it.
+fn material_key(material: &Material) -> String {
+    if material.params.is_empty() { material.shader.clone() } else { format!("{}@ui{:?}", material.shader, material.params) }
 }
 
 impl LayerBatch {
@@ -44,34 +54,41 @@ impl LayerBatch {
         self.uses_blur = false;
     }
 
-    /// The number the next box's first vertex gets.
-    pub(crate) fn next_vertex(&self) -> u16 {
-        self.vertices.len() as u16
+    /// `material`'s place in `materials`, added the first time - None is
+    /// engine/ui.
+    pub(crate) fn material_id(&mut self, material: Option<&Material>) -> u16 {
+        let found = match material {
+            Some(material) => self.materials.iter().position(|(_, known)| known == material),
+            None => self.materials.iter().position(|(_, known)| known.shader == UI && known.params.is_empty()),
+        };
+        let id = found.unwrap_or_else(|| {
+            let material = material.cloned().unwrap_or_else(|| Material::shader(UI));
+            self.materials.push((material_key(&material), material));
+            self.materials.len() - 1
+        });
+        id as u16
     }
 
-    /// The material key for a node's `material` - its shader, or (with values
-    /// of its own) the shader and those, so nodes setting the same ones share
-    /// it. None: engine/ui. Kept in `materials`.
-    pub(crate) fn material_key(&mut self, material: Option<&Material>) -> String {
-        let material = material.cloned().unwrap_or_else(|| Material::shader(UI));
-        let key = if material.params.is_empty() { material.shader.clone() } else { format!("{}@ui{:?}", material.shader, material.params) };
-        self.materials.entry(key.clone()).or_insert(material);
-        key
-    }
-
-    /// Adds a box (`UiNode::compute_quad`'s vertices and indices), drawn with
-    /// `material`.
-    pub(crate) fn push_box(&mut self, material: Option<&Material>, (vertices, indices): (Vec<VertexUi>, Vec<u16>)) {
-        let key = self.material_key(material);
+    /// The boxes added from here on are drawn with `material` - call before
+    /// adding a node's own.
+    pub(crate) fn use_material(&mut self, material: Option<&Material>) {
+        let id = self.material_id(material);
         let start = self.indices.len() as u32;
-        match self.runs.last() {
-            Some((_, last)) if *last == key => {}
+        match self.runs.last_mut() {
+            Some((_, last)) if *last == id => {}
             // Nothing drawn with the last one - it's replaced.
-            Some((last_start, _)) if *last_start == start => self.runs.last_mut().expect("just matched").1 = key,
-            _ => self.runs.push((start, key)),
+            Some((last_start, last)) if *last_start == start => *last = id,
+            _ => self.runs.push((start, id)),
         }
-        self.vertices.extend_from_slice(&vertices);
-        self.indices.extend_from_slice(&indices);
+    }
+
+    /// Adds an image quad, drawn with `material`.
+    pub(crate) fn push_image(&mut self, material: Option<&Material>, path: &str, quad: [ImageVertex; 4]) {
+        let id = self.material_id(material);
+        match self.image_quads.iter_mut().find(|(known, known_path, _)| *known == id && known_path == path) {
+            Some((_, _, quads)) => quads.extend_from_slice(&quad),
+            None => self.image_quads.push((id, path.to_owned(), quad.to_vec())),
+        }
     }
 }
 
@@ -91,15 +108,17 @@ pub struct UiRendering {
     // pass's instead of every node's text piling into one shared final pass
     // with no z-order relative to any quad drawn after it).
     pub main_index_count: u32,
-    // Image quads, keyed by material and image path - every node drawing
-    // the same image with the same material shares one draw call (see
-    // Ui::build_image_draws).
-    pub image_quads: HashMap<(String, String), Vec<ImageVertex>>,
-    /// Where each material's quads start in `indices` - a run lasts until the
-    /// next one (or the end). Drawn one draw call per run.
-    pub runs: Vec<(u32, String)>,
-    /// Every material the quads use, by key - see `LayerBatch::material_key`.
-    pub materials: HashMap<String, Material>,
+    // Image quads, by material (its place in `materials`) and image path -
+    // every node drawing the same image with the same material shares one
+    // draw call (see Ui::build_image_draws).
+    pub image_quads: HashMap<(u16, String), Vec<ImageVertex>>,
+    /// Where each material's quads start in `indices`, and the material (its
+    /// place in `materials`) - a run lasts until the next one (or the end).
+    /// Drawn one draw call per run.
+    pub runs: Vec<(u32, u16)>,
+    /// Every material the quads use, with the key its shader instance is
+    /// kept under - one entry a key.
+    pub materials: Vec<(String, Material)>,
     /// The cursor asked for by the topmost node under the mouse this frame
     /// (see `UiNode::set_cursor`) - None: no node there asks for one.
     pub hover_cursor: Option<CursorIcon>,
@@ -111,6 +130,9 @@ pub struct UiRendering {
     /// Whether a text input (see widgets::text_input) is being typed into -
     /// a game should ignore its own keyboard controls while it is.
     pub text_input_focused: bool,
+    /// Scratch for `compose`: a layer's material places, as places in
+    /// `materials` - kept so it isn't allocated each time.
+    pub(crate) material_ids: Vec<u16>,
     /// Screen points per UI unit - see Ui::scale_factor. Kept here too so the
     /// layout pass can turn the mouse into UI units (see `mouse`).
     pub(crate) ui_scale: f32,
@@ -145,12 +167,22 @@ impl UiRendering {
             let start = self.indices.len() as u32;
             self.vertices.extend_from_slice(&batch.vertices);
             self.indices.extend(batch.indices.iter().map(|index| index + base));
-            self.runs.extend(batch.runs.iter().map(|(at, key)| (start + at, key.clone())));
+            // The layer's materials, as places in this one's.
+            let ids = &mut self.material_ids;
+            ids.clear();
             for (key, material) in &batch.materials {
-                self.materials.entry(key.clone()).or_insert_with(|| material.clone());
+                let id = match self.materials.iter().position(|(known, _)| known == key) {
+                    Some(id) => id,
+                    None => {
+                        self.materials.push((key.clone(), material.clone()));
+                        self.materials.len() - 1
+                    }
+                };
+                ids.push(id as u16);
             }
-            for (key, quads) in &batch.image_quads {
-                self.image_quads.entry(key.clone()).or_default().extend_from_slice(quads);
+            self.runs.extend(batch.runs.iter().map(|(at, id)| (start + at, ids[*id as usize])));
+            for (id, path, quads) in &batch.image_quads {
+                self.image_quads.entry((ids[*id as usize], path.clone())).or_default().extend_from_slice(quads);
             }
             self.uses_blur |= batch.uses_blur;
         }
@@ -164,16 +196,12 @@ impl UiRendering {
 
     /// The runs (see `runs`) within the indices `from..to`: each one's range
     /// there and its material key.
-    pub fn runs_between(&self, from: u32, to: u32) -> Vec<(std::ops::Range<u32>, &str)> {
-        let mut between = Vec::new();
-        for (index, (start, key)) in self.runs.iter().enumerate() {
+    pub fn runs_between(&self, from: u32, to: u32) -> impl Iterator<Item = (std::ops::Range<u32>, &str)> {
+        self.runs.iter().enumerate().filter_map(move |(index, (start, id))| {
             let end = self.runs.get(index + 1).map_or(self.num_indices, |(next, _)| *next);
             let (start, end) = ((*start).max(from), end.min(to));
-            if start < end {
-                between.push((start..end, key.as_str()));
-            }
-        }
-        between
+            (start < end).then(|| (start..end, self.materials[*id as usize].0.as_str()))
+        })
     }
 
     /// Recreates vertex_buffer if `vertices` no longer fits in it - buffers start

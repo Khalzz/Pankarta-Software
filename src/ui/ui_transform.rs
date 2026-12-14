@@ -140,7 +140,7 @@ impl BorderEdges {
     pub const TOP: BorderEdges = BorderEdges { left: false, right: false, top: true, bottom: false };
     pub const BOTTOM: BorderEdges = BorderEdges { left: false, right: false, top: false, bottom: true };
 
-    /// Packs into the bitmask `compute_quad`/the shader actually use - bit 0 =
+    /// Packs into the bitmask `push_quad`/the shader actually use - bit 0 =
     /// left, 1 = right, 2 = top, 3 = bottom. `15` (`0b1111`) means "all 4", which
     /// the shader reads as "use the original rounded-SDF border" rather than the
     /// straight-band path - see this type's own doc comment.

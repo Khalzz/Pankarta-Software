@@ -21,6 +21,16 @@ A layer is also painted again when the window's size, the UI's scale or the
 display's pixel density changes, when `Ui::debug_bounds` is switched, and when
 `app.ui.has_changed` is set.
 
+### Inside a paint
+
+Boxes are written straight into the batch's vertex and index lists, with no
+list made per box. A batch keeps each material once (`LayerBatch::materials`),
+and its runs and image quads refer to a material by its place there. A
+material's key string is built only the first time a paint meets that
+material. Putting the batches together maps each layer's places to places in one
+shared list (`UiRendering::materials`). That list is what the renderer makes
+shader instances from.
+
 ## Sending it to the GPU
 
 Each painting gets a new number (`LayerBatch::version`). The UI keeps the numbers
@@ -46,7 +56,8 @@ rebuilt too:
 ## What it costs
 
 - **Nothing changes:** input and animate walk the visible layers' nodes.
-  Neither builds anything.
+  Neither builds anything. The frame's one allocation is the list of visible
+  layers. Their ids are borrowed, not copied.
 - **A HUD label changes every frame:** that layer is laid out and painted, then
   every layer is put together and sent. The other layers aren't laid out or
   painted.

@@ -24,7 +24,7 @@ use crate::ui::render::text::TextRendering;
 /// which every image shares.
 pub struct ImageDraw {
     pub path: String,
-    /// Its material - see UiRendering::material_key.
+    /// Its material's key - see UiRendering::materials.
     pub material: String,
     /// Its indices in `Ui::image_index_buffer` - counted from its first
     /// vertex, `base_vertex`.
@@ -276,7 +276,8 @@ impl Ui {
             main_index_count: 0,
             image_quads: HashMap::new(),
             runs: Vec::new(),
-            materials: HashMap::new(),
+            materials: Vec::new(),
+            material_ids: Vec::new(),
             hover_cursor: None,
             uses_blur: false,
             main_uses_blur: false,
@@ -373,6 +374,7 @@ impl Ui {
         let mut all_indices: Vec<u16> = Vec::new();
 
         for ((material, path), vertices) in &self.ui_rendering.image_quads {
+            let material = &self.ui_rendering.materials[*material as usize].0;
             let first_index = all_indices.len() as u32;
             let quad_count = (vertices.len() / 4) as u32;
             for quad in 0..quad_count {

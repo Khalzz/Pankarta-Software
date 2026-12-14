@@ -1232,7 +1232,8 @@ impl UiNode {
 
         match &mut self.content {
             UiNodeContent::Text(label) => {
-                batch.push_box(self.material.as_ref(), Self::compute_quad(&self.transform, &visibility, size, dpi_scale, batch.next_vertex(), clip));
+                batch.use_material(self.material.as_ref());
+                Self::push_quad(batch, &self.transform, &visibility, size, dpi_scale, clip);
                 let color = ancestor_hover_text.map(GlyphonColor::from).unwrap_or_else(|| current.text_color());
                 label.placed = Some(TextPlacement { rect: Self::inner_rect(&self.transform, &self.padding), color, clip: self.clip });
             }
@@ -1240,11 +1241,11 @@ impl UiNode {
                 // Inside the padding, batched by image (see Ui::build_image_draws).
                 let inner_rect = Self::inner_rect(&self.transform, &self.padding);
                 let vertices = Self::compute_image_vertices(&inner_rect, size, current.alpha, image.quarter_turns);
-                let material = batch.material_key(self.material.as_ref());
-                batch.image_quads.entry((material, image.path.clone())).or_default().extend_from_slice(&vertices);
+                batch.push_image(self.material.as_ref(), &image.path, vertices);
             }
             UiNodeContent::Container(container) => {
-                batch.push_box(self.material.as_ref(), Self::compute_quad(&self.transform, &visibility, size, dpi_scale, batch.next_vertex(), clip));
+                batch.use_material(self.material.as_ref());
+                Self::push_quad(batch, &self.transform, &visibility, size, dpi_scale, clip);
 
                 // A container with its own hover text color passes it down only
                 // while it's hovered, and doesn't pass a parent's through while
@@ -1275,8 +1276,9 @@ impl UiNode {
                     };
                     let thumb_height = (content_h * content_h / container.content_length).max(24.0).min(content_h);
                     let thumb_top = content_top + (content_h - thumb_height) * (container.scroll_offset / container.max_scroll);
+                    batch.use_material(None);
                     for (transform, visibility) in [bar(content_top, content_h, scrollbar.track), bar(thumb_top, thumb_height, scrollbar.thumb)] {
-                        batch.push_box(None, Self::compute_quad(&transform, &visibility, size, dpi_scale, batch.next_vertex(), Self::NO_CLIP));
+                        Self::push_quad(batch, &transform, &visibility, size, dpi_scale, Self::NO_CLIP);
                     }
                 }
             }
@@ -1290,7 +1292,8 @@ impl UiNode {
             return;
         }
         let outline = Visibility::new(Fill::Solid(Color::TRANSPARENT), Fill::Solid(Color::Rgb(255, 0, 0)), 0.0, 2.0, BorderEdges::ALL, 0.0);
-        batch.push_box(None, Self::compute_quad(&self.transform, &outline, size, dpi_scale, batch.next_vertex(), Self::NO_CLIP));
+        batch.use_material(None);
+        Self::push_quad(batch, &self.transform, &outline, size, dpi_scale, Self::NO_CLIP);
         if let UiNodeContent::Container(container) = &self.content {
             for (_, child) in &container.children {
                 child.paint_bounds(batch, size, dpi_scale);
@@ -1481,8 +1484,7 @@ impl UiNode {
     /// every band here is instead built by the exact same `quad(...)` closure the
     /// plain single-quad case already uses, just called more than once, which
     /// keeps each one trivially correct by construction rather than relying on a
-    /// hand-rolled shared-index scheme. `base` is the index of the first vertex
-    /// this call will add, i.e. `ui.num_vertices` at the call site.
+    /// hand-rolled shared-index scheme. Written straight into `batch`.
     // "No clip" sentinel for VertexUi::clip_rect ([top, left, bottom, right] -
     // same packing as VertexUi::rect) - large enough that no on-screen fragment
     // ever falls outside it, so ui_template.wgsl's clip discard never triggers
@@ -1498,7 +1500,7 @@ impl UiNode {
         }
     }
 
-    fn compute_quad(transform: &UiTransform, visibility: &Visibility, screen_size: &Size, dpi_scale: f32, base: u16, clip: [f32; 4]) -> (Vec<VertexUi>, Vec<u16>) {
+    fn push_quad(batch: &mut LayerBatch, transform: &UiTransform, visibility: &Visibility, screen_size: &Size, dpi_scale: f32, clip: [f32; 4]) {
         let ndc_x = |x: f32| (x / (screen_size.width as f32 / 2.0)) - 1.0;
         let ndc_y = |y: f32| 1.0 - (y / (screen_size.height as f32 / 2.0));
 
@@ -1550,15 +1552,15 @@ impl UiNode {
         };
         // Real pixels too - so a blur looks the same size at any display scale.
         let background_blur = visibility.background_blur * dpi_scale;
-        let quad = |left: f32, top: f32, right: f32, bottom: f32, bg: [[f32; 4]; 4], bd: [[f32; 4]; 4], base: u16| -> (Vec<VertexUi>, Vec<u16>) {
-            let vertices = vec![
+        let quad = |batch: &mut LayerBatch, left: f32, top: f32, right: f32, bottom: f32, bg: [[f32; 4]; 4], bd: [[f32; 4]; 4]| {
+            let base = batch.vertices.len() as u16;
+            batch.vertices.extend_from_slice(&[
                 VertexUi { position: vector![ndc_x(left), ndc_y(top), 0.0].into(), color: bg[0], rect, border_color: bd[0], corner_radius, border_width, background_blur, border_edges, clip_rect: clip },
                 VertexUi { position: vector![ndc_x(left), ndc_y(bottom), 0.0].into(), color: bg[1], rect, border_color: bd[1], corner_radius, border_width, background_blur, border_edges, clip_rect: clip },
                 VertexUi { position: vector![ndc_x(right), ndc_y(bottom), 0.0].into(), color: bg[2], rect, border_color: bd[2], corner_radius, border_width, background_blur, border_edges, clip_rect: clip },
                 VertexUi { position: vector![ndc_x(right), ndc_y(top), 0.0].into(), color: bg[3], rect, border_color: bd[3], corner_radius, border_width, background_blur, border_edges, clip_rect: clip },
-            ];
-            let indices = vec![base, 1 + base, 2 + base, base, 2 + base, 3 + base];
-            (vertices, indices)
+            ]);
+            batch.indices.extend_from_slice(&[base, 1 + base, 2 + base, base, 2 + base, 3 + base]);
         };
 
         // Whichever of background/border needs subdividing (see Fill::axis_split)
@@ -1577,7 +1579,7 @@ impl UiNode {
             // just puts the same value in all 4.
             let bg = visibility.background_color.corner_colors();
             let bd = visibility.border_color.corner_colors();
-            return quad(box_rect.left, box_rect.top, box_rect.right, box_rect.bottom, bg, bd, base);
+            return quad(batch, box_rect.left, box_rect.top, box_rect.right, box_rect.bottom, bg, bd);
         };
 
         // Where stop `t` actually falls in world/screen space along this box's
@@ -1593,9 +1595,6 @@ impl UiNode {
             }
         };
 
-        let mut vertices = Vec::new();
-        let mut indices = Vec::new();
-        let mut next_base = base;
         for pair in positions.windows(2) {
             let (t0, t1) = (pair[0], pair[1]);
             let (e0, e1) = (world_edge(t0), world_edge(t1));
@@ -1616,17 +1615,12 @@ impl UiNode {
                 ([lo_bg, hi_bg, hi_bg, lo_bg], [lo_bd, hi_bd, hi_bd, lo_bd])
             };
 
-            let (band_vertices, band_indices) = if direction.is_horizontal() {
-                quad(lo_edge, box_rect.top, hi_edge, box_rect.bottom, bg, bd, next_base)
+            if direction.is_horizontal() {
+                quad(batch, lo_edge, box_rect.top, hi_edge, box_rect.bottom, bg, bd);
             } else {
-                quad(box_rect.left, lo_edge, box_rect.right, hi_edge, bg, bd, next_base)
-            };
-            next_base += band_vertices.len() as u16;
-            vertices.extend(band_vertices);
-            indices.extend(band_indices);
+                quad(batch, box_rect.left, lo_edge, box_rect.right, hi_edge, bg, bd);
+            }
         }
-
-        (vertices, indices)
     }
 
     /// Create a label node from code, sized to fit `text` unless `width`/`height`
@@ -2314,6 +2308,21 @@ mod tests {
         assert!(!first.vertices.is_empty());
         assert_eq!(bytemuck::cast_slice::<_, u8>(&first.vertices), bytemuck::cast_slice::<_, u8>(&second.vertices));
         assert_eq!(first.runs.len(), 1, "one material, one run");
+    }
+
+    #[test]
+    fn a_material_is_kept_once_and_runs_join() {
+        let custom = || UiNode::container().set_size(SizeValue::Pixels(4.0), SizeValue::Pixels(4.0)).set_material(Material::shader("custom"));
+        let mut node = UiNode::container().set_child("a", custom()).set_child("b", custom());
+        node.resolve(100.0, 100.0);
+        node.animate(0.016);
+        node.measure_fit();
+        node.layout(&mut fonts(), None);
+        let mut batch = LayerBatch::default();
+        node.paint(&mut batch, &Size { width: 100, height: 100 }, 1.0, None);
+        assert_eq!(batch.materials.len(), 2, "engine/ui and custom");
+        assert_eq!(batch.runs, vec![(0, 0), (6, 1)], "the two custom boxes share a run");
+        assert_eq!(batch.indices.len(), 18);
     }
 
     #[test]

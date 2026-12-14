@@ -203,6 +203,13 @@ impl Node {
         self.properties.get_mut(&TypeId::of::<T>())?.downcast_mut::<T>()
     }
 
+    /// Its id, with its property `T` to change - both at once.
+    pub(crate) fn id_and_property_mut<T: 'static>(&mut self) -> Option<(&str, &mut T)> {
+        touch::<T>();
+        let property = self.properties.get_mut(&TypeId::of::<T>())?.downcast_mut::<T>()?;
+        Some((self.id.as_str(), property))
+    }
+
     pub fn get_property<T: 'static>(&self) -> Option<&T> {
         self.properties.get(&TypeId::of::<T>())?.downcast_ref::<T>()
     }

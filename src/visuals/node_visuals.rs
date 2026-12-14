@@ -147,7 +147,8 @@ impl App {
     /// units are the UI's (see `Transform2D`), so they're turned into pixels
     /// the way the UI's are.
     pub(crate) fn prepare_node_visuals(&mut self) {
-        let Renderer { node_visuals: visuals, device, queue, config, shaders, shapes_2d, .. } = &mut self.renderer;
+        let crate::core::gpu::Gpu { device, queue, config, .. } = &self.gpu;
+        let Renderer { node_visuals: visuals, shaders, shapes_2d, .. } = &mut self.renderer;
         visuals.clear();
         let mut shapes: Vec<ShapeInstance> = Vec::new();
         let screen_px = (config.width, config.height);
@@ -289,7 +290,8 @@ impl App {
         let camera_position = cameras.active().camera.position();
         let camera_position = [camera_position.x, camera_position.y, camera_position.z];
         let screen = [self.window.pixel_size.width as f32, self.window.pixel_size.height as f32];
-        let Renderer { node_visuals: visuals, device, queue, shaders, overlay_materials, camera_resources, light, depth_render, .. } = &mut self.renderer;
+        let crate::core::gpu::Gpu { device, queue, .. } = &self.gpu;
+        let Renderer { node_visuals: visuals, shaders, overlay_materials, camera_resources, light, depth_render, .. } = &mut self.renderer;
 
         let mut line_count = 0;
         if let Some(lines) = &mut visuals.world_lines {
@@ -344,7 +346,8 @@ impl App {
     /// over `view`.
     pub(crate) fn render_nodes_2d(&mut self, encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView) {
         let screen = [self.window.pixel_size.width as f32, self.window.pixel_size.height as f32];
-        let Renderer { node_visuals: visuals, device, queue, shaders, overlay_materials, camera_resources, light, shapes_2d, .. } = &mut self.renderer;
+        let crate::core::gpu::Gpu { device, queue, .. } = &self.gpu;
+        let Renderer { node_visuals: visuals, shaders, overlay_materials, camera_resources, light, shapes_2d, .. } = &mut self.renderer;
         if visuals.runs_2d.is_empty() {
             return;
         }

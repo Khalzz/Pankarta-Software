@@ -83,7 +83,7 @@ async fn main() {
 
     // window setup
     app.window.set_window_mode(WindowMode::Fullscreen).unwrap();
-    app.renderer.set_vsync(false);
+    app.gpu.set_vsync(false);
     app.window.set_title("2D Example");
 
     // Input binding setup

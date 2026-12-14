@@ -281,7 +281,7 @@ async fn main() {
     app.window.set_window_mode(pankarta_software::core::window::WindowMode::Fullscreen);
 
 
-    app.renderer.set_vsync(false);
+    app.gpu.set_vsync(false);
 
     // The water's shader - from its file, so saving it while this runs
     // rebuilds it.

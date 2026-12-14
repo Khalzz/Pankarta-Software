@@ -150,7 +150,7 @@ impl OrthographicScene {
 
     /// Moves the marker to where the cursor's ray meets the ground (y = 0).
     fn drop_marker(&self, scene: &mut Scene, app: &mut App) {
-        let config = &app.renderer.config;
+        let config = &app.gpu.config;
         let (x, y) = (app.input.mouse_x() as f32, app.input.mouse_y() as f32);
         let Some((start, direction)) = app.renderer.camera_resources.screen_ray(scene.cameras.active(), x, y, config.width, config.height) else { return };
         if direction.y.abs() < 1e-6 {

@@ -92,12 +92,12 @@ impl LoadList {
 /// Starts loading `list` on a background thread. Device/Queue/layouts are
 /// cheap Arc-backed clones, so the thread builds the GPU resources itself.
 pub(crate) fn start_loading(app: &App, name: &str, scene: Scene, settings: SettingsChange, uses: UsedAssets, frame: SceneFrame, list: LoadList) -> PendingSceneLoad {
-    let device = app.renderer.device.clone();
-    let queue = app.renderer.queue.clone();
+    let device = app.gpu.device.clone();
+    let queue = app.gpu.queue.clone();
     let camera_bind_group_layout = app.renderer.camera_resources.bind_group_layout.clone();
     let image_layout = app.assets.images.layout().clone();
     let texture_layout = app.assets.textures.layout().clone();
-    let config = app.renderer.config.clone();
+    let config = app.gpu.config.clone();
     let total = list.len();
 
     let (tx, rx) = channel();

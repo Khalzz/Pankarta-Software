@@ -112,7 +112,7 @@ impl ConfigurableWindow {
         let current = WindowSettings {
             mode: WINDOW_MODES.iter().position(|(_, mode)| *mode == app.window.window_mode()).unwrap_or(0),
             resolution: closest_resolution(&resolutions, (app.window.size.width, app.window.size.height)),
-            vsync: app.renderer.vsync(),
+            vsync: app.gpu.vsync(),
             backend: backends.iter().position(|backend| *backend == launched_with).unwrap_or(0),
         };
         let backend_names: Vec<&str> = backends.iter().map(|backend| backend.name()).collect();
@@ -201,7 +201,7 @@ impl SceneBehaviour for ConfigurableWindow {
         let note = if chosen != settings.launched_with {
             format!("{chosen} will be used the next time it starts")
         } else {
-            format!("Drawing with {}", app.renderer.backend())
+            format!("Drawing with {}", app.gpu.backend())
         };
 
         let Some(panel) = scene.get_node_mut(PANEL).and_then(|node| node.get_property_mut::<UiLayer>()) else {
@@ -253,7 +253,7 @@ fn apply(app: &mut App, settings: &SharedSettings) {
         }
     }
     if pending.vsync != applied.vsync {
-        app.renderer.set_vsync(pending.vsync);
+        app.gpu.set_vsync(pending.vsync);
     }
     // Only a new app can draw with another backend - kept for the next start.
     if pending.backend != applied.backend {

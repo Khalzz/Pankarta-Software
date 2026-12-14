@@ -2,7 +2,7 @@
 //! (off) or right end (on).
 //!
 //!     toggle(true, &ToggleStyle::default())
-//!         .on_toggle(|_node, _scene, app, on| app.renderer.set_vsync(on))
+//!         .on_toggle(|_node, _scene, app, on| app.gpu.set_vsync(on))
 //!
 //! Clicking it flips it; `on_toggle` runs with the new value. From code:
 //! `node.toggle_value()` / `node.set_toggle_value(on)`.

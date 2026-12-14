@@ -304,8 +304,8 @@ pub(crate) fn load_scene_model(app: &mut App, load: &ModelLoad, variant: Option<
         return Ok(existing);
     }
     if !app.assets.models.is_loaded(&base_key) {
-        let bind_group_layout = Mesh::create_bind_group_layout(&app.renderer.device);
-        let model = load.load(&app.renderer.device, &app.renderer.queue, &bind_group_layout)
+        let bind_group_layout = Mesh::create_bind_group_layout(&app.gpu.device);
+        let model = load.load(&app.gpu.device, &app.gpu.queue, &bind_group_layout)
             .map_err(|e| format!("failed to load model '{base_key}': {e}"))?;
         app.assets.models.scene_owned.insert(base_key.clone());
         if variant.is_none() {
@@ -316,7 +316,7 @@ pub(crate) fn load_scene_model(app: &mut App, load: &ModelLoad, variant: Option<
     let base_model = app.assets.models.drawn.get(&base_key).map(|instanced| &instanced.model)
         .or_else(|| app.assets.models.idle.get(&base_key))
         .ok_or_else(|| format!("model '{base_key}' vanished while sharing it"))?;
-    let model = base_model.share(&app.renderer.device, &app.renderer.queue);
+    let model = base_model.share(&app.gpu.device, &app.gpu.queue);
     app.assets.models.scene_owned.insert(key);
     Ok(model)
 }

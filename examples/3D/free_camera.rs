@@ -217,7 +217,7 @@ async fn main() {
 
     app.input.set_mouse_sensitivity(2.0, 2.0);
     app.window.set_title("Free camera");
-    app.renderer.set_vsync(false);
+    app.gpu.set_vsync(false);
 
     for (action, key) in [("forward", Key::W), ("back", Key::S), ("left", Key::A), ("right", Key::D), ("up", Key::Space), ("down", Key::LCtrl), ("fast", Key::LShift)] {
         app.input.bind(action, InputSource::key(key));

@@ -21,6 +21,7 @@ use crate::rendering::enviroment::environment::PreparedEnvironment;
 use crate::rendering::instance_management::{InstanceRaw, MeshMaterials, PoseSlot, ShadowRun};
 use crate::rendering::render_pipeline::shadow_renderer::{hash_floats, Held, ShadowFilter};
 use crate::rendering::renderer::Renderer;
+use crate::core::gpu::Gpu;
 use crate::ui::ui::Ui;
 use crate::scene_manager::node::properties::{Light, LightKind};
 use crate::scene_manager::scene_access::SceneChanges;
@@ -57,8 +58,10 @@ pub struct Size {
 
     - window: title, size, window mode, screen, mouse lock.
     - assets: the assets folder - models are named by their path in it.
-    - renderer: everything that draws - and what's drawn behind everything
-      (set_environment).
+    - gpu: the GPU device and queue, and the window's surface (size,
+      format, vsync - see Gpu).
+    - renderer: the 3D world and how it's drawn - and what's drawn behind
+      everything (set_environment).
     - scene_manager: the scenes, and the one open now.
     - physics: the open scene's physics world, and the gravity and timestep
       every scene runs with (see PhysicsWorld).
@@ -79,6 +82,7 @@ pub struct Size {
 */
 pub struct App {
     pub window: Window,
+    pub gpu: Gpu,
     pub renderer: Renderer,
     pub assets: AssetManager,
     pub scene_manager: SceneManager,
@@ -111,23 +115,25 @@ impl App {
 
         GraphicsBackend::available();
 
-        let mut renderer = Renderer::new(&window, backend).await?;
-        let particles = ParticleRenderer::new(&renderer.device, &renderer.queue, renderer.config.format, &renderer.camera_resources.bind_group_layout, &renderer.depth_render.foam_depth_copy.view);
+        let gpu = Gpu::new(&window, backend).await?;
+        let mut renderer = Renderer::new(&gpu);
+        let particles = ParticleRenderer::new(&gpu.device, &gpu.queue, gpu.config.format, &renderer.camera_resources.bind_group_layout, &renderer.depth_render.foam_depth_copy.view);
 
         Ui::add_shaders(&mut renderer.shaders);
         let ui = Ui::new(
-            &renderer.device,
-            &renderer.queue,
-            &renderer.config,
+            &gpu.device,
+            &gpu.queue,
+            &gpu.config,
             &renderer.glyphon.cache,
             &renderer.blur,
             renderer.shaders.overlay_layout(crate::core::shader_library::Overlay::UiBox),
         );
-        let assets = AssetManager::new(renderer.shaders.overlay_layout(crate::core::shader_library::Overlay::UiImage).clone(), crate::rendering::models::textures::Texture::create_bind_group_layout(&renderer.device));
-        let debug_ui = DebugUi::new(&renderer.device, renderer.config.format);
+        let assets = AssetManager::new(renderer.shaders.overlay_layout(crate::core::shader_library::Overlay::UiImage).clone(), crate::rendering::models::textures::Texture::create_bind_group_layout(&gpu.device));
+        let debug_ui = DebugUi::new(&gpu.device, gpu.config.format);
 
         Ok(App {
             window,
+            gpu,
             renderer,
             assets,
             scene_manager: SceneManager::new(),
@@ -147,7 +153,7 @@ impl App {
 
     fn sync_window_size(&mut self) {
         let (width, height) = self.window.sdl_window().drawable_size();
-        if width != self.renderer.config.width || height != self.renderer.config.height {
+        if width != self.gpu.config.width || height != self.gpu.config.height {
             self.resize();
         } else if self.ui.update_scale(self.window.size.width, self.window.size.height) {
             // The UI's scaling changed (app.ui.scaling / scale), the window didn't.
@@ -170,16 +176,17 @@ impl App {
         }
         log::info!("drawing at {width}x{height}, {:?}", self.window.window_mode());
 
-        self.renderer.resize(width, height);
+        self.gpu.resize(width, height);
+        self.renderer.resize(&self.gpu);
         // The depth copy particles fade against was just rebuilt.
-        self.particles.rebuild_depth_bind_group(&self.renderer.device, &self.renderer.depth_render.foam_depth_copy.view);
+        self.particles.rebuild_depth_bind_group(&self.gpu.device, &self.renderer.depth_render.foam_depth_copy.view);
         if let Some(cameras) = self.scene_manager.cameras_mut() {
             cameras.resize(width, height);
         }
         for scene in self.scene_manager.waiting_scenes_mut() {
             scene.cameras.resize(width, height);
         }
-        self.ui.resize_blur_binding(&self.renderer.device, &self.renderer.queue, &self.renderer.blur, width, height);
+        self.ui.resize_blur_binding(&self.gpu.device, &self.gpu.queue, &self.renderer.blur, width, height);
 
         // The UI's scale follows the window's size (see UiScaling), and its
         // layout the new room.
@@ -254,7 +261,7 @@ impl App {
         let cascades_scope = crate::core::tooling::profile::scope("lighting: shadow cascades");
         if let Some((toward, _, _)) = shadowing {
             let settings = self.renderer.shadows();
-            let fit = self.renderer.shadows.update(&self.renderer.queue, toward, camera_position, &settings);
+            let fit = self.renderer.shadows.update(&self.gpu.queue, toward, camera_position, &settings);
             let cascades = self.renderer.shadows.cascades.len() as f32;
             let resolution = self.renderer.shadows.resolution() as f32;
             self.renderer.light.uniform.shadow_view_proj = fit.view_proj;
@@ -271,15 +278,15 @@ impl App {
         self.renderer.light.uniform.ambient_ground = self.renderer.ambient_ground();
         self.renderer.light.uniform.time = self.time.shader_time();
         self.renderer.light.uniform.camera_position = camera_position.into();
-        self.renderer.queue.write_buffer(&self.renderer.light.rendering_data.buffer, 0, bytemuck::cast_slice(&[self.renderer.light.uniform]));
+        self.gpu.queue.write_buffer(&self.renderer.light.rendering_data.buffer, 0, bytemuck::cast_slice(&[self.renderer.light.uniform]));
         // The same light, unshadowed - for see-through meshes when shadows
         // don't fall on them (Shadows::on_transparent).
         if !self.renderer.shadows().on_transparent {
             let mut unshadowed = self.renderer.light.uniform;
             unshadowed.shadow_params[0] = 0.0;
-            self.renderer.queue.write_buffer(&self.renderer.light.rendering_data.no_shadows_buffer, 0, bytemuck::cast_slice(&[unshadowed]));
+            self.gpu.queue.write_buffer(&self.renderer.light.rendering_data.no_shadows_buffer, 0, bytemuck::cast_slice(&[unshadowed]));
         }
-        let queue = self.renderer.queue.clone();
+        let queue = self.gpu.queue.clone();
         if let Some(skybox) = self.renderer.prepared_environment.skybox.as_mut() {
             skybox.set_sun(&queue, sun.map(|(toward, _, _)| toward));
         }
@@ -320,7 +327,7 @@ impl App {
                 .or_else(|| node.transform_3d().map(|transform| (transform.position, transform.rotation)))?;
             Some(EmitterSource { node_id: &node.id, emitter, position, rotation })
         });
-        self.particles.update(&self.renderer.device, &self.renderer.queue, &frame, sources);
+        self.particles.update(&self.gpu.device, &self.gpu.queue, &frame, sources);
     }
 
     /// Plays the sound file `path` (inside the assets folder) - read the
@@ -338,7 +345,7 @@ impl App {
     /// engine::visuals::render_sets. `screen_space`: in screen pixels, not
     /// the world.
     pub fn add_line_set(&mut self, name: &str, screen_space: bool) {
-        let mut lines = crate::visuals::thick_lines::ThickLines::new(&self.renderer.device, self.renderer.shaders.overlay_layout(crate::core::shader_library::Overlay::Lines));
+        let mut lines = crate::visuals::thick_lines::ThickLines::new(&self.gpu.device, self.renderer.shaders.overlay_layout(crate::core::shader_library::Overlay::Lines));
         lines.screen_space = screen_space;
         self.renderer.render_sets.insert_lines(name, lines);
     }
@@ -346,7 +353,7 @@ impl App {
     /// Registers an SDF text set for the frame plan's `Text` steps (see
     /// `add_line_set`).
     pub fn add_text_set(&mut self, name: &str, screen_space: bool) {
-        let mut text = crate::visuals::sdf_text::SdfText::new(&self.renderer.device, self.renderer.config.format, self.renderer.shaders.overlay_layout(crate::core::shader_library::Overlay::Text));
+        let mut text = crate::visuals::sdf_text::SdfText::new(&self.gpu.device, self.gpu.config.format, self.renderer.shaders.overlay_layout(crate::core::shader_library::Overlay::Text));
         text.screen_space = screen_space;
         self.renderer.render_sets.insert_text(name, text);
     }
@@ -365,14 +372,14 @@ impl App {
         // WGPU - getting the screen's next image can wait on the GPU or vsync.
         let output = {
             let _timed = crate::core::tooling::profile::scope("wait for screen");
-            self.renderer.surface.get_current_texture()?
+            self.gpu.surface.get_current_texture()?
         };
 
         let view = output.texture.create_view(&wgpu::TextureViewDescriptor::default());
-        let mut encoder = self.renderer.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        let mut encoder = self.gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("Render Encoder"),
         });
-        if let Some(times) = self.renderer.gpu_timer.begin_frame(&self.renderer.device) {
+        if let Some(times) = self.renderer.gpu_timer.begin_frame(&self.gpu.device) {
             self.renderer.frame_log.add_gpu(times);
         }
 
@@ -389,13 +396,13 @@ impl App {
         }
         // The game's debug windows, over everything (see DebugUi) - only
         // built on the frames they're up.
-        let screen_size_px = [self.renderer.config.width, self.renderer.config.height];
-        self.debug_ui.paint(&self.renderer.device, &self.renderer.queue, &mut encoder, &view, screen_size_px);
+        let screen_size_px = [self.gpu.config.width, self.gpu.config.height];
+        self.debug_ui.paint(&self.gpu.device, &self.gpu.queue, &mut encoder, &view, screen_size_px);
 
         let timed = self.renderer.gpu_timer.resolve(&mut encoder);
         let marked = self.renderer.gpu_timer.resolve_marks(&mut encoder);
         let submitting = crate::core::tooling::profile::scope("submit");
-        self.renderer.queue.submit(std::iter::once(encoder.finish()));
+        self.gpu.queue.submit(std::iter::once(encoder.finish()));
         drop(submitting);
         self.renderer.instance_belt.recall();
         if marked {
@@ -424,7 +431,7 @@ impl App {
         self.window.show();
         // Whatever was set on the window before run, the renderer follows.
         self.sync_window_size();
-        log::info!("running: {}x{}, {:?}", self.renderer.config.width, self.renderer.config.height, self.window.window_mode());
+        log::info!("running: {}x{}, {:?}", self.gpu.config.width, self.gpu.config.height, self.window.window_mode());
 
         loop {
             self.time.update();
@@ -530,7 +537,7 @@ impl App {
             }
 
             if let Some(cameras) = self.scene_manager.cameras() {
-                self.renderer.camera_resources.update_buffer(&self.renderer.queue, cameras.active());
+                self.renderer.camera_resources.update_buffer(&self.gpu.queue, cameras.active());
             }
             let started = std::time::Instant::now();
             self.update_particles();
@@ -625,7 +632,7 @@ impl App {
         self.physics.shift_origin(shift);
         self.particles.shift_origin(shift);
         self.gizmos.shift_origin(shift);
-        self.renderer.render_sets.shift_origin(&self.renderer.device, shift);
+        self.renderer.render_sets.shift_origin(&self.gpu.device, shift);
         self.origin.record_shift(shift);
         scene.run_origin_shift(self, shift);
     }
@@ -685,7 +692,7 @@ impl App {
         for (buffer, raws) in renderer.instance_uploads.drain(..) {
             let bytes: &[u8] = bytemuck::cast_slice(&raws);
             let Some(size) = wgpu::BufferSize::new(bytes.len() as u64) else { continue };
-            renderer.instance_belt.write_buffer(encoder, &buffer, 0, size, &renderer.device).copy_from_slice(bytes);
+            renderer.instance_belt.write_buffer(encoder, &buffer, 0, size, &self.gpu.device).copy_from_slice(bytes);
         }
         renderer.instance_belt.finish();
     }

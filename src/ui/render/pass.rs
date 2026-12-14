@@ -70,7 +70,8 @@ impl App {
         // The game's lines, and the physics debug view (drawn by physics -
         // see physics::debug_draw), under the UI.
         if lines {
-            let Renderer { line_renderer, lines, device, queue, light, camera_resources, config, .. } = &mut self.renderer;
+            let crate::core::gpu::Gpu { device, queue, config, .. } = &self.gpu;
+            let Renderer { line_renderer, lines, light, camera_resources, .. } = &mut self.renderer;
             let target = DebugTarget {
                 device,
                 queue,

@@ -367,7 +367,7 @@ async fn main() {
     };
     app.window.set_title("Shadows");
     // Uncapped, so the presets' costs show in the frame times.
-    app.renderer.set_vsync(false);
+    app.gpu.set_vsync(false);
     for (action, key) in [("forward", Key::W), ("back", Key::S), ("left", Key::A), ("right", Key::D), ("up", Key::Space), ("down", Key::LCtrl), ("fast", Key::LShift)] {
         app.input.bind(action, InputSource::key(key));
     }

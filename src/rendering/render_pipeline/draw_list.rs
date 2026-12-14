@@ -92,7 +92,7 @@ impl App {
         if self.renderer.draw_list.as_ref().is_some_and(|list| list.made_from == made_from) {
             return;
         }
-        let device = &self.renderer.device;
+        let device = &self.gpu.device;
         let mut culls: HashMap<String, ModelCull> = self.drawn_models()
             .filter(|(_, model)| model.instance_count >= CULL_FROM)
             .map(|(model_ref, model)| (model_ref.clone(), ModelCull::new(device, model)))
@@ -109,7 +109,7 @@ impl App {
         }
         for (model_ref, cull) in culls.iter_mut() {
             let Some(model) = self.assets.models.drawn.get(model_ref) else { continue };
-            cull.finish(&self.renderer.device, &self.renderer.queue, &self.renderer.culling, &model.instance_buffer, args.remove(model_ref).unwrap_or_default());
+            cull.finish(&self.gpu.device, &self.gpu.queue, &self.renderer.culling, &model.instance_buffer, args.remove(model_ref).unwrap_or_default());
         }
         self.renderer.draw_list = Some(DrawList { made_from, passes, culls });
         self.renderer.frame_log.draw_lists += 1;
@@ -141,9 +141,9 @@ impl App {
     /// arguments added to the model's list in `args`; any other draws every
     /// instance of the run.
     fn record_pass(&self, pass: &str, made_from: &MadeFrom, culls: &HashMap<String, ModelCull>, args: &mut HashMap<String, ArgList>) -> Option<PassDraws> {
-        let mut encoder = self.renderer.device.create_render_bundle_encoder(&wgpu::RenderBundleEncoderDescriptor {
+        let mut encoder = self.gpu.device.create_render_bundle_encoder(&wgpu::RenderBundleEncoderDescriptor {
             label: Some(pass),
-            color_formats: &[Some(self.renderer.config.format)],
+            color_formats: &[Some(self.gpu.config.format)],
             depth_stencil: Some(wgpu::RenderBundleDepthStencil { format: Texture::DEPTH_FORMAT, depth_read_only: false, stencil_read_only: true }),
             sample_count: 1,
             multiview: None,

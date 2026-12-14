@@ -381,7 +381,7 @@ async fn main() {
 
     // window setup
     app.window.set_title("2D Example");
-    app.renderer.set_vsync(false);
+    app.gpu.set_vsync(false);
 
 
     // Input binding setup

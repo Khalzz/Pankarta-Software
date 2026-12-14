@@ -278,7 +278,7 @@ async fn main() {
     };
 
     app.window.set_title("Particles");
-    app.renderer.set_vsync(false);
+    app.gpu.set_vsync(false);
 
     for (action, key) in [("orbit_left", Key::A), ("orbit_right", Key::D), ("closer", Key::W), ("further", Key::S), ("toggle_trails", Key::Space), ("wind", Key::Q)] {
         app.input.bind(action, InputSource::key(key));

@@ -27,7 +27,7 @@ async fn main() {
         eprintln!("{error}");
     }
 
-    app.renderer.set_vsync(false);
+    app.gpu.set_vsync(false);
 
     app.renderer.set_ambient_light([0.8, 0.8, 0.8]);
 

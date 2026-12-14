@@ -14,7 +14,7 @@ time, logging and profiling. Without these nothing starts or draws a frame.
 |---|---|
 | `app.rs` | `App`: creating everything, the loop, and the order each frame runs in. |
 | `window/` | The window, its mode, the display and the mouse cursor. |
-| `gpu.rs`, `graphics_backend.rs` | GPU helpers (`grow_buffer`, pipelines) and which graphics API is used. |
+| `gpu.rs`, `graphics_backend.rs` | `Gpu` (`app.gpu`: the device, queue, surface and its settings, vsync, `backend()`), GPU helpers (`grow_buffer`, pipelines), and which graphics API is used. |
 | `frame.rs` | The frame plan: what a frame draws, in order. |
 | `shader_library.rs` | Every shader and material, compiled and kept by key. |
 | `timing.rs` | `app.time`. |
@@ -23,9 +23,11 @@ time, logging and profiling. Without these nothing starts or draws a frame.
 A game reaches them as `pankarta_software::core::...`, for example
 `core::app::App` (also in the prelude) and `core::window::WindowMode`.
 
-`Renderer` (`rendering/renderer.rs`) is not in `core`. It holds the GPU device
-and queue, but also everything the 3D world is drawn with, so it gets split when
-rendering becomes a system.
+`Renderer` (`app.renderer`) is the 3D world, not core. It still holds a few
+things that are core's (the shader library, the frame plan, the GPU timer and
+frame log) and the UI's glyphon cache, until they move out. It keeps handles to
+the GPU's device and queue for its own methods (`set_shadows`, `add_target`);
+everything else uses `app.gpu`.
 
 ## common: plain shared types
 
@@ -49,7 +51,7 @@ holds everything about itself, including how it is drawn and its debug view.
 | `gizmos/` | `app.gizmos` (shapes, icons, text in the world for one frame or a while), plus `lines.rs`: `Lines`/`Faces` and the renderers that draw them. Its shaders are in `gizmos/shaders/`. |
 | `visuals/` | Drawing things that aren't 3D models: `Shape2D`, thick lines, SDF text, node visuals and render sets. Its shader is in `visuals/shaders/`. |
 | `physics/` | Bodies, colliders, the world. `app.physics.debug` says which physics gizmos are on, and `debug_draw.rs` draws them with physics' own line and face renderers. |
-| `rendering/` | The 3D world: cameras, lights, models, the render pipeline and its debug views (wireframe, depth, shadow cascades, in `app.renderer.debug`). Still holds the GPU device and queue until it's split. |
+| `rendering/` | The 3D world (`app.renderer`): cameras, lights, models, the render pipeline and its debug views (wireframe, depth, shadow cascades, in `app.renderer.debug`). |
 
 Physics has its own line and face renderers, not the ones in `Renderer`, because
 a `LineRenderer` keeps one vertex buffer: two draws with the same one in one pass

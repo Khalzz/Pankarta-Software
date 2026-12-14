@@ -3,7 +3,7 @@
 //! takes a restart:
 //!
 //!     let mut app = App::new_with_backend(GraphicsBackend::Vulkan).await?;
-//!     app.renderer.backend()          // what it ended up with
+//!     app.gpu.backend()          // what it ended up with
 //!     GraphicsBackend::available()    // what this machine can use
 //!
 //! `Auto` lets wgpu pick the best one this machine has - except on Windows,

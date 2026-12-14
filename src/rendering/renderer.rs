@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use wgpu::{Device, DeviceDescriptor, InstanceDescriptor, Limits, Queue, Surface, SurfaceConfiguration, TextureUsages};
+use wgpu::{Device, Queue, SurfaceConfiguration};
 use glyphon::{Cache, Resolution, Viewport};
 
 use crate::rendering::debug_views::{DebugViews, WireframeRenderer};
@@ -9,7 +9,7 @@ use crate::rendering::camera::handler::CameraResources;
 use crate::rendering::enviroment::environment::{Environment, PreparedEnvironment};
 use crate::rendering::enviroment::light::Light;
 use crate::core::frame::FramePlan;
-use crate::core::graphics_backend::GraphicsBackend;
+use crate::core::gpu::Gpu;
 use crate::rendering::models::model::Mesh;
 use crate::rendering::models::textures::Texture;
 use crate::rendering::render_pipeline::blur_renderer::{offscreen_texture, BlurRender};
@@ -17,7 +17,6 @@ use crate::rendering::render_pipeline::depth_renderer::DepthRender;
 use crate::rendering::render_pipeline::shadow_renderer::{shadow_bias, ShadowRender, Shadows};
 use crate::visuals::render_sets::RenderSets;
 use crate::core::shader_library::{Placement, ShaderLibrary, BUILTIN_SCREEN_INPUTS};
-use crate::core::window::Window;
 
 pub struct Glyphon {
   pub(crate) cache: Cache,
@@ -27,22 +26,23 @@ pub struct Glyphon {
 /**
  * # Renderer
  *
- * Everything that draws: the WGPU device and surface, plus every system that
- * lives as long as the app does and puts something on screen - shaders,
- * camera and light buffers, the environment, debug lines. What a scene
- * draws (its nodes, cameras) lives on the scene itself.
+ * The 3D world and how it's drawn (`app.renderer`): the camera and light
+ * buffers, shadows, the environment, the depth and blur targets, culling and
+ * instances - and, until they find homes of their own, the shader library,
+ * the frame plan and the 2D sets. The GPU itself is `app.gpu` (core::gpu).
+ * What a scene draws (its nodes, cameras) lives on the scene itself.
  */
 /// The `color` parameter's default for the built-in materials that have one.
 const WHITE_BY_DEFAULT: &str = "(params: { \"color\": (1.0, 1.0, 1.0, 1.0) })";
 
 pub struct Renderer {
-  // 'static: create_surface_unsafe doesn't actually borrow the window (it
-  // copies the raw window/display handles out), so there's no real lifetime
-  // to track here.
-  pub surface: Surface<'static>,
-  pub device: Device,
-  pub queue: Queue,
-  pub config: SurfaceConfiguration,
+  /// `app.gpu`'s device and queue (wgpu's are shared handles), for the
+  /// methods here a game calls - `set_shadows`, `add_target`.
+  device: Device,
+  queue: Queue,
+  /// The surface's settings as of the last resize - what the textures here
+  /// are sized and formatted for.
+  screen: SurfaceConfiguration,
   pub depth_texture: Texture,
   pub depth_render: DepthRender,
   pub blur: BlurRender,
@@ -118,8 +118,6 @@ pub struct Renderer {
   /// changed, the one before it - and the `Environment` it was built from.
   pub(crate) prepared_environment: PreparedEnvironment,
   pub(crate) prepared_from: Environment,
-  /// The graphics API it's drawing with - see `backend`.
-  backend: GraphicsBackend,
   /// The game's own images to draw into - see `add_target`.
   pub(crate) targets: HashMap<String, Texture>,
   /// What the engine log says about the frames - see tooling::engine_log.
@@ -127,106 +125,17 @@ pub struct Renderer {
 }
 
 impl Renderer {
-  /// The graphics API it's drawing with - the one asked for, or what `Auto`
-  /// picked (never `Auto` itself).
-  pub fn backend(&self) -> GraphicsBackend {
-    self.backend
-  }
-
-  /// The renderer on `backend` (see GraphicsBackend) - an error, not a
-  /// crash, when this machine can't draw with it.
-  pub async fn new(window: &Window, backend: GraphicsBackend) -> Result<Renderer, String> {
-    // Auto on Windows: DirectX 12 first, the rest only if it fails
-    // (docs/graphics_backend.md).
-    if cfg!(windows) && backend == GraphicsBackend::Auto {
-      match Box::pin(Self::new(window, GraphicsBackend::Dx12)).await {
-        Ok(renderer) => return Ok(renderer),
-        Err(error) => log::warn!("DirectX 12 failed, letting wgpu pick: {error}"),
-      }
-    }
-    // wgpu validates every call in debug builds (release builds never do);
-    // the WGPU_VALIDATION / WGPU_DEBUG environment variables ("0" or "1")
-    // override that either way. Measure speed in release: debug builds of
-    // wgpu itself are slower, DX12's much more than Vulkan's.
-    let flags = wgpu::InstanceFlags::default().with_env();
-    let instance = wgpu::Instance::new(&InstanceDescriptor { backends: backend.wgpu_backends(), flags, ..Default::default() });
-    let surface = unsafe {
-        let target = wgpu::SurfaceTargetUnsafe::from_window(window.sdl_window()).map_err(|error| error.to_string())?;
-        instance.create_surface_unsafe(target).map_err(|error| format!("couldn't draw to the window with {backend}: {error}"))?
-    };
-
-    let adapter = instance.request_adapter(&wgpu::RequestAdapterOptions {
-        power_preference: wgpu::PowerPreference::HighPerformance,
-        compatible_surface: Some(&surface),
-        ..Default::default()
-    }).await.map_err(|error| format!("no GPU can draw with {backend} here: {error}"))?;
-    let info = adapter.get_info();
-    let backend = GraphicsBackend::from_wgpu(info.backend);
-    log::info!("drawing with {backend} on {} (driver: {} {})", info.name, info.driver, info.driver_info);
-
-    let (device, queue) = adapter.request_device(
-        &DeviceDescriptor {
-            label: None,
-            // Timestamps where there are, for the engine log's GPU times
-            // (see tooling::gpu_timer).
-            required_features: adapter.features() & (wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS),
-            required_limits: Limits::default(),
-            memory_hints: wgpu::MemoryHints::Performance,
-            trace: wgpu::Trace::Off,
-        },
-    ).await.map_err(|error| format!("the GPU couldn't start on {backend}: {error}"))?;
-
+  /// The renderer for `gpu`.
+  pub fn new(gpu: &Gpu) -> Renderer {
+    let Gpu { device, queue, config, .. } = gpu;
+    let backend = gpu.backend();
     // Mesh places from the pose buffer where vertex shaders can read storage
     // buffers - see docs/instanced_parts.md. Before any mesh layout is made.
-    let parts_in_storage = adapter.get_downlevel_capabilities().flags.contains(wgpu::DownlevelFlags::VERTEX_STORAGE);
+    let parts_in_storage = gpu.downlevel.contains(wgpu::DownlevelFlags::VERTEX_STORAGE);
     if !parts_in_storage {
         log::info!("vertex shaders can't read storage buffers here ({backend}) - meshes are placed from their uniforms");
     }
     crate::rendering::models::model::set_parts_in_storage(parts_in_storage);
-
-    // Surface settings
-    let surface_caps = surface.get_capabilities(&adapter);
-    let surface_format = surface_caps.formats;
-
-    let config = wgpu::SurfaceConfiguration {
-        // COPY_SRC where the screen allows it: the always-on-top UI (a modal)
-        // blurs a copy of the frame drawn so far, HUD included - see
-        // BlurRender::blur_backdrop. Without it, it blurs only the world.
-        usage: TextureUsages::RENDER_ATTACHMENT | (surface_caps.usages & TextureUsages::COPY_SRC),
-        format: surface_format[0],
-        // Real backing pixels, not the window's points - on a HiDPI/Retina
-        // display those differ (see Window::pixel_size's own doc comment), and
-        // the GPU surface needs the real pixel count to actually render at
-        // native display resolution instead of being upscaled.
-        width: window.pixel_size.width,
-        height: window.pixel_size.height,
-        // Vsync on by default - see set_vsync.
-        present_mode: Self::present_mode(true),
-        // Explicitly Opaque rather than surface_caps.alpha_modes[0] (whatever the
-        // driver happens to report first) - the window should never be
-        // alpha-composited against the desktop behind it. Every frame's alpha
-        // channel already ends up 1.0 by the time it reaches the swapchain, but
-        // leaving the *declared* mode to chance still lets Windows' compositor
-        // treat this surface as alpha-aware for its own purposes - the likely
-        // cause of the Alt-Tab/taskbar live thumbnail blinking. Opaque is
-        // virtually always supported for a desktop swapchain, but fall back to
-        // whatever's first if it somehow isn't.
-        alpha_mode: if surface_caps.alpha_modes.contains(&wgpu::CompositeAlphaMode::Opaque) {
-            wgpu::CompositeAlphaMode::Opaque
-        } else {
-            surface_caps.alpha_modes[0]
-        },
-        view_formats: vec![],
-        // 1 meant the CPU couldn't start a new frame until the GPU had
-        // actually finished presenting the last one - get_current_texture()
-        // was blocking on that every frame (~2.5ms/frame). 3 lets the CPU
-        // queue further ahead instead of stalling there, for a few extra ms of
-        // input latency - a standard tradeoff.
-        desired_maximum_frame_latency: 3,
-    };
-
-    surface.configure(&device, &config);
-    log::info!("surface: {}x{}, {:?}, {:?} of {:?}", config.width, config.height, config.format, config.present_mode, surface_caps.present_modes);
 
     // G L Y P H O N
     let cache = Cache::new(&device);
@@ -254,7 +163,7 @@ impl Renderer {
         push_constant_ranges: &[],
     });
     // OpenGL can't clamp a depth bias - see docs/graphics_backend.md.
-    let can_clamp_bias = adapter.get_downlevel_capabilities().flags.contains(wgpu::DownlevelFlags::DEPTH_BIAS_CLAMP);
+    let can_clamp_bias = gpu.downlevel.contains(wgpu::DownlevelFlags::DEPTH_BIAS_CLAMP);
     if !can_clamp_bias {
         log::info!("this GPU can't clamp a depth bias ({backend}) - shadows without a slope bias");
     }
@@ -296,11 +205,10 @@ impl Renderer {
     let culling = crate::rendering::render_pipeline::culling::Culling::new(&device);
     let gpu_timer = crate::core::tooling::gpu_timer::GpuTimer::new(&device, &queue);
 
-    Ok(Renderer {
-      surface,
-      device,
-      queue,
-      config,
+    Renderer {
+      device: device.clone(),
+      queue: queue.clone(),
+      screen: config.clone(),
       depth_texture,
       depth_render,
       blur,
@@ -338,21 +246,7 @@ impl Renderer {
       prepared_from: environment.clone(),
       environment,
       prepared_environment,
-      backend,
       targets: HashMap::new(),
-    })
-  }
-
-  /// Vsync on: frames wait for the screen's refresh (no tearing, no GPU
-  /// running flat out on a menu). Off: as many frames as the GPU can make -
-  /// for measuring real throughput, or a player who wants it. On by default;
-  /// can change while the game runs.
-  pub fn set_vsync(&mut self, vsync: bool) {
-    let present_mode = Self::present_mode(vsync);
-    if self.config.present_mode != present_mode {
-      log::info!("present mode: {present_mode:?}");
-      self.config.present_mode = present_mode;
-      self.surface.configure(&self.device, &self.config);
     }
   }
 
@@ -367,36 +261,23 @@ impl Renderer {
     self.culling.enabled
   }
 
-  pub fn vsync(&self) -> bool {
-    self.config.present_mode == Self::present_mode(true)
-  }
-
-  /// The surface's present mode for vsync on or off - wgpu's Auto modes
-  /// pick the best one this GPU supports (Fifo/FifoRelaxed on; Mailbox, which
-  /// doesn't tear, or Immediate off), so either works on every GPU.
-  fn present_mode(vsync: bool) -> wgpu::PresentMode {
-    if vsync { wgpu::PresentMode::AutoVsync } else { wgpu::PresentMode::AutoNoVsync }
-  }
-
   // Everything here is sized off the surface, so it all gets touched together -
-  // called from App::resize with whatever the new window dimensions are.
-  pub fn resize(&mut self, width: u32, height: u32) {
-    self.config.width = width;
-    self.config.height = height;
-
-    self.surface.configure(&self.device, &self.config);
-    self.depth_render.resize(&self.device, &self.config);
-    self.depth_texture = Texture::create_depth_texture(&self.device, &self.config, "depth_texture");
-    self.blur.resize(&self.device, &self.config);
+  // called from App::resize, after `gpu` was resized.
+  pub(crate) fn resize(&mut self, gpu: &Gpu) {
+    self.screen = gpu.config.clone();
+    let (width, height) = (self.screen.width, self.screen.height);
+    self.depth_render.resize(&self.device, &self.screen);
+    self.depth_texture = Texture::create_depth_texture(&self.device, &self.screen, "depth_texture");
+    self.blur.resize(&self.device, &self.screen);
     for (name, target) in self.targets.iter_mut() {
-      *target = offscreen_texture(&self.device, width.max(1), height.max(1), self.config.format, name);
+      *target = offscreen_texture(&self.device, width.max(1), height.max(1), self.screen.format, name);
     }
 
     self.glyphon.viewport.update(
       &self.queue,
       Resolution {
-          width: self.config.width,
-          height: self.config.height,
+          width: self.screen.width,
+          height: self.screen.height,
       },
     );
 
@@ -435,7 +316,7 @@ impl Renderer {
     if self.targets.contains_key(name) {
       return;
     }
-    let target = offscreen_texture(&self.device, self.config.width.max(1), self.config.height.max(1), self.config.format, name);
+    let target = offscreen_texture(&self.device, self.screen.width.max(1), self.screen.height.max(1), self.screen.format, name);
     self.targets.insert(name.to_owned(), target);
     self.shaders.set_screen_inputs(Self::screen_inputs(&self.blur, &self.targets));
   }
@@ -516,6 +397,6 @@ impl Renderer {
   /// Builds `environment` (a skybox's textures, the procedural sky...) - on
   /// the main thread, for a change made while a scene runs.
   pub(crate) fn prepare_environment(&self, environment: Environment) -> PreparedEnvironment {
-    crate::rendering::enviroment::environment::prepare_environment(&self.device, &self.queue, &self.camera_resources.bind_group_layout, &self.config, environment)
+    crate::rendering::enviroment::environment::prepare_environment(&self.device, &self.queue, &self.camera_resources.bind_group_layout, &self.screen, environment)
   }
 }

@@ -110,7 +110,7 @@ impl SceneBehaviour for TriangleScene {
             self.since_title = 0.0;
             let fps = app.time.fps();
             let vsync = if has_flag("vsync") { " | vsync" } else { "" };
-            let title = format!("triangle | {}{vsync} | {fps:.0} FPS ({:.3} ms)", app.renderer.backend(), 1000.0 / fps.max(0.001));
+            let title = format!("triangle | {}{vsync} | {fps:.0} FPS ({:.3} ms)", app.gpu.backend(), 1000.0 / fps.max(0.001));
             println!("{title}");
             app.window.set_title(&title);
         }
@@ -133,7 +133,7 @@ async fn main() {
             return;
         }
     };
-    app.renderer.set_vsync(has_flag("vsync"));
+    app.gpu.set_vsync(has_flag("vsync"));
     // The standalone triangle's size, to compare like with like.
     if let Err(error) = app.window.set_size(1280, 720) {
         eprintln!("{error}");

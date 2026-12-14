@@ -465,7 +465,8 @@ impl App {
     /// This frame's gizmos (`app.gizmos`) as the renderer's instances - see
     /// the module doc. Before the frame's drawn.
     pub(crate) fn prepare_gizmos(&mut self) {
-        let Renderer { gizmo_renderer: renderer, device, queue, config, shaders, camera_resources, .. } = &mut self.renderer;
+        let crate::core::gpu::Gpu { device, queue, config, .. } = &self.gpu;
+        let Renderer { gizmo_renderer: renderer, shaders, camera_resources, .. } = &mut self.renderer;
         renderer.clear();
         let view = self.scene_manager.cameras().filter(|cameras| cameras.has_active_camera()).map(|cameras| {
             let active = cameras.active();
@@ -555,7 +556,8 @@ impl App {
     /// game's own images), so the world's depth can hide them.
     pub(crate) fn render_gizmos(&mut self, encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView, on_screen: bool) {
         let screen = [self.window.pixel_size.width as f32, self.window.pixel_size.height as f32];
-        let Renderer { gizmo_renderer: renderer, device, queue, shaders, overlay_materials, camera_resources, light, depth_render, .. } = &mut self.renderer;
+        let crate::core::gpu::Gpu { device, queue, .. } = &self.gpu;
+        let Renderer { gizmo_renderer: renderer, shaders, overlay_materials, camera_resources, light, depth_render, .. } = &mut self.renderer;
         if renderer.drawn || renderer.is_empty() {
             return;
         }

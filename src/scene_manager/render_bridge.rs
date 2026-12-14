@@ -181,8 +181,8 @@ fn read_file_meshes(node: &mut Node, app: &App) {
 /// node's pose in its file's shared copy (see docs/instanced_parts.md), or
 /// onto its own copy of the file.
 fn apply_file_meshes(scene: &Scene, app: &mut App) {
-    let queue = &app.renderer.queue;
-    let device = &app.renderer.device;
+    let queue = &app.gpu.queue;
+    let device = &app.gpu.device;
     let drawn = &mut app.assets.models.drawn;
     let now = std::time::Instant::now();
     for node in scene.content.nodes.iter() {
@@ -355,7 +355,7 @@ fn register_instance(scene: &mut Scene, app: &mut App, pending: Pending) -> Resu
         if variant.is_some() {
             hide_meshes(scene, &node, &mut model);
         }
-        let instance_buffer = create_instance_buffer(&[], 1, &app.renderer.device, camera_position);
+        let instance_buffer = create_instance_buffer(&[], 1, &app.gpu.device, camera_position);
         app.assets.models.drawn.insert(model_ref.clone(), ModelDataInstance::new(model, instance_buffer));
     }
 
@@ -385,11 +385,11 @@ fn register_instance(scene: &mut Scene, app: &mut App, pending: Pending) -> Resu
             .map(|instance| &instance.transform)
             .collect();
         let capacity = (model.instance_count as usize).next_power_of_two();
-        model.instance_buffer = create_instance_buffer(&instances, capacity, &app.renderer.device, camera_position);
+        model.instance_buffer = create_instance_buffer(&instances, capacity, &app.gpu.device, camera_position);
     } else {
         let raw = InstanceRaw::from_transform(&transform, camera_position);
         let offset = (model.instance_count - 1) as u64 * std::mem::size_of::<InstanceRaw>() as u64;
-        app.renderer.queue.write_buffer(&model.instance_buffer, offset, bytemuck::bytes_of(&raw));
+        app.gpu.queue.write_buffer(&model.instance_buffer, offset, bytemuck::bytes_of(&raw));
     }
     Ok(())
 }

@@ -337,7 +337,7 @@ impl App {
                 .filter_map(|draw| draw.material)
                 .flat_map(|material| material.textures().cloned().collect::<Vec<_>>())
                 .collect();
-            self.assets.textures.load_missing(&self.renderer.device, &self.renderer.queue, textures.iter().map(String::as_str));
+            self.assets.textures.load_missing(&self.gpu.device, &self.gpu.queue, textures.iter().map(String::as_str));
         }
         if let Some(content) = self.scene_manager.content() {
             for draw in content.nodes.iter().flat_map(render_bridge::draws) {
@@ -675,7 +675,7 @@ impl App {
             let view_proj = nalgebra::Matrix4::from(self.renderer.camera_resources.uniform.view_proj);
             let drawn = &self.assets.models.drawn;
             let timestamps = self.renderer.gpu_timer.compute_passes(crate::core::tooling::gpu_timer::Span::Cull);
-            if !self.renderer.culling.run(&self.renderer.queue, encoder, view_proj, &list.culls, |model_ref| drawn.get(model_ref).map(|model| model.model.radius()), timestamps) {
+            if !self.renderer.culling.run(&self.gpu.queue, encoder, view_proj, &list.culls, |model_ref| drawn.get(model_ref).map(|model| model.model.radius()), timestamps) {
                 self.renderer.gpu_timer.unmark(crate::core::tooling::gpu_timer::Span::Cull);
             }
         }
@@ -789,7 +789,8 @@ impl App {
     /// drawn so far: its models' edges, then - in place of the world - its
     /// depth.
     fn draw_debug_views(&mut self, encoder: &mut wgpu::CommandEncoder) {
-        let Renderer { debug, wireframe, device, blur, depth_render, camera_resources, shadows, config, .. } = &mut self.renderer;
+        let crate::core::gpu::Gpu { device, config, .. } = &self.gpu;
+        let Renderer { debug, wireframe, blur, depth_render, camera_resources, shadows, .. } = &mut self.renderer;
         if debug.wireframe && self.scene_manager.cameras().is_some_and(|cameras| cameras.has_active_camera()) {
             wireframe.draw(device, encoder, &blur.scene_color.view, &depth_render.texture.view, &camera_resources.bind_group, &self.assets.models.drawn);
         }
@@ -820,8 +821,8 @@ impl App {
             timestamp_writes: None,
         });
         lines.draw(
-            &self.renderer.device,
-            &self.renderer.queue,
+            &self.gpu.device,
+            &self.gpu.queue,
             &mut render_pass,
             material,
             &self.renderer.camera_resources.bind_group,
@@ -851,8 +852,8 @@ impl App {
             timestamp_writes: None,
         });
         text.draw(
-            &self.renderer.device,
-            &self.renderer.queue,
+            &self.gpu.device,
+            &self.gpu.queue,
             &mut render_pass,
             material,
             &self.renderer.camera_resources.bind_group,

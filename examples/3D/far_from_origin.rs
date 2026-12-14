@@ -212,7 +212,7 @@ async fn main() {
     };
     app.window.set_title("Far from the origin");
     app.physics.set_gravity(Vector3::new(0.0, -20.0, 0.0));
-    app.renderer.set_vsync(false);
+    app.gpu.set_vsync(false);
     app.renderer.set_ambient_light([0.8, 0.8, 0.8]);
 
     // The walking example's controls.

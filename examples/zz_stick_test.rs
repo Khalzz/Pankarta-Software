@@ -52,8 +52,8 @@ async fn main() {
     // the default (AutoVsync) - to find which one blinks.
     // LATENCY=1|2|3: how many frames may queue (the engine uses 3).
     if let Some(latency) = std::env::var("LATENCY").ok().and_then(|v| v.parse().ok()) {
-        app.renderer.config.desired_maximum_frame_latency = latency;
-        app.renderer.surface.configure(&app.renderer.device, &app.renderer.config);
+        app.gpu.config.desired_maximum_frame_latency = latency;
+        app.gpu.surface.configure(&app.gpu.device, &app.gpu.config);
         eprintln!("frame latency: {latency}");
     }
     if let Ok(mode) = std::env::var("PRESENT") {
@@ -64,8 +64,8 @@ async fn main() {
             "mailbox" => wgpu::PresentMode::Mailbox,
             other => panic!("PRESENT={other}?"),
         };
-        app.renderer.config.present_mode = mode;
-        app.renderer.surface.configure(&app.renderer.device, &app.renderer.config);
+        app.gpu.config.present_mode = mode;
+        app.gpu.surface.configure(&app.gpu.device, &app.gpu.config);
         eprintln!("present mode: {mode:?}");
     }
     app.scene_manager.create_scene("main", S::new);

@@ -9,6 +9,10 @@ pub mod sign;
 
 #[tokio::main]
 async fn main() {
+    // The engine's log, shown in the settings menu (Tab) as well as the
+    // console: the sensors, the scene and what it loads. PANKARTA_LOG, when
+    // set, is used instead - see docs/engine_log.md.
+    pankarta_software::core::tooling::engine_log::set_filter("warn,physics=debug,scene=debug,assets=debug,shaders=debug,origin=debug,input=info");
     let mut app = match App::new().await {
         Ok(app) => app,
         Err(err) => {

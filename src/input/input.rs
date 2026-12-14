@@ -299,11 +299,15 @@ impl Input {
                         self.pressed_sources.push(InputSource::key(key));
                     }
                     if debug { println!("Key {} pressed", key); }
+                    if !repeat {
+                        log::trace!("key {key} pressed");
+                    }
                 }
                 Event::KeyUp { keycode: Some(key), keymod, .. } => {
                     self.typed.push(Self::typed_key(key, keymod, false, false));
                     self.raw.keys_down.remove(&key.to_string().to_uppercase());
                     if debug { println!("Key {} released", key); }
+                    log::trace!("key {key} released");
                 }
                 Event::TextInput { text, .. } => {
                     self.typed.push(TypedInput::Text(text));
@@ -346,13 +350,15 @@ impl Input {
                     // `which` is a device index here (not an instance id).
                     if let Ok(controller) = self.controller_subsystem.open(which) {
                         let instance_id = controller.instance_id();
-                        println!("Controller connected: {}", controller.name());
+                        log::info!("controller connected: {}", controller.name());
                         self.controllers.insert(instance_id, controller);
                     }
                 }
                 Event::ControllerDeviceRemoved { which, .. } => {
                     // `which` is the instance id here (not a device index).
-                    self.controllers.remove(&which);
+                    if let Some(controller) = self.controllers.remove(&which) {
+                        log::info!("controller disconnected: {}", controller.name());
+                    }
                 }
                 // Joysticks that aren't gamepads - a gamepad is a joystick
                 // too, but it's handled as a controller above (and its joystick
@@ -366,7 +372,7 @@ impl Input {
                 Event::JoyDeviceRemoved { which, .. } => {
                     // `which` is the instance id here.
                     if let Some((_, name)) = self.joysticks.remove(&which) {
-                        println!("Joystick disconnected: {name}");
+                        log::info!("joystick disconnected: {name}");
                         self.raw.joystick_buttons_down.retain(|(device, _)| *device != name);
                         self.raw.joystick_axes.retain(|(device, _), _| *device != name);
                         self.raw.joystick_hats.retain(|(device, _), _| *device != name);
@@ -460,7 +466,7 @@ impl Input {
     fn open_joystick(&mut self, index: u32) {
         let Ok(joystick) = self.joystick_subsystem.open(index) else { return };
         let name = joystick.name();
-        println!("Joystick connected: {name} ({} axes, {} buttons, {} hats)", joystick.num_axes(), joystick.num_buttons(), joystick.num_hats());
+        log::info!("joystick connected: {name} ({} axes, {} buttons, {} hats)", joystick.num_axes(), joystick.num_buttons(), joystick.num_hats());
         for axis in 0..joystick.num_axes() {
             if let Ok(value) = joystick.axis(axis) {
                 self.raw.joystick_axes.insert((name.clone(), axis), joystick_axis_value(value));

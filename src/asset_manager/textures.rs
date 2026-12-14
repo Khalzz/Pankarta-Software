@@ -109,5 +109,6 @@ pub(crate) fn load_texture_file(path: &str, device: &Device, queue: &Queue, layo
             wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&texture.sampler) },
         ],
     });
+    log::debug!("texture \"{path}\" loaded");
     Ok(ModelTexture { texture, bind_group })
 }

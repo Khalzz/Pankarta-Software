@@ -305,8 +305,10 @@ pub(crate) fn load_scene_model(app: &mut App, load: &ModelLoad, variant: Option<
     }
     if !app.assets.models.is_loaded(&base_key) {
         let bind_group_layout = Mesh::create_bind_group_layout(&app.gpu.device);
+        let started = std::time::Instant::now();
         let model = load.load(&app.gpu.device, &app.gpu.queue, &bind_group_layout)
             .map_err(|e| format!("failed to load model '{base_key}': {e}"))?;
+        log::debug!("model \"{base_key}\" loaded: {:.0} ms", started.elapsed().as_secs_f64() * 1000.0);
         app.assets.models.scene_owned.insert(base_key.clone());
         if variant.is_none() {
             return Ok(model);

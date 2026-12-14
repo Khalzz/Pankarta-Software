@@ -32,6 +32,7 @@ impl SoundCache {
         }
         match read_clip(&key) {
             Ok(clip) => {
+                log::debug!("sound \"{key}\" loaded");
                 self.loaded.insert(key, clip.clone());
                 Ok(clip)
             }

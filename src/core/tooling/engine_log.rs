@@ -1,9 +1,11 @@
 //! The engine log - what the engine says in the console when asked to with
-//! the `PANKARTA_LOG` environment variable (`warn`, `info` or `debug`). See
-//! docs/engine_log.md.
+//! the `PANKARTA_LOG` environment variable: a level for everything (`warn`,
+//! `info`, `debug`, `trace`), and one per system (`physics=debug`), e.g.
+//! `PANKARTA_LOG=warn,physics=debug,scene=trace`. See docs/engine_log.md.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::str::FromStr;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -15,29 +17,164 @@ pub const VARIABLE: &str = "PANKARTA_LOG";
 /// How often one place in the code can repeat its warning.
 const REPEAT_EVERY: Duration = Duration::from_secs(1);
 
-/// Starts it, if `PANKARTA_LOG` asks for it - the first time only. A logger
-/// the game installed before making its `App` stays, and gets the engine's
-/// messages instead.
+/// How many of the last lines `recent` keeps.
+const KEPT_LINES: usize = 500;
+
+/// What the game asked for in code (see `set_filter`), for when
+/// `PANKARTA_LOG` isn't set.
+static GAME_FILTER: OnceLock<String> = OnceLock::new();
+
+/// The last lines shown, oldest first - see `recent`.
+static RECENT: Mutex<VecDeque<LogLine>> = Mutex::new(VecDeque::new());
+/// How many lines have been shown since the start - see `written`.
+static WRITTEN: AtomicU64 = AtomicU64::new(0);
+
+/// The game's own log setting, as `PANKARTA_LOG` would give it
+/// (`"warn,physics=debug"`) - what it logs with when the variable isn't set,
+/// so a game can have its log (and show it, see `recent`) without the
+/// variable. Call it before `App::new`. Only the first call counts.
+pub fn set_filter(filter: &str) {
+    let _ = GAME_FILTER.set(filter.to_owned());
+}
+
+/// A line the log showed - see `recent`.
+#[derive(Clone, Debug)]
+pub struct LogLine {
+    /// Seconds since the app was made.
+    pub seconds: f32,
+    pub level: Level,
+    /// The system it's from (`physics`, `scene`...), another crate's name, or
+    /// the target a game gave it - see docs/engine_log.md.
+    pub system: String,
+    pub text: String,
+}
+
+/// The last lines the log showed (up to 500), oldest first - for a game to
+/// show its log itself. Empty while the log is off.
+pub fn recent() -> Vec<LogLine> {
+    RECENT.lock().map(|lines| lines.iter().cloned().collect()).unwrap_or_default()
+}
+
+/// How many lines the log has shown since the start - it moving on says
+/// `recent` has new ones.
+pub fn written() -> u64 {
+    WRITTEN.load(Ordering::Relaxed)
+}
+
+/// Forgets the lines `recent` keeps (`written` keeps counting).
+pub fn clear_recent() {
+    if let Ok(mut lines) = RECENT.lock() {
+        lines.clear();
+    }
+}
+
+/// `line` into what `recent` keeps.
+fn keep(line: LogLine) {
+    let Ok(mut lines) = RECENT.lock() else { return };
+    if lines.len() == KEPT_LINES {
+        lines.pop_front();
+    }
+    lines.push_back(line);
+    WRITTEN.fetch_add(1, Ordering::Relaxed);
+}
+
+/// Starts it, if `PANKARTA_LOG` or `set_filter` asks for it - the first time
+/// only. A logger the game installed before making its `App` stays, and gets
+/// the engine's messages instead.
 pub(crate) fn start() {
     static STARTED: OnceLock<()> = OnceLock::new();
     STARTED.get_or_init(|| {
-        let Ok(text) = std::env::var(VARIABLE) else { return };
-        let Ok(level) = LevelFilter::from_str(text.trim()) else {
-            eprintln!("{VARIABLE}: \"{text}\" isn't a level - use off, error, warn, info or debug");
-            return;
+        let Some(text) = std::env::var(VARIABLE).ok().or_else(|| GAME_FILTER.get().cloned()) else { return };
+        let filter = match Filter::parse(&text) {
+            Ok(filter) => filter,
+            Err(problem) => {
+                eprintln!("{VARIABLE}: {problem} - e.g. \"warn,physics=debug\" (levels: off, error, warn, info, debug, trace)");
+                return;
+            }
         };
-        if level == LevelFilter::Off {
+        let most = filter.most();
+        if most == LevelFilter::Off {
             return;
         }
-        let logger = EngineLog { level, started: Instant::now(), repeats: Mutex::default() };
+        let logger = EngineLog { filter, started: Instant::now(), repeats: Mutex::default() };
         if log::set_boxed_logger(Box::new(logger)).is_ok() {
-            log::set_max_level(level);
+            log::set_max_level(most);
         }
     });
 }
 
+/// Which messages are shown: a level for the engine's systems, and one for
+/// any system (or other crate, or a game's own target) named.
+#[derive(Debug, PartialEq)]
+struct Filter {
+    everything: LevelFilter,
+    named: HashMap<String, LevelFilter>,
+}
+
+impl Filter {
+    /// `text`: levels separated by commas - one alone for everything
+    /// (`warn` if none), `name=level` for a system.
+    fn parse(text: &str) -> Result<Self, String> {
+        let mut filter = Filter { everything: LevelFilter::Warn, named: HashMap::new() };
+        for part in text.split(',').map(str::trim).filter(|part| !part.is_empty()) {
+            let level = |text: &str| LevelFilter::from_str(text.trim()).map_err(|_| format!("\"{}\" isn't a level", text.trim()));
+            match part.split_once('=') {
+                Some((name, value)) => {
+                    filter.named.insert(name.trim().to_lowercase(), level(value)?);
+                }
+                None => filter.everything = level(part)?,
+            }
+        }
+        Ok(filter)
+    }
+
+    /// The most anything is shown at.
+    fn most(&self) -> LevelFilter {
+        self.named.values().copied().fold(self.everything, Ord::max)
+    }
+
+    /// What's shown of `target` (a message's): its system's level if named,
+    /// else the engine's level - for another crate, only from `warn` up
+    /// (below that the libraries, wgpu's, would bury everything else).
+    fn level_of(&self, target: &str) -> LevelFilter {
+        let (system, engine) = system_of(target);
+        if let Some(level) = self.named.get(system) {
+            return *level;
+        }
+        if engine { self.everything } else { self.everything.min(LevelFilter::Warn) }
+    }
+}
+
+/// The system a message comes from (and whether it's the engine's): the
+/// engine's from its module (`physics`, `scene`, `assets`, `shaders`...),
+/// anything else's from its target's first part - another crate's name, or
+/// the target a game gave it (`log::debug!(target: "missiles", ...)`).
+fn system_of(target: &str) -> (&str, bool) {
+    let mut parts = target.split("::");
+    let first = parts.next().unwrap_or_default();
+    if first != env!("CARGO_CRATE_NAME") {
+        return (first, false);
+    }
+    let system = match parts.next().unwrap_or("core") {
+        "scene_manager" => "scene",
+        "asset_manager" => "assets",
+        "world_origin" => "origin",
+        "core" => match parts.next().unwrap_or("app") {
+            "shader_library" => "shaders",
+            "graphics_backend" => "gpu",
+            "tooling" => match parts.next().unwrap_or_default() {
+                "engine_log" | "profile" | "gpu_timer" => "perf",
+                _ => "tooling",
+            },
+            other => other,
+        },
+        other => other,
+    };
+    (system, true)
+}
+
 struct EngineLog {
-    level: LevelFilter,
+    filter: Filter,
     started: Instant,
     /// When each place that warns last did, and how many it's held since.
     repeats: Mutex<HashMap<(String, u32), (Instant, u32)>>,
@@ -66,11 +203,9 @@ impl EngineLog {
 }
 
 impl Log for EngineLog {
-    /// The engine's own messages at the level asked for; the libraries'
-    /// (wgpu's) only from `warn` up - below that they'd bury everything else.
+    /// What `Filter::level_of` lets through.
     fn enabled(&self, metadata: &Metadata) -> bool {
-        let engine = metadata.target().split("::").next() == Some(env!("CARGO_CRATE_NAME"));
-        metadata.level() <= if engine { self.level } else { self.level.min(LevelFilter::Warn) }
+        metadata.level() <= self.filter.level_of(metadata.target())
     }
 
     fn log(&self, record: &Record) {
@@ -88,8 +223,10 @@ impl Log for EngineLog {
         let more = if held > 0 { format!(" (and {held} more since the last one)") } else { String::new() };
         let seconds = self.started.elapsed().as_secs_f32();
         let level = record.level().as_str().to_lowercase();
-        let target = record.target().split("::").next().unwrap_or_default();
-        eprintln!("[{seconds:9.3}s {level:5} {target}] {}{more}", record.args());
+        let (system, _) = system_of(record.target());
+        let text = format!("{}{more}", record.args());
+        eprintln!("[{seconds:9.3}s {level:5} {system}] {text}");
+        keep(LogLine { seconds, level: record.level(), system: system.to_owned(), text });
     }
 
     fn flush(&self) {}
@@ -296,7 +433,31 @@ mod tests {
     use super::*;
 
     fn logger(level: LevelFilter) -> EngineLog {
-        EngineLog { level, started: Instant::now(), repeats: Mutex::default() }
+        EngineLog { filter: Filter { everything: level, named: HashMap::new() }, started: Instant::now(), repeats: Mutex::default() }
+    }
+
+    #[test]
+    fn a_named_system_has_its_own_level() {
+        let filter = Filter::parse("info, physics=debug ,scene=trace,wgpu=error,missiles=debug").unwrap();
+        assert_eq!(filter.level_of("pankarta_software::physics::world"), LevelFilter::Debug);
+        assert_eq!(filter.level_of("pankarta_software::scene_manager::scene"), LevelFilter::Trace);
+        assert_eq!(filter.level_of("pankarta_software::audio::audio"), LevelFilter::Info);
+        assert_eq!(filter.level_of("wgpu_core::device"), LevelFilter::Warn);
+        assert_eq!(filter.level_of("wgpu::backend"), LevelFilter::Error);
+        assert_eq!(filter.level_of("missiles"), LevelFilter::Debug);
+        assert_eq!(filter.most(), LevelFilter::Trace);
+        // Systems only: everything else stays at warn.
+        assert_eq!(Filter::parse("physics=debug").unwrap().level_of("pankarta_software::ui::ui"), LevelFilter::Warn);
+        assert!(Filter::parse("physics=loud").is_err());
+    }
+
+    #[test]
+    fn systems_are_named_by_module() {
+        assert_eq!(system_of("pankarta_software::core::shader_library"), ("shaders", true));
+        assert_eq!(system_of("pankarta_software::core::tooling::engine_log"), ("perf", true));
+        assert_eq!(system_of("pankarta_software::asset_manager::models"), ("assets", true));
+        assert_eq!(system_of("pankarta_software::world_origin"), ("origin", true));
+        assert_eq!(system_of("project_skies::prefabs::missile"), ("project_skies", false));
     }
 
     #[test]

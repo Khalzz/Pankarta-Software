@@ -266,6 +266,7 @@ impl App {
     /// engine::audio::audio. Nothing plays when the file can't be read (said
     /// once) or there's no audio device.
     pub fn play_sound(&mut self, path: &str) -> Sound<'_> {
+        log::trace!(target: concat!(env!("CARGO_CRATE_NAME"), "::audio"), "playing \"{path}\"");
         match self.assets.sounds.load_for_playing(path) {
             Some(clip) => self.audio.play(clip),
             None => self.audio.nothing(),
@@ -567,6 +568,8 @@ impl App {
         self.gizmos.shift_origin(shift);
         self.visuals.render_sets.shift_origin(&self.gpu.device, shift);
         self.origin.record_shift(shift);
+        let origin = self.origin.origin();
+        log::debug!(target: concat!(env!("CARGO_CRATE_NAME"), "::world_origin"), "moved everything by ({:.0}, {:.0}, {:.0}) - local (0, 0, 0) is now ({:.0}, {:.0}, {:.0}) in the world", shift.x, shift.y, shift.z, origin.x, origin.y, origin.z);
         scene.run_origin_shift(self, shift);
     }
 

@@ -178,7 +178,7 @@ impl LoadReporter {
     fn end_current(&self) {
         if let Some((what, started)) = self.current.borrow_mut().take() {
             let took = started.elapsed();
-            println!("[load {}] {what}: {:.0} ms", self.scene, took.as_secs_f64() * 1000.0);
+            log::trace!("[load {}] {what}: {:.0} ms", self.scene, took.as_secs_f64() * 1000.0);
             self.timings.borrow_mut().push((what, took));
             self.done.set(self.done.get() + 1);
             let _ = self.progress.send(self.done.get());
@@ -189,9 +189,9 @@ impl LoadReporter {
         self.end_current();
         let mut timings = self.timings.borrow().clone();
         timings.sort_by(|a, b| b.1.cmp(&a.1));
-        println!("[load {}] background load done in {:.0} ms - slowest:", self.scene, self.started.elapsed().as_secs_f64() * 1000.0);
+        log::info!("[load {}] background load done in {:.0} ms - slowest:", self.scene, self.started.elapsed().as_secs_f64() * 1000.0);
         for (what, took) in timings.iter().take(5) {
-            println!("[load {}]   {:>7.0} ms  {what}", self.scene, took.as_secs_f64() * 1000.0);
+            log::info!("[load {}]   {:>7.0} ms  {what}", self.scene, took.as_secs_f64() * 1000.0);
         }
     }
 }

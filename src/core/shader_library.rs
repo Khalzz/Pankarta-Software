@@ -1053,7 +1053,7 @@ impl ShaderLibrary {
             .map(|(name, _)| name.clone())
             .collect();
         for name in changed {
-            println!("Shader \"{name}\" changed - building it again");
+            log::info!("shader \"{name}\" changed - building it again");
             self.forget(&name);
         }
     }
@@ -1110,7 +1110,11 @@ impl ShaderLibrary {
     fn ensure_built(&mut self, name: &str) -> Result<&ShaderSettings, String> {
         if !self.built.contains_key(name) {
             let _timed = crate::core::tooling::profile::named_scope(|| format!("shader build \"{name}\""));
+            let started = std::time::Instant::now();
             let built = self.build(name).map_err(|problem| Failure { problem, watch: self.watch_of(name) });
+            if built.is_ok() {
+                log::debug!("shader \"{name}\" built: {:.0} ms", started.elapsed().as_secs_f64() * 1000.0);
+            }
             self.built.insert(name.to_owned(), built);
         }
         match &self.built[name] {

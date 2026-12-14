@@ -233,6 +233,7 @@ impl Scene {
 
     fn spawn_one(&mut self, app: &mut App, mut node: Node) -> Result<SceneChanges, String> {
         let id = node.id.clone();
+        log::trace!("spawned node \"{id}\"");
         if let Some(parent) = node
             .get_property::<Parent>()
             .filter(|parent| parent.space == Space::Local)
@@ -320,6 +321,10 @@ impl Scene {
         }
         let mut ids = vec![id.to_owned()];
         ids.extend(self.content.nodes.descendants_of(id));
+        match ids.len() {
+            1 => log::trace!("despawned node \"{id}\""),
+            count => log::trace!("despawned node \"{id}\" and its {} children", count - 1),
+        }
         for id in ids {
             if self.content.nodes.remove(&id).is_none() {
                 continue;

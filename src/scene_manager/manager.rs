@@ -70,6 +70,7 @@ impl SceneManager {
     /// scene stays on screen, frozen, until it's loaded.
     pub fn open_scene(&mut self, name: &str) {
         if self.factories.contains_key(name) {
+            log::debug!("opening scene \"{name}\"");
             self.requested = Some(OpenRequest::Named(name.to_owned()));
         } else {
             eprintln!("SceneManager::open_scene: no scene registered named '{name}'");
@@ -94,6 +95,7 @@ impl SceneManager {
             || self.preload_requests.iter().any(|requested| requested == name)
             || self.switching.as_ref().is_some_and(|(opening, _)| opening == name);
         if !already {
+            log::debug!("preloading scene \"{name}\"");
             self.preload_requests.push(name.to_owned());
         }
     }

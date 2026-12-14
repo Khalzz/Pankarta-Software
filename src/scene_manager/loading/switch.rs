@@ -169,7 +169,7 @@ impl SceneManager {
             let _timed = crate::core::tooling::profile::scope("on_spawn");
             scene.run_on_spawn(app);
         }
-        println!("[load {}] starting the scene: {:.0} ms", app.scene_manager.active, started.elapsed().as_secs_f64() * 1000.0);
+        log::info!("[load {}] starting the scene: {:.0} ms", app.scene_manager.active, started.elapsed().as_secs_f64() * 1000.0);
 
         scene.ensure_camera(app);
         // Re-baseline the frame clock, so the first delta_time the scene sees

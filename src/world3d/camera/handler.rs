@@ -206,6 +206,9 @@ impl SceneCameras {
     /// Returns false (no-op) if there's no such camera.
     pub fn select_camera(&mut self, name: &str) -> bool {
         if self.cameras.contains_key(name) {
+            if self.active != name {
+                log::debug!(target: concat!(env!("CARGO_CRATE_NAME"), "::scene_manager"), "camera \"{name}\" selected");
+            }
             self.active = name.to_owned();
             true
         } else {

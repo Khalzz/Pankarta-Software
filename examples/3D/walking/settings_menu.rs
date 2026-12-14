@@ -1,6 +1,8 @@
 //! The settings menu, opened and closed with Tab: the shadow settings on the
-//! left, the engine's frame times on the right. Built from the engine's UI
-//! widgets (card, dropdown, toggle, scrollable, text).
+//! left, the engine's frame times in the middle, and the engine's log on the
+//! right (what main.rs set it to show - the sensors, the scene, what it
+//! loads - newest first, by system). Built from the engine's UI widgets
+//! (card, dropdown, toggle, scrollable, text).
 //!
 //! The renderer holds the settings: a dropdown or toggle changes them there,
 //! and `update` shows them back every frame, so the keys (1-7, F6, F7) and
@@ -11,11 +13,11 @@
 //! ms per frame. CPU times are the engine's sections (`profile::scope`); GPU
 //! times are its steps, timed with timestamp queries on some of the frames.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use pankarta_software::input::clipboard::set_clipboard;
 use pankarta_software::prelude::*;
-use pankarta_software::core::tooling::engine_log::FrameStats;
+use pankarta_software::core::tooling::engine_log::{self, FrameStats};
 use pankarta_software::core::tooling::profile;
 use pankarta_software::ui::ui_node::UiNode;
 use pankarta_software::ui::ui_transform::{Anchor, Orientation, PositionValue, SizeValue};
@@ -43,6 +45,15 @@ fn sort_label(biggest_first: bool) -> &'static str {
 
 /// Lines the frame times have room for.
 const TIME_LINES: usize = 100;
+
+/// Lines the log has room for - the newest.
+const LOG_LINES: usize = 150;
+
+/// What the log can be narrowed to: everything, or one system's lines.
+const LOG_SYSTEMS: [&str; 8] = ["All", "physics", "scene", "assets", "shaders", "origin", "input", "perf"];
+
+/// Which of LOG_SYSTEMS the log shows.
+static LOG_SYSTEM: AtomicUsize = AtomicUsize::new(0);
 
 /// The dropdowns, in the order of ShadowChoice's settings (the keys 1-7).
 const SETTINGS: [&str; 7] = ["Resolution", "Softness", "Blur", "Distance", "Maps", "Nearest map", "Filter"];
@@ -144,13 +155,36 @@ pub fn menu_node(app: &App, choice: &ShadowChoice) -> Node {
                 })))
         .set_child("lines", lines);
 
+    let mut log_list = scrollable(&ScrollableStyle::default().size(SizeValue::Pixels(560.0), SizeValue::Pixels(520.0)).gap(2.0));
+    for line in 0..LOG_LINES {
+        log_list = log_list.set_child(format!("line{line}"), text("", &body()).set_size(SizeValue::Pixels(530.0), SizeValue::Fit));
+    }
+    let log = card(&CardStyle::default())
+        .set_child("title", text("Log", &heading()))
+        .set_child("system", row("Show", dropdown(&LOG_SYSTEMS, 0, &DropdownStyle::default().width(170.0))
+            .on_select(|_node, _scene, _app, index| LOG_SYSTEM.store(index, Ordering::Relaxed))))
+        .set_child("actions", UiNode::container()
+            .set_orientation(Orientation::Horizontal)
+            .set_gap(10.0)
+            .set_child("clear", button("Clear", &ButtonStyle::default().width(120.0))
+                .on_click(|_node, _scene, _app| engine_log::clear_recent()))
+            .set_child("copy", button("Copy all", &ButtonStyle::default().width(120.0))
+                .on_click(|_node, _scene, app| {
+                    let mut lines = log_lines();
+                    lines.reverse();
+                    set_clipboard(&lines.join("\n"));
+                    show_toast(app, "Log copied", &ToastStyle::info());
+                })))
+        .set_child("lines", log_list);
+
     let root = UiNode::container()
         .set_position(PositionValue::Center(0.0), PositionValue::Center(0.0))
         .set_orientation(Orientation::Horizontal)
         .set_child_anchor(Anchor::Start, Anchor::Start)
         .set_gap(24.0)
         .set_child("settings", settings)
-        .set_child("times", times);
+        .set_child("times", times)
+        .set_child("log", log);
     Node::new(MENU).with_property(UiLayer::new(root).z_index(50).blocks_input(true).visible(false))
 }
 
@@ -198,6 +232,30 @@ pub fn update_menu(scene: &mut Scene, app: &App, choice: &ShadowChoice) {
             label.set_text(lines.get(index).map_or("", String::as_str));
         }
     }
+    if let Some(node) = layer.get_mut("log/system/widget") {
+        node.set_dropdown_selected(LOG_SYSTEM.load(Ordering::Relaxed));
+    }
+    let lines = log_lines();
+    for index in 0..LOG_LINES {
+        if let Some(label) = layer.label_mut(&format!("log/lines/line{index}")) {
+            label.set_text(lines.get(index).map_or("", String::as_str));
+        }
+    }
+}
+
+/// What the log shows: the engine log's last lines of the system picked,
+/// newest first.
+fn log_lines() -> Vec<String> {
+    let system = LOG_SYSTEMS[LOG_SYSTEM.load(Ordering::Relaxed)];
+    let lines: Vec<String> = engine_log::recent().iter().rev()
+        .filter(|line| system == "All" || line.system == system)
+        .take(LOG_LINES)
+        .map(|line| format!("{:7.1}s  {:5}  {}  {}", line.seconds, line.level.as_str().to_lowercase(), line.system, line.text))
+        .collect();
+    if lines.is_empty() {
+        return vec![if engine_log::written() == 0 { "Nothing logged yet - walk into a sensor." } else { "Nothing from this system yet." }.to_owned()];
+    }
+    lines
 }
 
 /// What the times list shows: the shadows' cost first, then every GPU step

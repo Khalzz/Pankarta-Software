@@ -559,6 +559,6 @@ In-depth docs, in [docs/](docs/):
 - [camera_relative.md](docs/camera_relative.md): world, local and camera-relative positions, and what a shader that reads the instance matrix itself must do
 - [sign_glass.md](docs/sign_glass.md): a custom shader drawing a sign seen only through a glass
 - [animation_tracks.md](docs/animation_tracks.md): animation
-- [engine_log.md](docs/engine_log.md): the engine's log (`PANKARTA_LOG`), and what its shadow and material counts mean
+- [engine_log.md](docs/engine_log.md): the engine's log (`PANKARTA_LOG`), per system (`physics=debug` for sensors, `scene=trace` for spawns), the game's own channels, and what its shadow and material counts mean
 - [shadow_quality.md](docs/shadow_quality.md): why shadow edges look stepped, and how to set `Shadows` (texel size, `softness`, `blur`)
 - [graphics_backend.md](docs/graphics_backend.md): why `Auto` picks DirectX 12 on Windows (Vulkan shows old frames there), and what changed so OpenGL runs

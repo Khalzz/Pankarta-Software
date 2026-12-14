@@ -570,6 +570,12 @@ impl PhysicsWorld {
             let mut entered: Vec<&String> = now.difference(inside).collect();
             exited.sort();
             entered.sort();
+            for other in &exited {
+                log::debug!("sensor \"{id}\": \"{other}\" left");
+            }
+            for other in &entered {
+                log::debug!("sensor \"{id}\": \"{other}\" entered");
+            }
             let event = |other: &String, change| SensorEvent { sensor: id.clone(), other: other.clone(), change };
             self.sensor_events.extend(exited.into_iter().map(|other| event(other, SensorChange::Exited)));
             self.sensor_events.extend(entered.into_iter().map(|other| event(other, SensorChange::Entered)));

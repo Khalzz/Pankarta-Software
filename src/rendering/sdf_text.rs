@@ -259,7 +259,7 @@ impl SdfText {
         });
 
         Self {
-            material: Material::shader(crate::rendering::shader_library::SDF_TEXT),
+            material: Material::shader(crate::core::shader_library::SDF_TEXT),
             uniform_buffer,
             bind_group,
             atlas,

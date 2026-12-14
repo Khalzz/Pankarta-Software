@@ -14,14 +14,14 @@
 
 use nalgebra::{Matrix4, Vector2, Vector3, Vector4};
 
-use crate::app::App;
+use crate::core::app::App;
 use crate::rendering::gizmos::gizmos::{GizmoColor, GizmoParts, LineGizmo, Shape};
 use crate::rendering::gizmos::icons::{ATLAS_SIZE, FIELD_SIZE, REF_SIZE};
 use crate::rendering::models::textures::Texture;
 use crate::rendering::render_pipeline::render_pass::{color_attachment, depth_attachment};
 use crate::rendering::renderer::Renderer;
 use crate::rendering::sdf_text::{srgb_to_linear, SdfText, TextFrame};
-use crate::rendering::shader_library::Overlay;
+use crate::core::shader_library::Overlay;
 use crate::common::fonts::Font;
 
 /// The material the gizmos' text is drawn with (see App::set_up_materials).

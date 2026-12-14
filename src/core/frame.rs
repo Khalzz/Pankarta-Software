@@ -5,7 +5,7 @@
 //! - `Scene` - the models whose material draws in that pass ("opaque" starts
 //!   the frame: it clears, and draws the sky; "transparent" is the see-through
 //!   meshes; any other name is a pass for the game's own shaders - see
-//!   engine::rendering::shader_library);
+//!   engine::core::shader_library);
 //! - `CopyDepth` - snapshots the depth so far, for passes after it whose
 //!   shaders read it (`reads: [Depth]` - water fading with depth, say);
 //! - `Particles` - smoke, flares, explosions, trails;
@@ -19,7 +19,7 @@
 //! - `Lines`/`Text` - a named set of thick lines or SDF text;
 //! - `Ui` - one layer of the UI;
 //! - `Fullscreen` - a Fullscreen shader run over the whole of the current
-//!   target, by material name (see engine::rendering::shader_library) - how
+//!   target, by material name (see engine::core::shader_library) - how
 //!   the world gets onto the screen (engine/blit, or a game's own);
 //! - `Custom` - anything else, as code given the encoder and the target.
 //!
@@ -29,7 +29,7 @@
 //! too (see engine::rendering::render_sets); passes, targets and full-screen
 //! shaders are still the engine's, by name.
 
-use crate::app::App;
+use crate::core::app::App;
 use crate::ui::render::pass::UiPass;
 
 /// A step's code, for `FrameStep::Custom`: the app, this frame's encoder,
@@ -96,7 +96,7 @@ impl FramePlan {
             .scene("opaque")
             .scene("transparent")
             .particles()
-            .fullscreen(crate::rendering::shader_library::BLIT)
+            .fullscreen(crate::core::shader_library::BLIT)
             .nodes_3d()
             .nodes_2d()
             .ui(UiPass::All)

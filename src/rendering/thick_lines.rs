@@ -168,7 +168,7 @@ impl ThickLines {
             entries: &[wgpu::BindGroupEntry { binding: 0, resource: uniform_buffer.as_entire_binding() }],
         });
         Self {
-            material: Material::shader(crate::rendering::shader_library::THICK_LINES),
+            material: Material::shader(crate::core::shader_library::THICK_LINES),
             uniform_buffer,
             uniform_bind_group,
             static_buffer: None,

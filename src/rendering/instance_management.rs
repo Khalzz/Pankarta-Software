@@ -13,7 +13,7 @@ pub struct InstanceData {
     /// node.
     pub node: String,
     /// The shader it's drawn with (its mesh's or model's `Material`) - see
-    /// engine::rendering::shader_library.
+    /// engine::core::shader_library.
     pub material: String,
     /// Its file's meshes drawn with materials of their own (see
     /// `Material::meshes`): by mesh name, each one's material instance.

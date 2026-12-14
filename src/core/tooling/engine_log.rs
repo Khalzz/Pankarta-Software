@@ -145,8 +145,8 @@ pub(crate) struct FrameLog {
     pub cpu: CpuTimes,
     /// GPU time of the timed passes (see tooling::gpu_timer), summed over
     /// the frames measured, and how many those were - per pass.
-    gpu: [f64; crate::tooling::gpu_timer::SPANS],
-    gpu_frames: [u32; crate::tooling::gpu_timer::SPANS],
+    gpu: [f64; crate::core::tooling::gpu_timer::SPANS],
+    gpu_frames: [u32; crate::core::tooling::gpu_timer::SPANS],
     frames: u32,
     slow: u32,
     gpu_steps: Vec<(String, f64)>,
@@ -192,7 +192,7 @@ impl FrameLog {
         }
     }
 
-    pub fn add_gpu(&mut self, times: [Option<f64>; crate::tooling::gpu_timer::SPANS]) {
+    pub fn add_gpu(&mut self, times: [Option<f64>; crate::core::tooling::gpu_timer::SPANS]) {
         for (span, time) in times.iter().enumerate() {
             if let Some(time) = time {
                 self.gpu[span] += time;
@@ -204,7 +204,7 @@ impl FrameLog {
     /// Counts the frame that just ended - says so if it was slow, and every
     /// second what the engine did (see FrameStats).
     pub fn end_frame(&mut self) {
-        let measuring = crate::tooling::profile::is_enabled();
+        let measuring = crate::core::tooling::profile::is_enabled();
         if !log::log_enabled!(Level::Warn) && !measuring {
             return;
         }
@@ -230,7 +230,7 @@ impl FrameLog {
                     ("particles", per_frame(self.cpu.particles)),
                     ("ui", per_frame(self.cpu.ui)),
                 ],
-                cpu_sections: crate::tooling::profile::take(self.frames),
+                cpu_sections: crate::core::tooling::profile::take(self.frames),
                 gpu_steps: self.gpu_steps.iter().map(|(name, time)| (name.clone(), time / step_frames)).collect(),
                 still_shadow_maps: self.still_maps,
                 restored_shadow_maps: self.restored_maps,
@@ -265,7 +265,7 @@ impl FrameLog {
         if !stats.gpu_steps.is_empty() {
             log::debug!("gpu steps ms/frame (sampled): {}", line(&mut stats.gpu_steps.iter().map(|(name, time)| (name.as_str(), *time))));
         }
-        let gpu: Vec<String> = crate::tooling::gpu_timer::SPAN_NAMES.iter().enumerate()
+        let gpu: Vec<String> = crate::core::tooling::gpu_timer::SPAN_NAMES.iter().enumerate()
             .filter(|(span, _)| self.gpu_frames[*span] > 0)
             .map(|(span, name)| format!("{name} {:.3}", self.gpu[span] / self.gpu_frames[span] as f64))
             .collect();
@@ -303,7 +303,7 @@ mod tests {
     fn libraries_only_warn() {
         let enabled = |log: &EngineLog, target: &str, level| log.enabled(&Metadata::builder().target(target).level(level).build());
         let debug = logger(LevelFilter::Debug);
-        assert!(enabled(&debug, "pankarta_software::app", Level::Debug));
+        assert!(enabled(&debug, "pankarta_software::core::app", Level::Debug));
         assert!(enabled(&debug, "wgpu_hal::vulkan", Level::Warn));
         assert!(!enabled(&debug, "wgpu_hal::vulkan", Level::Info));
         assert!(!enabled(&logger(LevelFilter::Error), "wgpu_hal::vulkan", Level::Warn));

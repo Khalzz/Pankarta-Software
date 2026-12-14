@@ -8,16 +8,16 @@ use crate::rendering::lines::{LineRenderer, Lines};
 use crate::rendering::camera::handler::CameraResources;
 use crate::rendering::enviroment::environment::{Environment, PreparedEnvironment};
 use crate::rendering::enviroment::light::Light;
-use crate::rendering::frame::FramePlan;
-use crate::rendering::graphics_backend::GraphicsBackend;
+use crate::core::frame::FramePlan;
+use crate::core::graphics_backend::GraphicsBackend;
 use crate::rendering::models::model::Mesh;
 use crate::rendering::models::textures::Texture;
 use crate::rendering::render_pipeline::blur_renderer::{offscreen_texture, BlurRender};
 use crate::rendering::render_pipeline::depth_renderer::DepthRender;
 use crate::rendering::render_pipeline::shadow_renderer::{shadow_bias, ShadowRender, Shadows};
 use crate::rendering::render_sets::RenderSets;
-use crate::rendering::shader_library::{Placement, ShaderLibrary, BUILTIN_SCREEN_INPUTS};
-use crate::window::Window;
+use crate::core::shader_library::{Placement, ShaderLibrary, BUILTIN_SCREEN_INPUTS};
+use crate::core::window::Window;
 
 pub struct Glyphon {
   pub(crate) cache: Cache,
@@ -61,7 +61,7 @@ pub struct Renderer {
   /// See `set_shadows`.
   shadow_settings: Shadows,
   /// The shaders models are drawn with, by name (see
-  /// rendering::shader_library) - and where each material in use is drawn
+  /// core::shader_library) - and where each material in use is drawn
   /// this frame (worked out at the start of the frame plan).
   pub shaders: ShaderLibrary,
   pub material_placements: HashMap<String, Placement>,
@@ -85,12 +85,12 @@ pub struct Renderer {
   /// `queue.write_buffer` per model makes a new staging buffer each time.
   pub(crate) instance_belt: wgpu::util::StagingBelt,
   /// Some passes' GPU times, for the engine log - see tooling::gpu_timer.
-  pub(crate) gpu_timer: crate::tooling::gpu_timer::GpuTimer,
+  pub(crate) gpu_timer: crate::core::tooling::gpu_timer::GpuTimer,
   /// 2D nodes' shapes, refilled each frame (see App::prepare_node_visuals).
   pub shapes_2d: crate::rendering::shapes_2d::Shapes2D,
   /// Nodes' text and lines, refilled each frame (see rendering::node_visuals).
   pub(crate) node_visuals: crate::rendering::node_visuals::NodeVisuals,
-  /// What a frame draws, in order (see rendering::frame) - the active
+  /// What a frame draws, in order (see core::frame) - the active
   /// scene's, set in its start; back to `default_frame_plan` on a scene
   /// change.
   pub frame_plan: FramePlan,
@@ -124,7 +124,7 @@ pub struct Renderer {
   /// The game's own images to draw into - see `add_target`.
   pub(crate) targets: HashMap<String, Texture>,
   /// What the engine log says about the frames - see tooling::engine_log.
-  pub(crate) frame_log: crate::tooling::engine_log::FrameLog,
+  pub(crate) frame_log: crate::core::tooling::engine_log::FrameLog,
 }
 
 impl Renderer {
@@ -264,7 +264,7 @@ impl Renderer {
     let light = Light::new(&device, &config, &camera_resources, &shadows.map);
 
     // Every model is drawn with a shader from here, by its material's name
-    // (see rendering::shader_library) - built when first used, with these
+    // (see core::shader_library) - built when first used, with these
     // bind groups: the mesh's texture, the camera, the mesh's transform, the
     // light.
     let mut shaders = ShaderLibrary::new(
@@ -282,8 +282,8 @@ impl Renderer {
     // What shaders that `reads: [Depth]` get - see ShaderLibrary::set_depth_copy.
     shaders.set_depth_copy(depth_render.foam_depth_copy.view.clone(), depth_render.foam_depth_copy.sampler.clone());
     shaders.set_screen_inputs(Self::screen_inputs(&blur, &HashMap::new()));
-    shaders.add(crate::rendering::shader_library::TILED, include_str!("../shaders/materials/tiled.wgsl"), Some(WHITE_BY_DEFAULT));
-    shaders.add(crate::rendering::shader_library::COLORED, include_str!("../shaders/materials/colored.wgsl"), Some(WHITE_BY_DEFAULT));
+    shaders.add(crate::core::shader_library::TILED, include_str!("../shaders/materials/tiled.wgsl"), Some(WHITE_BY_DEFAULT));
+    shaders.add(crate::core::shader_library::COLORED, include_str!("../shaders/materials/colored.wgsl"), Some(WHITE_BY_DEFAULT));
 
     let line_renderer = LineRenderer::new(&device, config.format, &light.rendering_data.bind_group_layout, &camera_resources.bind_group_layout);
     let face_renderer = crate::rendering::lines::FaceRenderer::new(&device, config.format, &light.rendering_data.bind_group_layout, &camera_resources.bind_group_layout);
@@ -296,7 +296,7 @@ impl Renderer {
     let prepared_environment = crate::rendering::enviroment::environment::prepare_environment(&device, &queue, &camera_resources.bind_group_layout, &config, environment.clone());
 
     let culling = crate::rendering::render_pipeline::culling::Culling::new(&device);
-    let gpu_timer = crate::tooling::gpu_timer::GpuTimer::new(&device, &queue);
+    let gpu_timer = crate::core::tooling::gpu_timer::GpuTimer::new(&device, &queue);
 
     Ok(Renderer {
       surface,
@@ -495,7 +495,7 @@ impl Renderer {
   /// How shadows look, and whether there are any - see `set_shadows`.
   /// The last second's frames, measured - only while measuring is on (see
   /// tooling::profile::set_enabled), and from a second after it's turned on.
-  pub fn frame_stats(&self) -> Option<&crate::tooling::engine_log::FrameStats> {
+  pub fn frame_stats(&self) -> Option<&crate::core::tooling::engine_log::FrameStats> {
     self.frame_log.latest.as_ref()
   }
 

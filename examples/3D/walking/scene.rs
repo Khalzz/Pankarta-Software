@@ -1,6 +1,6 @@
 use nalgebra::Vector3;
 use pankarta_software::prelude::*;
-use pankarta_software::rendering::frame::FramePlan;
+use pankarta_software::core::frame::FramePlan;
 use pankarta_software::rendering::sdf_text::TextFrame;
 use pankarta_software::rendering::thick_lines::LineInstance;
 use pankarta_software::common::fonts::Font;
@@ -432,7 +432,7 @@ impl WalkingScene {
 
         // The settings menu (Tab), with the frame times measured from the
         // start - so they're there the first time it's opened.
-        pankarta_software::tooling::profile::set_enabled(true);
+        pankarta_software::core::tooling::profile::set_enabled(true);
         if let Err(error) = scene.spawn_node(app, menu_node(app, &BEST_SHADOWS)) {
             eprintln!("{error}");
         }

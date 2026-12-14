@@ -2,7 +2,7 @@
 //! printed with the engine log's `debug` lines. The engine marks its own, and
 //! a game can mark its code the same way:
 //!
-//!     let _timed = pankarta_software::tooling::profile::scope("aircraft");
+//!     let _timed = pankarta_software::core::tooling::profile::scope("aircraft");
 //!
 //! The section lasts until the value's dropped. Sections may sit inside one
 //! another, so they don't add up to the frame. Nothing is measured unless the

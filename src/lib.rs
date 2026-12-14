@@ -2,10 +2,33 @@
 //! `pub mod x { pub mod y; }` maps to the file `src/x/y.rs`, so folders don't
 //! need their own `x.rs` / `mod.rs` file just to list their children.
 
-pub mod app;
-/// What runs the engine - see docs/engine_structure.md.
+/// What runs the engine: the app and its loop, the window, the GPU, the
+/// frame plan, the shader library, time and the tooling - see
+/// docs/engine_structure.md.
 pub mod core {
+    pub mod app;
+    pub mod frame;
     pub mod gpu;
+    pub mod graphics_backend;
+    pub mod shader_library;
+    /// The frame's timing - `app.time`.
+    pub mod timing;
+    pub mod window {
+        pub mod cursor;
+        pub mod display;
+        pub mod mode;
+        pub mod window;
+
+        pub use cursor::CursorIcon;
+        pub use mode::WindowMode;
+        pub use window::Window;
+    }
+    pub mod tooling {
+        pub mod debug_console;
+        pub mod engine_log;
+        pub(crate) mod gpu_timer;
+        pub mod profile;
+    }
 }
 /// Plain types every system speaks: colors, fonts.
 pub mod common {
@@ -57,7 +80,7 @@ pub use sdl2;
 ///     use pankarta_software::prelude::*;
 pub mod prelude {
     pub use nalgebra::{UnitQuaternion, Vector2, Vector3};
-    pub use crate::app::App;
+    pub use crate::core::app::App;
     pub use crate::asset_manager::{AssetManager, CollisionMesh, Meshes};
     pub use crate::input::input::{user_dir, Input};
     pub use crate::input::source::{Axis, Button, InputSource, Key, MouseButton};
@@ -77,17 +100,6 @@ pub mod prelude {
     pub use crate::scene_manager::scene_access::SceneAccess;
     pub use crate::common::color::Color;
     pub use crate::world_origin::WorldOrigin;
-}
-
-pub mod window {
-    pub mod cursor;
-    pub mod display;
-    pub mod mode;
-    pub mod window;
-
-    pub use cursor::CursorIcon;
-    pub use mode::WindowMode;
-    pub use window::Window;
 }
 
 pub mod audio {
@@ -117,9 +129,6 @@ pub mod physics {
     pub use world::{PhysicsGizmos, PhysicsWorld, RayHit, SensorChange, SensorEvent};
 }
 
-/// The frame's timing - `app.time`.
-pub mod timing;
-
 /// The floating origin - `app.origin`.
 pub mod world_origin;
 
@@ -131,7 +140,7 @@ pub mod ui {
     pub use glyphon::Weight;
     pub use text_style::TextStyle;
     /// The mouse cursor over a node - see `UiNode::set_cursor`.
-    pub use crate::window::CursorIcon;
+    pub use crate::core::window::CursorIcon;
     /// How the UI follows the window's size - `app.ui.scaling`.
     pub use ui::{Ui, UiScaling};
     pub use render::pass::UiPass;
@@ -202,17 +211,9 @@ pub mod scene_manager {
     pub mod scene_nodes;
 }
 
-pub mod tooling {
-    pub mod debug_console;
-    pub mod engine_log;
-    pub(crate) mod gpu_timer;
-    pub mod profile;
-}
-
 pub mod rendering {
     pub mod debug_views;
     pub mod egui_overlay;
-    pub mod frame;
     /// Lines, icons and text drawn over the world for debugging -
     /// `app.gizmos` (see `gizmos::Gizmos`).
     pub mod gizmos {
@@ -223,14 +224,12 @@ pub mod rendering {
         pub use gizmos::{GizmoColor, GizmoDrawer, GizmoPoint, GizmoStyle, Gizmos, IconGizmo, LineGizmo, Pose, TextGizmo};
         pub use icons::{Icon, IconLibrary};
     }
-    pub mod graphics_backend;
     pub mod instance_management;
     pub mod lines;
     pub mod node_visuals;
     pub mod render_sets;
     pub mod renderer;
     pub mod sdf_text;
-    pub mod shader_library;
     pub mod shapes_2d;
     pub mod thick_lines;
     pub mod vertex;

@@ -1,6 +1,6 @@
 // engine/error - what a model is drawn with when its material's shader can't
 // be used (missing, doesn't compile, the wrong kind, a pass the frame plan
-// doesn't have... - see engine::rendering::shader_library, which says why
+// doesn't have... - see engine::core::shader_library, which says why
 // in the console): pure magenta, flashing between full and half brightness
 // twice a second, unlit, no fog - so it can't be missed or taken for a real
 // color. Same inputs as the template's (see standard_template.wgsl).

@@ -2,7 +2,7 @@
 //!
 //! cargo run --example basic_window
 
-use pankarta_software::app::App;
+use pankarta_software::core::app::App;
 use pankarta_software::prelude::*;
 use pankarta_software::ui::ui_node::UiNode;
 use pankarta_software::ui::ui_transform::SizeValue;

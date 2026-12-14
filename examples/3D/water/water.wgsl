@@ -1,5 +1,5 @@
 // The water example's surface - a Surface shader's hooks (see
-// engine::rendering::shader_library), settings in water.ron. The waves are
+// engine::core::shader_library), settings in water.ron. The waves are
 // the same ones the buoyancy in water.rs floats things on: `params.waves`
 // is filled from its WAVES, and `wave_height` here is its `wave_height`.
 

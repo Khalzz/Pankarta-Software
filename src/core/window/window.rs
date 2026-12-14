@@ -4,7 +4,7 @@ use sdl2::VideoSubsystem;
 
 use super::cursor::CursorIcon;
 use super::mode::WindowMode;
-use crate::app::Size;
+use crate::core::app::Size;
 
 /*
   # Window

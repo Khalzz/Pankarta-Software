@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use sdl2::EventPump;
 
-use crate::app::{App, AppState};
+use crate::core::app::{App, AppState};
 use crate::physics::physics_resources::PhysicsObjectDef;
 use crate::rendering::camera::handler::{SceneCameras, DEFAULT_CAMERA};
 use crate::rendering::instance_management::InstanceData;

@@ -3,14 +3,14 @@
 
 use glyphon::TextArea;
 
-use crate::app::{App, Size};
+use crate::core::app::{App, Size};
 use crate::input::input::Input;
 use crate::ui::layer::UiLayer;
 use crate::scene_manager::node::Node;
 use crate::scene_manager::scene_access::{SceneAccess, SceneChanges};
 use crate::scene_manager::scene::Scene;
 use crate::ui::ui_node::{ClickHandler, UiNode};
-use crate::window::CursorIcon;
+use crate::core::window::CursorIcon;
 
 /// What every layer's update reads this frame, and what it found - see
 /// `UiLayer::update`.
@@ -80,7 +80,7 @@ impl App {
 
         // The engine's one font system, held for the whole update.
         let mut fonts = crate::common::fonts::font_system();
-        let updating = crate::tooling::profile::scope("ui: update");
+        let updating = crate::core::tooling::profile::scope("ui: update");
         for (index, (_, layer)) in layers.iter_mut().enumerate() {
             let hit_testable = topmost_blocking.map_or(true, |topmost| index >= topmost);
             layer.update(&mut frame, &mut fonts, hit_testable);
@@ -102,7 +102,7 @@ impl App {
             self.ui.drawn.extend(layers.iter().map(|(_, layer)| layer.batch.version));
             self.ui.drawn_split = split;
 
-            let uploading = crate::tooling::profile::scope("ui: upload");
+            let uploading = crate::core::tooling::profile::scope("ui: upload");
             let rendering = &mut self.ui.ui_rendering;
             rendering.compose(layers.iter().map(|(_, layer)| &layer.batch), split);
             if !rendering.vertices.is_empty() {
@@ -120,7 +120,7 @@ impl App {
             // The text, prepared only when it differs from what each renderer was
             // last prepared with - an empty list too, since prepare is what clears
             // the last batch (the frame a modal closes).
-            let preparing_text = crate::tooling::profile::scope("ui: text");
+            let preparing_text = crate::core::tooling::profile::scope("ui: text");
             let mut text_areas: [Vec<TextArea>; 2] = [Vec::new(), Vec::new()];
             for (index, (_, layer)) in layers.iter().enumerate() {
                 layer.root.text_areas(frame.dpi_scale, &mut text_areas[usize::from(index >= split)]);

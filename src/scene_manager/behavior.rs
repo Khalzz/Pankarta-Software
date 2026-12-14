@@ -2,7 +2,7 @@ use std::any::Any;
 
 use nalgebra::Vector3;
 
-use crate::app::App;
+use crate::core::app::App;
 use super::node::Node;
 use super::scene_access::SceneAccess;
 

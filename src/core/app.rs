@@ -9,14 +9,14 @@ use sdl2::EventPump;
 
 use crate::asset_manager::AssetManager;
 use crate::audio::audio::{Audio, Sound};
-use crate::timing::Timing;
+use crate::core::timing::Timing;
 use crate::input::input::Input;
 use crate::particles::Emitter;
 use crate::particles::renderer::{EmitterSource, ParticleFrameInfo, ParticleRenderer};
 use crate::physics::PhysicsWorld;
 use crate::rendering::egui_overlay::DebugUi;
 use crate::rendering::gizmos::Gizmos;
-use crate::rendering::graphics_backend::GraphicsBackend;
+use crate::core::graphics_backend::GraphicsBackend;
 use crate::rendering::enviroment::environment::PreparedEnvironment;
 use crate::rendering::instance_management::{InstanceRaw, MeshMaterials, PoseSlot, ShadowRun};
 use crate::rendering::render_pipeline::shadow_renderer::{hash_floats, Held, ShadowFilter};
@@ -26,7 +26,7 @@ use crate::scene_manager::node::properties::{Light, LightKind};
 use crate::scene_manager::scene_access::SceneChanges;
 use crate::scene_manager::manager::SceneManager;
 use crate::scene_manager::scene::{FrameContext, Scene};
-use crate::window::Window;
+use crate::core::window::Window;
 use crate::world_origin::WorldOrigin;
 use crate::scene_manager::node::properties::OriginAnchor;
 
@@ -102,7 +102,7 @@ impl App {
 
     // Creates a window with a backend allowing the user to define the backend in particular it wants to use
     pub async fn new_with_backend(backend: GraphicsBackend) -> Result<App, String> {
-        crate::tooling::engine_log::start();
+        crate::core::tooling::engine_log::start();
         env::set_var("SDL_VIDEO_MINIMIZE_ON_FOCUS_LOSS", "0");
         let sdl = sdl2::init()?;
         let window = Window::new(sdl.video()?)?;
@@ -121,9 +121,9 @@ impl App {
             &renderer.config,
             &renderer.glyphon.cache,
             &renderer.blur,
-            renderer.shaders.overlay_layout(crate::rendering::shader_library::Overlay::UiBox),
+            renderer.shaders.overlay_layout(crate::core::shader_library::Overlay::UiBox),
         );
-        let assets = AssetManager::new(renderer.shaders.overlay_layout(crate::rendering::shader_library::Overlay::UiImage).clone(), crate::rendering::models::textures::Texture::create_bind_group_layout(&renderer.device));
+        let assets = AssetManager::new(renderer.shaders.overlay_layout(crate::core::shader_library::Overlay::UiImage).clone(), crate::rendering::models::textures::Texture::create_bind_group_layout(&renderer.device));
         let debug_ui = DebugUi::new(&renderer.device, renderer.config.format);
 
         Ok(App {
@@ -211,7 +211,7 @@ impl App {
     /// buffer and the sky's sun disc from the active scene's sun.
     fn update_lighting(&mut self, camera_position: Vector3<f32>) {
         if self.renderer.environment() != &self.renderer.prepared_from && !self.scene_manager.is_switching() {
-            let _timed = crate::tooling::profile::scope("build environment (sky)");
+            let _timed = crate::core::tooling::profile::scope("build environment (sky)");
             let environment = self.renderer.environment().clone();
             self.renderer.prepared_environment = self.renderer.prepare_environment(environment.clone());
             self.renderer.prepared_from = environment;
@@ -223,7 +223,7 @@ impl App {
         // the same direction, so disc, lighting and glint all agree. No sun:
         // no sunlight, no disc - only the ambient light.
         const SUN_DISTANCE: f32 = 1.0e9;
-        let finding = crate::tooling::profile::scope("lighting: find sun");
+        let finding = crate::core::tooling::profile::scope("lighting: find sun");
         let sun = self.sun();
         drop(finding);
         if let Some((toward, radiance, _)) = sun {
@@ -251,7 +251,7 @@ impl App {
         let has_camera = has_camera && placed;
         let shadowing = sun.filter(|(_, _, shadows)| *shadows && has_camera && self.renderer.shadows().enabled);
         self.renderer.shadows.active = shadowing.is_some();
-        let cascades_scope = crate::tooling::profile::scope("lighting: shadow cascades");
+        let cascades_scope = crate::core::tooling::profile::scope("lighting: shadow cascades");
         if let Some((toward, _, _)) = shadowing {
             let settings = self.renderer.shadows();
             let fit = self.renderer.shadows.update(&self.renderer.queue, toward, camera_position, &settings);
@@ -264,7 +264,7 @@ impl App {
             self.renderer.light.uniform.shadow_params[0] = 0.0;
         }
         drop(cascades_scope);
-        let _writing = crate::tooling::profile::scope("lighting: write buffers");
+        let _writing = crate::core::tooling::profile::scope("lighting: write buffers");
         self.renderer.light.uniform.shadow_debug[0] = if self.renderer.debug.shadow_cascades { 1.0 } else { 0.0 };
         self.renderer.light.uniform.shadow_debug[1] = if self.renderer.shadows().filter == ShadowFilter::Scattered { 1.0 } else { 0.0 };
         self.renderer.light.uniform.ambient = self.renderer.ambient_light();
@@ -338,7 +338,7 @@ impl App {
     /// engine::rendering::render_sets. `screen_space`: in screen pixels, not
     /// the world.
     pub fn add_line_set(&mut self, name: &str, screen_space: bool) {
-        let mut lines = crate::rendering::thick_lines::ThickLines::new(&self.renderer.device, self.renderer.shaders.overlay_layout(crate::rendering::shader_library::Overlay::Lines));
+        let mut lines = crate::rendering::thick_lines::ThickLines::new(&self.renderer.device, self.renderer.shaders.overlay_layout(crate::core::shader_library::Overlay::Lines));
         lines.screen_space = screen_space;
         self.renderer.render_sets.insert_lines(name, lines);
     }
@@ -346,7 +346,7 @@ impl App {
     /// Registers an SDF text set for the frame plan's `Text` steps (see
     /// `add_line_set`).
     pub fn add_text_set(&mut self, name: &str, screen_space: bool) {
-        let mut text = crate::rendering::sdf_text::SdfText::new(&self.renderer.device, self.renderer.config.format, self.renderer.shaders.overlay_layout(crate::rendering::shader_library::Overlay::Text));
+        let mut text = crate::rendering::sdf_text::SdfText::new(&self.renderer.device, self.renderer.config.format, self.renderer.shaders.overlay_layout(crate::core::shader_library::Overlay::Text));
         text.screen_space = screen_space;
         self.renderer.render_sets.insert_text(name, text);
     }
@@ -364,7 +364,7 @@ impl App {
 
         // WGPU - getting the screen's next image can wait on the GPU or vsync.
         let output = {
-            let _timed = crate::tooling::profile::scope("wait for screen");
+            let _timed = crate::core::tooling::profile::scope("wait for screen");
             self.renderer.surface.get_current_texture()?
         };
 
@@ -380,11 +380,11 @@ impl App {
         self.renderer.frame_log.add_gpu_steps(steps);
         self.renderer.gpu_timer.mark(&mut encoder, || "start".to_owned());
         {
-            let _timed = crate::tooling::profile::scope("instance upload");
+            let _timed = crate::core::tooling::profile::scope("instance upload");
             self.upload_instances(&mut encoder);
         }
         {
-            let _timed = crate::tooling::profile::scope("record passes");
+            let _timed = crate::core::tooling::profile::scope("record passes");
             self.render_scene_passes(&mut encoder, &output.texture, &view);
         }
         // The game's debug windows, over everything (see DebugUi) - only
@@ -394,7 +394,7 @@ impl App {
 
         let timed = self.renderer.gpu_timer.resolve(&mut encoder);
         let marked = self.renderer.gpu_timer.resolve_marks(&mut encoder);
-        let submitting = crate::tooling::profile::scope("submit");
+        let submitting = crate::core::tooling::profile::scope("submit");
         self.renderer.queue.submit(std::iter::once(encoder.finish()));
         drop(submitting);
         self.renderer.instance_belt.recall();
@@ -407,7 +407,7 @@ impl App {
         // Drawn - the game fills it again for the next frame.
         self.renderer.lines.clear();
         {
-            let _timed = crate::tooling::profile::scope("present");
+            let _timed = crate::core::tooling::profile::scope("present");
             output.present();
         }
 
@@ -431,7 +431,7 @@ impl App {
             // true if the OS/window manager requested a close (SDL2's own
             // Event::Quit - clicking the window's close button, Cmd+Q, etc.)
             let quit_requested = {
-                let _timed = crate::tooling::profile::scope("input + window events");
+                let _timed = crate::core::tooling::profile::scope("input + window events");
                 self.input.update(&mut event_pump, self.time.unscaled_delta_time, false)
             };
             if quit_requested {
@@ -468,7 +468,7 @@ impl App {
                 self.origin.begin_frame();
                 self.update_origin(&mut scene, true);
                 {
-                    let _timed = crate::tooling::profile::scope("physics + fixed updates");
+                    let _timed = crate::core::tooling::profile::scope("physics + fixed updates");
                     self.run_physics(&mut scene);
                 }
 
@@ -476,7 +476,7 @@ impl App {
                     app_state: &mut app_state,
                     event_pump: &mut event_pump,
                 };
-                let updating = crate::tooling::profile::scope("updates");
+                let updating = crate::core::tooling::profile::scope("updates");
                 scene.run_update(&mut self, &mut ctx);
 
                 let mut changes = SceneChanges::default();
@@ -497,7 +497,7 @@ impl App {
                 // turned), and from that every renderer instance and
                 // camera node's camera.
                 {
-                    let _timed = crate::tooling::profile::scope("late update + hierarchy");
+                    let _timed = crate::core::tooling::profile::scope("late update + hierarchy");
                     scene.run_late_update(&mut self, &mut ctx);
                     scene.content.nodes.resolve_hierarchy();
                 }
@@ -506,7 +506,7 @@ impl App {
                 self.renderer.frame_log.cpu.sync_instances += started.elapsed();
                 scene.sync_cameras();
                 {
-                    let _timed = crate::tooling::profile::scope("after cameras");
+                    let _timed = crate::core::tooling::profile::scope("after cameras");
                     scene.run_after_cameras(&mut self);
                 }
 
@@ -525,7 +525,7 @@ impl App {
             self.write_instance_buffers(camera_position);
             self.renderer.frame_log.cpu.instance_buffers += started.elapsed();
             {
-                let _timed = crate::tooling::profile::scope("lighting");
+                let _timed = crate::core::tooling::profile::scope("lighting");
                 self.update_lighting(camera_position);
             }
 
@@ -536,7 +536,7 @@ impl App {
             self.update_particles();
             self.renderer.frame_log.cpu.particles += started.elapsed();
             // A game shader's file saved: built again (see ShaderLibrary::watch).
-            let watching = crate::tooling::profile::scope("shader watch");
+            let watching = crate::core::tooling::profile::scope("shader watch");
             // (The depth's near/far buffer isn't written here: it's made
             // with those values, and they never change.)
             self.renderer.shaders.watch();
@@ -544,8 +544,8 @@ impl App {
 
             // TEMP: debug_text! messages have nowhere on-screen to render yet
             // - dump to stdout for now so debug_text! is actually visible somewhere.
-            let messages = crate::tooling::debug_console::drain_messages();
-            if crate::tooling::debug_console::is_console_visible() {
+            let messages = crate::core::tooling::debug_console::drain_messages();
+            if crate::core::tooling::debug_console::is_console_visible() {
                 for message in messages {
                     println!("{message}");
                 }
@@ -571,7 +571,7 @@ impl App {
                 Err(e) => eprintln!("Error: {}", e),
             }
             self.renderer.frame_log.end_frame();
-            crate::tooling::profile::trace_frame_end(updated);
+            crate::core::tooling::profile::trace_frame_end(updated);
         }
     }
 
@@ -724,7 +724,7 @@ impl App {
         let last_meshes = std::mem::take(&mut self.renderer.shadows.meshes);
         // A frame that wasn't drawn left its own.
         self.renderer.instance_uploads.clear();
-        let hashing = crate::tooling::profile::scope("inst hash meshes");
+        let hashing = crate::core::tooling::profile::scope("inst hash meshes");
         let meshes: HashMap<String, Held<u64>> = self.assets.models.drawn.iter()
             .filter(|(_, model)| model.instance_count > 0)
             .map(|(model_ref, model)| {
@@ -742,7 +742,7 @@ impl App {
             })
             .collect();
         drop(hashing);
-        let gathering = crate::tooling::profile::scope("inst gather");
+        let gathering = crate::core::tooling::profile::scope("inst gather");
         // Which still casters there are, where, drawn with what - summed, so
         // it doesn't matter which order they come in.
         let mut still_casters = 0u64;
@@ -820,7 +820,7 @@ impl App {
         self.renderer.shadows.meshes = meshes;
 
         drop(gathering);
-        let _grouping = crate::tooling::profile::scope("inst runs");
+        let _grouping = crate::core::tooling::profile::scope("inst runs");
         for (model_ref, model) in self.assets.models.drawn.iter_mut() {
             model.material_ranges.clear();
             model.run_meshes.clear();

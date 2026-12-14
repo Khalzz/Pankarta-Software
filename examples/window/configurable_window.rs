@@ -12,16 +12,16 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use pankarta_software::app::App;
+use pankarta_software::core::app::App;
 use pankarta_software::prelude::{Node, UiLayer};
-use pankarta_software::rendering::graphics_backend::GraphicsBackend;
+use pankarta_software::core::graphics_backend::GraphicsBackend;
 use pankarta_software::scene_manager::scene::{FrameContext, Scene, SceneBehaviour};
 use pankarta_software::common::color::Color;
 use pankarta_software::ui::ui_node::UiNode;
 use pankarta_software::ui::ui_transform::{Anchor, Orientation, PositionValue, SizeValue};
 use pankarta_software::ui::widgets::{button, card, dropdown, text, toggle, ButtonStyle, CardStyle, DropdownStyle, ToggleStyle};
 use pankarta_software::ui::{Align, TextStyle, UiScaling, Weight};
-use pankarta_software::window::WindowMode;
+use pankarta_software::core::window::WindowMode;
 
 /// The node whose `UiLayer` is the settings panel.
 const PANEL: &str = "settings";

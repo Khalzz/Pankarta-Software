@@ -1,4 +1,4 @@
-// sign_glass.wgsl's settings - see engine::rendering::shader_library.
+// sign_glass.wgsl's settings - see engine::core::shader_library.
 (
     // Its own pass after the solid world (see the frame plan in scene.rs),
     // so what's behind the glass is drawn already.

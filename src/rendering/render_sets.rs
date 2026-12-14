@@ -1,5 +1,5 @@
 //! Named sets of thick lines and SDF text - what a frame plan's `Lines` and
-//! `Text` steps draw (see engine::rendering::frame).
+//! `Text` steps draw (see engine::core::frame).
 //!
 //! A scene registers the sets it uses when it starts (`App::add_line_set`,
 //! `App::add_text_set`), fills them every frame by name, and puts steps for

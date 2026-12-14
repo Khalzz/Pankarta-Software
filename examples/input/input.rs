@@ -1,4 +1,4 @@
-use pankarta_software::app::App;
+use pankarta_software::core::app::App;
 use pankarta_software::prelude::{Node, UiLayer};
 use pankarta_software::scene_manager::scene::SceneBehaviour;
 use pankarta_software::ui::ui_transform::PositionValue;

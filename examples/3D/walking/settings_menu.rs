@@ -15,8 +15,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use pankarta_software::input::clipboard::set_clipboard;
 use pankarta_software::prelude::*;
-use pankarta_software::tooling::engine_log::FrameStats;
-use pankarta_software::tooling::profile;
+use pankarta_software::core::tooling::engine_log::FrameStats;
+use pankarta_software::core::tooling::profile;
 use pankarta_software::ui::ui_node::UiNode;
 use pankarta_software::ui::ui_transform::{Anchor, Orientation, PositionValue, SizeValue};
 use pankarta_software::ui::widgets::{

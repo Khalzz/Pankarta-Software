@@ -2,7 +2,7 @@ use std::any::{Any, TypeId};
 use crate::utils::type_map::TypeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::app::App;
+use crate::core::app::App;
 
 use crate::scene_manager::behavior::Behavior;
 use crate::scene_manager::scene_access::SceneAccess;

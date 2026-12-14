@@ -17,8 +17,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use glyphon::FontSystem;
 
-use crate::app::App;
-use crate::rendering::shader_library::ShaderLibrary;
+use crate::core::app::App;
+use crate::core::shader_library::ShaderLibrary;
 use crate::scene_manager::node::Node;
 use crate::scene_manager::scene_access::SceneAccess;
 use crate::scene_manager::node::properties::Material;

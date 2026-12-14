@@ -11,7 +11,7 @@
 //! cargo run --example scene_loading
 
 use nalgebra::Vector3;
-use pankarta_software::app::App;
+use pankarta_software::core::app::App;
 use pankarta_software::input::source::{InputSource, Key};
 use pankarta_software::prelude::{FrameContext, Node, Scene, SceneBehaviour, UiLayer};
 use pankarta_software::rendering::enviroment::environment::Environment;

@@ -23,7 +23,7 @@
 use sdl2::keyboard::Keycode;
 
 use crate::input::input::{self, Input};
-use crate::window::CursorIcon;
+use crate::core::window::CursorIcon;
 
 pub struct DebugUi {
     pub ctx: egui::Context,

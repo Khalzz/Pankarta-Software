@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::rendering::shader_library::ParamValue;
+use crate::core::shader_library::ParamValue;
 
 /// What a tiled texture's size is measured on - see `Material::tiled`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -16,7 +16,7 @@ pub enum TextureSpace {
 }
 
 /// A `Node` property choosing the shader its model is drawn with, by name
-/// (see engine::rendering::shader_library) - "engine/standard", or one of
+/// (see engine::core::shader_library) - "engine/standard", or one of
 /// the game's like "hologram" (`assets/shaders/hologram.wgsl`) - the values
 /// it sets for that shader's `Params` (on top of its `.ron`'s), and other
 /// materials for some of the model's meshes, by mesh name. A node without
@@ -53,7 +53,7 @@ impl Material {
 
     /// engine/standard - the look every model has without a material.
     pub fn standard() -> Self {
-        Self::shader(crate::rendering::shader_library::STANDARD)
+        Self::shader(crate::core::shader_library::STANDARD)
     }
 
     /// Builder: draws the image `path` (inside the assets folder) on the
@@ -70,7 +70,7 @@ impl Material {
     /// measured on the object or in the world (`space`). Draws with
     /// engine/tiled.
     pub fn tiled(mut self, tile_size: f32, space: TextureSpace) -> Self {
-        self.shader = crate::rendering::shader_library::TILED.to_owned();
+        self.shader = crate::core::shader_library::TILED.to_owned();
         self.world_period = (space == TextureSpace::World).then_some(tile_size);
         self.param("tile_size", tile_size).param("world", if space == TextureSpace::World { 1.0 } else { 0.0 })
     }
@@ -101,8 +101,8 @@ impl Material {
     /// colored surface. Works on engine/standard (drawn with engine/colored
     /// then), engine/tiled, and any shader with a `color: vec4<f32>` param.
     pub fn color(mut self, color: crate::common::color::Color) -> Self {
-        if self.shader == crate::rendering::shader_library::STANDARD {
-            self.shader = crate::rendering::shader_library::COLORED.to_owned();
+        if self.shader == crate::core::shader_library::STANDARD {
+            self.shader = crate::core::shader_library::COLORED.to_owned();
         }
         let [r, g, b, a] = color.to_rgba_f32();
         let linear = crate::rendering::sdf_text::srgb_to_linear;
@@ -156,7 +156,7 @@ impl Material {
 
     /// Whether it's just engine/standard - nothing to put on a node.
     pub fn is_standard(&self) -> bool {
-        self.shader == crate::rendering::shader_library::STANDARD && self.params.is_empty() && self.meshes.is_empty() && self.texture.is_none() && self.world_period.is_none()
+        self.shader == crate::core::shader_library::STANDARD && self.params.is_empty() && self.meshes.is_empty() && self.texture.is_none() && self.world_period.is_none()
     }
 }
 
@@ -173,6 +173,6 @@ mod tests {
         assert_eq!(material.key("drone"), "hologram@drone");
         assert_eq!(material.meshes["Canopy"].mesh_key("drone", "Canopy"), "gold_canopy");
         assert!(ron::from_str::<Material>("(shader: \"x\", parms: {})").is_err(), "a misspelled field");
-        assert!(Material::shader(crate::rendering::shader_library::STANDARD).is_standard());
+        assert!(Material::shader(crate::core::shader_library::STANDARD).is_standard());
     }
 }

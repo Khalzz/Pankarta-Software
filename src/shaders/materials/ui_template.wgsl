@@ -1,5 +1,5 @@
 // The template every Ui shader is built from for UI boxes - panels, buttons,
-// labels' backgrounds (see engine::rendering::shader_library). The engine works
+// labels' backgrounds (see engine::core::shader_library). The engine works
 // out the box - rounded corners, border, frosted blur, scroll clip - then
 // hands the color to the `fragment` hook, pasted where the HOOKS line is.
 // Group 0 is the material's own (params, textures), 1 the camera (unused

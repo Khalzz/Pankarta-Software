@@ -1,6 +1,6 @@
 use glyphon::{cosmic_text::Align, Color as GlyphonColor, FontSystem, TextArea};
 use nalgebra::vector;
-use crate::app::{App, Size};
+use crate::core::app::{App, Size};
 use crate::scene_manager::node::Node;
 use crate::scene_manager::scene_access::SceneAccess;
 use crate::ui::frame::UiFrame;
@@ -8,7 +8,7 @@ use crate::ui::render::batch::LayerBatch;
 use crate::scene_manager::node::properties::Material;
 use crate::rendering::vertex::{ImageVertex, VertexUi};
 use crate::utils::lerps::lerp;
-use crate::window::CursorIcon;
+use crate::core::window::CursorIcon;
 use crate::ui::widgets::text_input::TextInputState;
 use crate::ui::widgets::toggle::ToggleState;
 use crate::ui::widgets::dropdown::DropdownState;
@@ -388,7 +388,7 @@ pub struct UiNode {
     pending_size: Option<(SizeValue, SizeValue)>,
     pending_position: Option<(PositionValue, PositionValue)>,
     // What its own box (or image) is drawn with - a Ui shader (see
-    // engine::rendering::shader_library). None: engine/ui. Not passed down -
+    // engine::core::shader_library). None: engine/ui. Not passed down -
     // each child draws with its own. See `set_material`.
     material: Option<Material>,
     // What changed since the UI last looked (see `take_changes`).
@@ -1844,7 +1844,7 @@ impl UiNode {
     }
 
     /// Draws this node's own box (or image) with `material` - a Ui shader
-    /// (see engine::rendering::shader_library), engine/ui otherwise. Its
+    /// (see engine::core::shader_library), engine/ui otherwise. Its
     /// children keep their own; its text is drawn as before.
     pub fn set_material(mut self, material: Material) -> Self {
         self.material = Some(material);

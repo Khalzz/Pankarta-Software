@@ -15,11 +15,11 @@
 //! (`app.origin.wrapped`).
 
 use nalgebra::{Point3, Vector3};
-use pankarta_software::app::App;
+use pankarta_software::core::app::App;
 use pankarta_software::physics::Colliders;
 use pankarta_software::rapier3d::prelude::{ColliderBuilder, RigidBodyBuilder};
 use pankarta_software::input::source::{InputSource, Key};
-use pankarta_software::rendering::frame::FramePlan;
+use pankarta_software::core::frame::FramePlan;
 use pankarta_software::scene_manager::behavior::Behavior;
 use pankarta_software::scene_manager::node::properties::{rotation_from_degrees, CameraLens, Light, LookAt, Material, Mesh, Transform3D, UiLayer};
 use pankarta_software::scene_manager::node::Node;
@@ -278,7 +278,7 @@ async fn main() {
     };
     app.window.set_title("Water");
 
-    app.window.set_window_mode(pankarta_software::window::WindowMode::Fullscreen);
+    app.window.set_window_mode(pankarta_software::core::window::WindowMode::Fullscreen);
 
 
     app.renderer.set_vsync(false);

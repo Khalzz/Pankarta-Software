@@ -13,7 +13,7 @@
 //! Spacing and the limit are `app.ui.toasts` (`margin`, `gap`,
 //! `max_visible`).
 
-use crate::app::App;
+use crate::core::app::App;
 use crate::ui::layer::UiLayer;
 use crate::ui::ui::Ui;
 use crate::common::color::Color;
@@ -23,7 +23,7 @@ use crate::ui::components::label::min_height_for_font_size;
 use crate::ui::text_style::TextStyle;
 use crate::ui::ui_node::UiNode;
 use crate::ui::ui_transform::{Anchor, Orientation, Padding, SizeValue};
-use crate::rendering::shader_library::ShaderLibrary;
+use crate::core::shader_library::ShaderLibrary;
 use crate::scene_manager::node::properties::Material;
 
 /// How fast a toast slides to its place in the stack - the higher, the

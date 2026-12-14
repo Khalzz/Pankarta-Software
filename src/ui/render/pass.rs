@@ -1,11 +1,11 @@
 //! Drawing the UI: one render pass per slice (`UiPass`) - boxes, images,
 //! then text, the on-top layers' over the rest.
 
-use crate::app::App;
+use crate::core::app::App;
 use crate::rendering::lines::Lines;
 use crate::rendering::renderer::Renderer;
 use crate::rendering::render_pipeline::render_pass::color_attachment;
-use crate::rendering::shader_library::Overlay;
+use crate::core::shader_library::Overlay;
 
 /// Which slice of the UI a step draws: all of it, the main pass (everything
 /// under the lowest blocking layer - see `App::prepare_ui_content`), or the

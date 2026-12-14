@@ -6,11 +6,11 @@ use std::collections::HashMap;
 
 use wgpu::{Buffer, Device};
 
-use crate::rendering::shader_library::UI;
+use crate::core::shader_library::UI;
 use crate::scene_manager::node::properties::Material;
-use crate::app::Size;
+use crate::core::app::Size;
 use crate::rendering::vertex::{ImageVertex, VertexUi};
-use crate::window::CursorIcon;
+use crate::core::window::CursorIcon;
 
 
 /// One layer's boxes, images and blur, as `UiNode::paint` last drew them -

@@ -4,15 +4,15 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use gltf::material::AlphaMode;
 use wgpu::RenderPassDepthStencilAttachment;
 
-use crate::app::App;
+use crate::core::app::App;
 use crate::rendering::renderer::Renderer;
-use crate::rendering::frame::{FramePlan, FrameStep};
+use crate::core::frame::{FramePlan, FrameStep};
 use crate::rendering::instance_management::{mesh_material, ModelDataInstance};
 use crate::rendering::render_pipeline::shadow_renderer::Cascade;
 use crate::rendering::render_sets::RenderSets;
 use crate::rendering::gizmos::renderer::GIZMO_TEXT;
 use crate::rendering::node_visuals::{NODE_LINES, NODE_TEXT};
-use crate::rendering::shader_library::{Kind, Overlay, Placement, BLIT, SDF_TEXT, STANDARD, THICK_LINES};
+use crate::core::shader_library::{Kind, Overlay, Placement, BLIT, SDF_TEXT, STANDARD, THICK_LINES};
 use crate::scene_manager::manager::SceneManager;
 use crate::scene_manager::node::properties::Material;
 use crate::scene_manager::render_bridge::{self, Draw};
@@ -166,7 +166,7 @@ impl App {
             // Reversed-Z: clear to 0.0 ("infinitely far") instead of 1.0.
             depth_stencil_attachment: depth_attachment(&self.renderer.depth_render.texture.view, wgpu::LoadOp::Clear(0.0)),
             occlusion_query_set: None,
-            timestamp_writes: self.renderer.gpu_timer.render_pass(crate::tooling::gpu_timer::Span::Opaque),
+            timestamp_writes: self.renderer.gpu_timer.render_pass(crate::core::tooling::gpu_timer::Span::Opaque),
         });
 
         if !has_camera {
@@ -643,7 +643,7 @@ impl App {
     }
 
     /// Draws this frame's plan (`App::frame_plan` - the scene's) - see
-    /// engine::rendering::frame.
+    /// engine::core::frame.
     pub(crate) fn render_scene_passes(&mut self, encoder: &mut wgpu::CommandEncoder, screen_texture: &wgpu::Texture, view: &wgpu::TextureView) {
         let mut plan = std::mem::take(&mut self.renderer.frame_plan);
         self.run_frame_plan(&mut plan, encoder, screen_texture, view);
@@ -658,30 +658,30 @@ impl App {
         // fresh view, so it can be borrowed while `self` is in use).
         let mut target: Option<wgpu::TextureView> = None;
         let mut missing = Vec::new();
-        let preparing = crate::tooling::profile::scope("rec materials + draw list");
+        let preparing = crate::core::tooling::profile::scope("rec materials + draw list");
         let fullscreen_ready = {
-            let _timed = crate::tooling::profile::scope("place materials");
+            let _timed = crate::core::tooling::profile::scope("place materials");
             self.place_materials(plan)
         };
         {
-            let _timed = crate::tooling::profile::scope("draw list");
+            let _timed = crate::core::tooling::profile::scope("draw list");
             self.update_draw_list(plan);
         }
         drop(preparing);
-        let culling = crate::tooling::profile::scope("rec culling");
+        let culling = crate::core::tooling::profile::scope("rec culling");
         // What the camera sees of every model, for the scene passes' draws
         // (see render_pipeline::culling).
         if let (Some(list), true) = (&self.renderer.draw_list, self.scene_manager.cameras().is_some_and(|c| c.has_active_camera())) {
             let view_proj = nalgebra::Matrix4::from(self.renderer.camera_resources.uniform.view_proj);
             let drawn = &self.assets.models.drawn;
-            let timestamps = self.renderer.gpu_timer.compute_passes(crate::tooling::gpu_timer::Span::Cull);
+            let timestamps = self.renderer.gpu_timer.compute_passes(crate::core::tooling::gpu_timer::Span::Cull);
             if !self.renderer.culling.run(&self.renderer.queue, encoder, view_proj, &list.culls, |model_ref| drawn.get(model_ref).map(|model| model.model.radius()), timestamps) {
-                self.renderer.gpu_timer.unmark(crate::tooling::gpu_timer::Span::Cull);
+                self.renderer.gpu_timer.unmark(crate::core::tooling::gpu_timer::Span::Cull);
             }
         }
         self.renderer.gpu_timer.mark(encoder, || "culling".to_owned());
         drop(culling);
-        let shadows = crate::tooling::profile::scope("rec shadows");
+        let shadows = crate::core::tooling::profile::scope("rec shadows");
         // The sun's shadow map, before anything reads it - once the
         // materials are placed, which says which meshes cast.
         self.render_shadow_pass(encoder);
@@ -711,7 +711,7 @@ impl App {
                 self.draw_debug_views(encoder);
             }
             let view = target.as_ref().unwrap_or(screen);
-            let _timed = crate::tooling::profile::named_scope(|| format!("rec {}", step.name()));
+            let _timed = crate::core::tooling::profile::named_scope(|| format!("rec {}", step.name()));
             match step {
                 FrameStep::Scene { pass } => match pass.as_str() {
                     "opaque" => self.render_opaque_pass(encoder),
@@ -912,11 +912,11 @@ mod tests {
 /// and engine/tiled in the world): where the scene's (0, 0, 0) is in the
 /// world, modulo the period - None (its own params as they are) for any
 /// other material, or while that offset is zero.
-fn origin_params(material: &crate::scene_manager::node::properties::Material, origin: &crate::world_origin::WorldOrigin) -> Option<std::collections::BTreeMap<String, crate::rendering::shader_library::ParamValue>> {
+fn origin_params(material: &crate::scene_manager::node::properties::Material, origin: &crate::world_origin::WorldOrigin) -> Option<std::collections::BTreeMap<String, crate::core::shader_library::ParamValue>> {
     // engine/tiled's period is its tile size, in the world - read from its
     // params, so a tiled material from a data file, or one whose tile size
     // is changed while it's drawn (`Material::set`), is right too.
-    let period = if material.shader == crate::rendering::shader_library::TILED {
+    let period = if material.shader == crate::core::shader_library::TILED {
         let first = |name: &str| material.params.get(name).and_then(|value| value.0.first().copied());
         if first("world").is_none_or(|world| world <= 0.5) {
             return None;

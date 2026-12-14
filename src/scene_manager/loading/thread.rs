@@ -5,10 +5,10 @@ use std::cell::{Cell, RefCell};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::{Duration, Instant};
 
-use crate::app::App;
+use crate::core::app::App;
 use crate::asset_manager::models::ModelLoad;
 use crate::rendering::enviroment::environment::{prepare_environment, Environment};
-use crate::rendering::frame::FramePlan;
+use crate::core::frame::FramePlan;
 use crate::rendering::models::model::Mesh;
 use crate::rendering::render_sets::RenderSets;
 use crate::scene_manager::scene::Scene;

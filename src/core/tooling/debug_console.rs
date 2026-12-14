@@ -17,7 +17,7 @@ static DEBUG_CONSOLE_VISIBLE: Mutex<bool> = Mutex::new(false);
 #[macro_export]
 macro_rules! debug_text {
     ($($arg:tt)*) => {
-        $crate::tooling::debug_console::add_debug_message(format!($($arg)*))
+        $crate::core::tooling::debug_console::add_debug_message(format!($($arg)*))
     };
 }
 

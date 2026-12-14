@@ -7,7 +7,7 @@
 
 use std::time::Instant;
 
-use crate::app::App;
+use crate::core::app::App;
 use crate::asset_manager::models;
 use crate::rendering::enviroment::environment::Environment;
 use crate::scene_manager::manager::{Factory, OpenRequest, SceneManager, UNNAMED_SCENE};
@@ -143,7 +143,7 @@ impl SceneManager {
         app.assets.images.keep_only(&keep.images);
         app.assets.textures.keep_only(&keep.textures);
 
-        crate::tooling::profile::trace_switch(&app.scene_manager.active);
+        crate::core::tooling::profile::trace_switch(&app.scene_manager.active);
         load.settings.apply(app);
         Self::start_scene(app, load.scene, loaded);
     }
@@ -162,11 +162,11 @@ impl SceneManager {
         }
         app.assets.collision_meshes.adopt(loaded.collision_meshes);
         {
-            let _timed = crate::tooling::profile::scope("finish loading (models on the GPU, bodies)");
+            let _timed = crate::core::tooling::profile::scope("finish loading (models on the GPU, bodies)");
             scene.finish_loading(app);
         }
         {
-            let _timed = crate::tooling::profile::scope("on_spawn");
+            let _timed = crate::core::tooling::profile::scope("on_spawn");
             scene.run_on_spawn(app);
         }
         println!("[load {}] starting the scene: {:.0} ms", app.scene_manager.active, started.elapsed().as_secs_f64() * 1000.0);

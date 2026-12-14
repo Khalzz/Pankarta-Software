@@ -14,7 +14,7 @@
 
 use rodio::{OutputStream, OutputStreamHandle, Sink, Source};
 
-use crate::app::App;
+use crate::core::app::App;
 use crate::asset_manager::sounds::Clip;
 
 /// Something to run when a sound gets to a point - given the whole app.

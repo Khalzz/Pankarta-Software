@@ -112,7 +112,7 @@ impl GpuTimer {
             marks.readback.unmap();
             marks.state.store(IDLE, Ordering::Release);
         }
-        marks.active = crate::tooling::profile::is_enabled() && marks.state.load(Ordering::Acquire) == IDLE;
+        marks.active = crate::core::tooling::profile::is_enabled() && marks.state.load(Ordering::Acquire) == IDLE;
         marks.names.clear();
         steps
     }
@@ -162,7 +162,7 @@ impl GpuTimer {
             queries.readback.unmap();
             queries.state.store(IDLE, Ordering::Release);
         }
-        queries.active = crate::tooling::profile::is_enabled() && queries.state.load(Ordering::Acquire) == IDLE;
+        queries.active = crate::core::tooling::profile::is_enabled() && queries.state.load(Ordering::Acquire) == IDLE;
         queries.written.set(0);
         times
     }

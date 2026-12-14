@@ -1,17 +1,31 @@
 # How the engine is laid out
 
-The engine is being reorganized into three layers. The move is in progress. The
-UI's own code is all in `src/ui/`. It still imports `app`, `window`, `rendering`
-and `input` directly, because those haven't moved into `core` (or become systems
-of their own) yet. The rest follows.
+The engine is being reorganized into three layers. `core` and `common` are in
+place, and the UI is the first system moved into its own folder. The UI still
+imports `rendering` and `input` directly, because those haven't become systems
+of their own yet.
 
 ## core: what runs the engine
 
 The app and its loop, the window, the GPU, the frame plan, the shader library,
 time, logging and profiling. Without these nothing starts or draws a frame.
 
-Today `core/` only holds `gpu.rs`, small GPU helpers such as `grow_buffer`. The
-window, loop and frame plan move in later.
+| Where | What |
+|---|---|
+| `app.rs` | `App`: creating everything, the loop, and the order each frame runs in. |
+| `window/` | The window, its mode, the display and the mouse cursor. |
+| `gpu.rs`, `graphics_backend.rs` | GPU helpers (`grow_buffer`, pipelines) and which graphics API is used. |
+| `frame.rs` | The frame plan: what a frame draws, in order. |
+| `shader_library.rs` | Every shader and material, compiled and kept by key. |
+| `timing.rs` | `app.time`. |
+| `tooling/` | The engine log, profiling, the GPU timer and the debug console. |
+
+A game reaches them as `pankarta_software::core::...`, for example
+`core::app::App` (also in the prelude) and `core::window::WindowMode`.
+
+`Renderer` (`rendering/renderer.rs`) is not in `core`. It holds the GPU device
+and queue, but also everything the 3D world is drawn with, so it gets split when
+rendering becomes a system.
 
 ## common: plain shared types
 

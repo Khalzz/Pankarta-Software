@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use crate::app::Size;
+use crate::core::app::Size;
 
 use glyphon::{Cache, SwashCache, TextAtlas, TextRenderer};
 use wgpu::{util::DeviceExt, BindGroup, BindGroupLayout, BindGroupLayoutDescriptor, Buffer, Device, Queue, SurfaceConfiguration};
@@ -38,7 +38,7 @@ pub struct ImageDraw {
 /// the active scene (a game's UI is a node with that property - see
 /// `UiLayer`), plus the engine's own UI (toasts, a
 /// dropdown's open list), which it keeps itself. Holds:
-///     - **ui_rendering**: values to render the UI with, like the vertex and index buffers and which material each run of quads is drawn with (Ui shaders - see engine::rendering::shader_library)
+///     - **ui_rendering**: values to render the UI with, like the vertex and index buffers and which material each run of quads is drawn with (Ui shaders - see engine::core::shader_library)
 ///     - **text**: what text is drawn with - the glyph atlas and renderers
 ///     - the UI's global settings: `scaling`, `scale`, `debug_bounds`, `toasts`
 
@@ -121,7 +121,7 @@ impl Ui {
     pub(crate) const TOAST_Z: i32 = i32::MAX;
 
     /// The UI's own shaders: the toasts' icons and the dropdowns' chevron.
-    pub(crate) fn add_shaders(shaders: &mut crate::rendering::shader_library::ShaderLibrary) {
+    pub(crate) fn add_shaders(shaders: &mut crate::core::shader_library::ShaderLibrary) {
         crate::ui::widgets::toast::add_icon_shaders(shaders);
         crate::ui::widgets::dropdown::add_icon_shaders(shaders);
     }
@@ -227,7 +227,7 @@ impl Ui {
     /// `box_layout`: what its boxes' bind groups are made with -
     /// ShaderLibrary::overlay_layout(Overlay::UiBox); its images' are
     /// app.assets' (see ImageCache::get). They're drawn with Ui shaders (see
-    /// engine::rendering::shader_library) - engine/ui unless a node says
+    /// engine::core::shader_library) - engine/ui unless a node says
     /// otherwise (UiNode::set_material).
     #[allow(clippy::too_many_arguments)]
     pub fn new(device: &Device, queue: &Queue, config: &SurfaceConfiguration, cache: &Cache, blur: &BlurRender, box_layout: &BindGroupLayout) -> Self {

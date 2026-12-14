@@ -6,7 +6,7 @@
 // Env vars: BLUR (m), SIDES (stick's sides), SUN ("x,y,z"), PRESENT, BACKEND, LATENCY (see main).
 use nalgebra::{UnitQuaternion, Vector3};
 use pankarta_software::prelude::*;
-use pankarta_software::rendering::graphics_backend::GraphicsBackend;
+use pankarta_software::core::graphics_backend::GraphicsBackend;
 use pankarta_software::common::color::Color;
 
 struct S;

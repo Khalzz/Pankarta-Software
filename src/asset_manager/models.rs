@@ -5,7 +5,7 @@ use std::sync::Arc;
 use serde::Deserialize;
 use wgpu::util::DeviceExt;
 
-use crate::app::App;
+use crate::core::app::App;
 use crate::asset_manager::gltf::{load_model_with, DoubleSided};
 use crate::asset_manager::normalize;
 use crate::asset_manager::primitives::{build_capsule_mesh, build_cube_mesh, build_cylinder_mesh, build_cylinder_shape_mesh, build_mesh_model, build_plane_mesh, build_profile_shape_mesh, build_sphere_mesh};

@@ -1,5 +1,5 @@
 // The template every Ui shader is built from for UI images (see engine::
-// rendering::shader_library) - the image's color, through the `fragment` hook
+// core::shader_library) - the image's color, through the `fragment` hook
 // pasted where the HOOKS line is. Group 0 is the material's own, 1 the camera
 // (unused here), 2 the image, 3 the light.
 

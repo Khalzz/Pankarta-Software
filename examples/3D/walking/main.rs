@@ -22,7 +22,7 @@ async fn main() {
 
     if let Err(error) = app
         .window
-        .set_window_mode(pankarta_software::window::WindowMode::Fullscreen)
+        .set_window_mode(pankarta_software::core::window::WindowMode::Fullscreen)
     {
         eprintln!("{error}");
     }

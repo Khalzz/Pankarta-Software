@@ -91,7 +91,7 @@ See [performance.md](performance.md) for the benchmark that uses it.
 A game can show the same numbers itself, for a performance overlay or a settings menu. Turn measuring on, then read the last second's averages once a second has passed:
 
 ```rust
-pankarta_software::tooling::profile::set_enabled(true);
+pankarta_software::core::tooling::profile::set_enabled(true);
 
 // Any frame after that:
 if let Some(stats) = app.renderer.frame_stats() {

@@ -20,7 +20,7 @@
 
 use pankarta_software::asset_manager::ModelVertex;
 use pankarta_software::prelude::*;
-use pankarta_software::rendering::graphics_backend::GraphicsBackend;
+use pankarta_software::core::graphics_backend::GraphicsBackend;
 
 const TEXTURE: &str = "textures/triangle/multicolor.png";
 

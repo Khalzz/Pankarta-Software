@@ -9,13 +9,13 @@
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use crate::app::App;
-use crate::rendering::frame::{FramePlan, FrameStep};
+use crate::core::app::App;
+use crate::core::frame::{FramePlan, FrameStep};
 use crate::rendering::instance_management::InstanceRaw;
 use crate::rendering::models::textures::Texture;
 use crate::rendering::render_pipeline::culling::{ArgList, ModelCull, CULL_FROM};
 use crate::rendering::render_pipeline::render_pass::{material_runs, run_mesh_material};
-use crate::rendering::shader_library::{Blend, Cull, PipelineKey, Placement};
+use crate::core::shader_library::{Blend, Cull, PipelineKey, Placement};
 
 const INSTANCE_SIZE: u64 = std::mem::size_of::<InstanceRaw>() as u64;
 

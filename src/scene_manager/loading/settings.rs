@@ -5,7 +5,7 @@
 
 use nalgebra::Vector3;
 
-use crate::app::App;
+use crate::core::app::App;
 use crate::rendering::enviroment::environment::Environment;
 use crate::rendering::render_pipeline::shadow_renderer::Shadows;
 

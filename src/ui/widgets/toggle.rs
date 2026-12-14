@@ -10,7 +10,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use crate::app::App;
+use crate::core::app::App;
 use crate::scene_manager::node::Node;
 use crate::scene_manager::scene_access::SceneAccess;
 use crate::common::color::Color;

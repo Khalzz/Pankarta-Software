@@ -1,4 +1,4 @@
-// water.wgsl's settings - see engine::rendering::shader_library.
+// water.wgsl's settings - see engine::core::shader_library.
 (
     // Drawn in the game's own "water" pass (see the frame plan in water.rs),
     // after the solid world and its depth copy.

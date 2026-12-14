@@ -8,7 +8,7 @@
 //!
 //! cargo run --example ui_components
 
-use pankarta_software::app::App;
+use pankarta_software::core::app::App;
 use pankarta_software::prelude::{Node, UiLayer};
 use pankarta_software::rendering::enviroment::environment::Environment;
 use pankarta_software::scene_manager::scene::{Scene, SceneBehaviour};

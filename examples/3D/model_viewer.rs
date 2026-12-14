@@ -1,5 +1,5 @@
 use nalgebra::{UnitQuaternion, Vector3};
-use pankarta_software::app::App;
+use pankarta_software::core::app::App;
 use pankarta_software::input::source::{InputSource, Key};
 use pankarta_software::scene_manager::behavior::Behavior;
 use pankarta_software::scene_manager::node::Node;

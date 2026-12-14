@@ -3,8 +3,7 @@
 
 use crate::core::app::App;
 use crate::physics::debug_draw::DebugTarget;
-use crate::rendering::renderer::Renderer;
-use crate::rendering::render_pipeline::render_pass::color_attachment;
+use crate::core::gpu::color_attachment;
 use crate::core::shader_library::Overlay;
 
 /// Which slice of the UI a step draws: all of it, the main pass (everything
@@ -32,7 +31,7 @@ impl App {
         // screen, whose depth can hide them.
         self.render_gizmos(encoder, view, frame.is_some());
         // The debug lines and faces are drawn here too - with no UI, still.
-        let debug_drawing = !self.renderer.lines.is_empty() || self.physics.has_debug_drawing();
+        let debug_drawing = !self.gizmos.lines.is_empty() || self.physics.has_debug_drawing();
         if self.ui.ui_rendering.num_indices == 0 && self.ui.image_draws.is_empty() && !debug_drawing {
             return;
         }
@@ -72,7 +71,8 @@ impl App {
         if lines {
             let crate::core::gpu::Gpu { device, queue, config, .. } = &self.gpu;
             let light = &self.frame.light;
-            let Renderer { line_renderer, lines, camera_resources, .. } = &mut self.renderer;
+            let camera_resources = &self.renderer.camera_resources;
+            let crate::gizmos::Gizmos { line_renderer, lines, .. } = &mut self.gizmos;
             let target = DebugTarget {
                 device,
                 queue,
@@ -83,7 +83,9 @@ impl App {
                 camera: &camera_resources.bind_group,
             };
             self.physics.draw_debug(&target, &mut render_pass);
-            line_renderer.draw(device, queue, &mut render_pass, &light.rendering_data.bind_group, &camera_resources.bind_group, &[lines]);
+            if let Some(line_renderer) = line_renderer {
+                line_renderer.draw(device, queue, &mut render_pass, &light.rendering_data.bind_group, &camera_resources.bind_group, &[lines]);
+            }
         }
 
         // Main-pass quads, then main-pass text, THEN the on-top pass's quads and
@@ -124,7 +126,7 @@ impl App {
 
         // Render text (text renderer handles empty content gracefully)
         if which != UiPass::OnTop {
-            self.ui.text.text_renderer.render(&self.ui.text.text_atlas, &self.renderer.glyphon.viewport, &mut render_pass).unwrap();
+            self.ui.text.text_renderer.render(&self.ui.text.text_atlas, &self.ui.text.viewport, &mut render_pass).unwrap();
         }
 
         if which != UiPass::Main && self.ui.ui_rendering.num_indices > main_index_count {
@@ -132,7 +134,7 @@ impl App {
         }
 
         if which != UiPass::Main {
-            self.ui.text.text_renderer_on_top.render(&self.ui.text.text_atlas, &self.renderer.glyphon.viewport, &mut render_pass).unwrap();
+            self.ui.text.text_renderer_on_top.render(&self.ui.text.text_atlas, &self.ui.text.viewport, &mut render_pass).unwrap();
         }
     }
 

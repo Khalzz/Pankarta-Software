@@ -21,6 +21,11 @@ pub struct TextRendering {
     pub text_renderer_on_top: TextRenderer,
     pub text_cache: SwashCache,
     pub text_atlas: TextAtlas,
+    /// The screen's size in pixels, as glyphon reads it - kept up by
+    /// `Ui::resize_blur_binding`.
+    pub viewport: glyphon::Viewport,
+    /// What the atlas and viewport were made from.
+    pub(crate) _cache: glyphon::Cache,
     /// What each renderer (main, on top) was last prepared with - see
     /// `text_areas_key`. The same again: its prepare is skipped.
     pub prepared: [Option<u64>; 2],

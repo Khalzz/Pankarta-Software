@@ -1,10 +1,11 @@
 use std::collections::HashSet;
-use std::hash::{DefaultHasher, Hash, Hasher};
+use std::hash::{DefaultHasher, Hash};
 
 use gltf::material::AlphaMode;
-use wgpu::RenderPassDepthStencilAttachment;
 
 use crate::core::app::App;
+use crate::core::frame::run::{hash_of, hash_step};
+use crate::core::gpu::{color_attachment, depth_attachment};
 use crate::rendering::renderer::Renderer;
 use crate::core::frame::{FramePlan, FrameStep};
 use crate::rendering::instance_management::{mesh_material, ModelDataInstance};
@@ -12,12 +13,11 @@ use crate::environment::shadows::Cascade;
 use crate::visuals::render_sets::RenderSets;
 use crate::gizmos::renderer::GIZMO_TEXT;
 use crate::visuals::node_visuals::{NODE_LINES, NODE_TEXT};
-use crate::core::shader_library::{Kind, Overlay, Placement, BLIT, SDF_TEXT, STANDARD, THICK_LINES};
+use crate::core::shader_library::{Kind, Placement, BLIT, SDF_TEXT, STANDARD, THICK_LINES};
 use crate::scene_manager::manager::SceneManager;
 use crate::scene_manager::node::properties::Material;
 use crate::scene_manager::render_bridge::{self, Draw};
 use crate::ui::ui::Ui;
-use crate::ui::render::pass::UiPass;
 use crate::world_origin::WorldOrigin;
 
 /// A mesh's name without the `#primN` an object with several materials
@@ -41,27 +41,6 @@ pub(super) fn material_runs(model: &ModelDataInstance) -> impl Iterator<Item = (
 /// draws the mesh `mesh_key` with: the mesh's own, else `material`.
 pub(super) fn run_mesh_material<'a>(meshes: &'a [(String, String)], mesh_key: &str, material: &'a str) -> &'a str {
     mesh_material(meshes, mesh_base_name(mesh_key)).unwrap_or(material)
-}
-
-/// What `hashing` writes into a fresh hasher, as one number.
-fn hash_of(hashing: impl FnOnce(&mut DefaultHasher)) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    hashing(&mut hasher);
-    hasher.finish()
-}
-
-/// What `step` is - its kind and what it names - into `hasher`.
-fn hash_step(step: &FrameStep, hasher: &mut DefaultHasher) {
-    std::mem::discriminant(step).hash(hasher);
-    match step {
-        FrameStep::Scene { pass } => pass.hash(hasher),
-        FrameStep::Target { name, clear } => (name, clear).hash(hasher),
-        FrameStep::Lines { set } | FrameStep::Text { set } => set.hash(hasher),
-        FrameStep::Ui { layer } => (*layer as u8).hash(hasher),
-        FrameStep::Fullscreen { shader } => shader.hash(hasher),
-        FrameStep::Custom { name, .. } => name.hash(hasher),
-        FrameStep::CopyDepth | FrameStep::Particles | FrameStep::Nodes3D | FrameStep::Nodes2D | FrameStep::EndTarget => {}
-    }
 }
 
 /// What `material` is set up from - its shader, its texture, whether it has
@@ -91,7 +70,7 @@ fn node_materials(scenes: &SceneManager) -> Vec<Draw<'_>> {
 /// every material set up - for a frame where nothing else about them did.
 /// `draws`: what the nodes draw (see `node_materials`); `fullscreen`:
 /// the Fullscreen steps' materials that are ready.
-fn update_material_values(shaders: &mut crate::core::shader_library::ShaderLibrary, frame: &mut crate::core::frame::Frame, renderer: &Renderer, ui: &Ui, origin: &WorldOrigin, draws: &[Draw], fullscreen: &HashSet<String>) {
+fn update_material_values(shaders: &mut crate::core::shader_library::ShaderLibrary, frame: &mut crate::core::frame::Frame, visuals: &crate::visuals::Visuals, ui: &Ui, origin: &WorldOrigin, draws: &[Draw], fullscreen: &HashSet<String>) {
     let mut written = 0;
     // A material with no values is its shader's, shared - nothing to write.
     let has_values = |material: &Material| !material.params.is_empty() || material.world_period.is_some();
@@ -111,10 +90,10 @@ fn update_material_values(shaders: &mut crate::core::shader_library::ShaderLibra
     for (key, material) in &ui.ui_rendering.materials {
         written += shaders.update_params(key, &material.params) as u32;
     }
-    for (name, lines) in renderer.render_sets.all_lines().filter(|(_, lines)| has_values(&lines.material)) {
+    for (name, lines) in visuals.render_sets.all_lines().filter(|(_, lines)| has_values(&lines.material)) {
         written += shaders.update_params(&RenderSets::lines_key(name, lines), &lines.material.params) as u32;
     }
-    for (name, text) in renderer.render_sets.all_text().filter(|(_, text)| has_values(&text.material)) {
+    for (name, text) in visuals.render_sets.all_text().filter(|(_, text)| has_values(&text.material)) {
         written += shaders.update_params(&RenderSets::text_key(name, text), &text.material.params) as u32;
     }
     // The game sets these itself (ShaderLibrary::set_instance), any time.
@@ -124,23 +103,43 @@ fn update_material_values(shaders: &mut crate::core::shader_library::ShaderLibra
     frame.log.values += written;
 }
 
-pub(crate) fn color_attachment(view: &wgpu::TextureView, load: wgpu::LoadOp<wgpu::Color>) -> Option<wgpu::RenderPassColorAttachment<'_>> {
-    Some(wgpu::RenderPassColorAttachment {
-        view,
-        resolve_target: None,
-        ops: wgpu::Operations { load, store: wgpu::StoreOp::Store },
-    })
-}
-
-pub(crate) fn depth_attachment(view: &wgpu::TextureView, load: wgpu::LoadOp<f32>) -> Option<RenderPassDepthStencilAttachment<'_>> {
-    Some(RenderPassDepthStencilAttachment {
-        view,
-        depth_ops: Some(wgpu::Operations { load, store: wgpu::StoreOp::Store }),
-        stencil_ops: None,
-    })
-}
-
 impl App {
+    /// The 3D world's part of the frame before its plan's steps: every
+    /// material placed (and which Fullscreen materials are ready, returned),
+    /// the draw list, culling, and the sun's shadow maps.
+    pub(crate) fn prepare_world_3d(&mut self, plan: &FramePlan, encoder: &mut wgpu::CommandEncoder) -> HashSet<String> {
+        let preparing = crate::core::tooling::profile::scope("rec materials + draw list");
+        let fullscreen_ready = {
+            let _timed = crate::core::tooling::profile::scope("place materials");
+            self.place_materials(plan)
+        };
+        {
+            let _timed = crate::core::tooling::profile::scope("draw list");
+            self.update_draw_list(plan);
+        }
+        drop(preparing);
+        let culling = crate::core::tooling::profile::scope("rec culling");
+        // What the camera sees of every model, for the scene passes' draws
+        // (see render_pipeline::culling).
+        if let (Some(list), true) = (&self.renderer.draw_list, self.scene_manager.cameras().is_some_and(|c| c.has_active_camera())) {
+            let view_proj = nalgebra::Matrix4::from(self.renderer.camera_resources.uniform.view_proj);
+            let drawn = &self.assets.models.drawn;
+            let timestamps = self.frame.gpu_timer.compute_passes(crate::core::tooling::gpu_timer::Span::Cull);
+            if !self.renderer.culling.run(&self.gpu.queue, encoder, view_proj, &list.culls, |model_ref| drawn.get(model_ref).map(|model| model.model.radius()), timestamps) {
+                self.frame.gpu_timer.unmark(crate::core::tooling::gpu_timer::Span::Cull);
+            }
+        }
+        self.frame.gpu_timer.mark(encoder, || "culling".to_owned());
+        drop(culling);
+        let shadows = crate::core::tooling::profile::scope("rec shadows");
+        // The sun's shadow map, before anything reads it - once the
+        // materials are placed, which says which meshes cast.
+        self.render_shadow_pass(encoder);
+        self.frame.gpu_timer.mark(encoder, || "shadows".to_owned());
+        drop(shadows);
+        fullscreen_ready
+    }
+
     // Every model with an instance to draw, by its key.
     pub(super) fn drawn_models(&self) -> impl Iterator<Item = (&String, &ModelDataInstance)> {
         self.assets.models.drawn.iter().filter(|(_, model)| model.instance_count > 0)
@@ -152,7 +151,7 @@ impl App {
     // also the render target currently being written to. BlurRender::render blits
     // scene_color onto the real swapchain view right before the UI pass runs, so
     // this indirection is invisible for every scene not using background_blur.
-    fn render_opaque_pass(&mut self, encoder: &mut wgpu::CommandEncoder) {
+    pub(crate) fn render_opaque_pass(&mut self, encoder: &mut wgpu::CommandEncoder) {
         let view = &self.frame.blur.scene_color.view;
         // No real camera to render from (see SceneCameras::has_active_camera)
         // - skip every model/skybox draw below, but still clear to the
@@ -187,7 +186,7 @@ impl App {
     }
 
     // Same scene_color target as render_opaque_pass above, and for the same reason.
-    fn render_transparent_pass(&mut self, encoder: &mut wgpu::CommandEncoder) {
+    pub(crate) fn render_transparent_pass(&mut self, encoder: &mut wgpu::CommandEncoder) {
         // render_opaque_pass already cleared to black and drew nothing - see
         // its own comment on has_active_camera - nothing for this pass to add.
         if !self.scene_manager.cameras().is_some_and(|c| c.has_active_camera()) {
@@ -210,7 +209,7 @@ impl App {
     /// "transparent" - a "water" pass, say): over the world drawn
     /// so far, against its depth - every model whose material's shader draws
     /// in `pass`.
-    fn render_scene_pass(&mut self, encoder: &mut wgpu::CommandEncoder, pass: &str) {
+    pub(crate) fn render_scene_pass(&mut self, encoder: &mut wgpu::CommandEncoder, pass: &str) {
         if !self.scene_manager.cameras().is_some_and(|c| c.has_active_camera()) {
             return;
         }
@@ -240,7 +239,7 @@ impl App {
         let fingerprint = self.materials_fingerprint(plan, &draws);
         if let Some((_, ready)) = self.frame.placed.as_ref().filter(|(last, _)| *last == fingerprint) {
             let ready = ready.clone();
-            update_material_values(&mut self.shaders, &mut self.frame, &self.renderer, &self.ui, &self.origin, &draws, &ready);
+            update_material_values(&mut self.shaders, &mut self.frame, &self.visuals, &self.ui, &self.origin, &draws, &ready);
             return ready;
         }
         drop(draws);
@@ -300,20 +299,20 @@ impl App {
                 hash_material(material, hasher);
             }));
         }
-        for (name, lines) in self.renderer.render_sets.all_lines() {
+        for (name, lines) in self.visuals.render_sets.all_lines() {
             total = total.wrapping_add(hash_of(|hasher| {
                 ("lines", name).hash(hasher);
                 hash_material(&lines.material, hasher);
             }));
         }
-        for (name, text) in self.renderer.render_sets.all_text() {
+        for (name, text) in self.visuals.render_sets.all_text() {
             total = total.wrapping_add(hash_of(|hasher| {
                 ("text", name).hash(hasher);
                 hash_material(&text.material, hasher);
             }));
         }
-        let visuals = &self.renderer.node_visuals;
-        total = total.wrapping_add(hash_of(|hasher| ("node_visuals", visuals.uses_lines(), visuals.uses_text(), self.renderer.gizmo_renderer.uses_text()).hash(hasher)));
+        let visuals = &self.visuals.node_visuals;
+        total = total.wrapping_add(hash_of(|hasher| ("node_visuals", visuals.uses_lines(), visuals.uses_text(), self.gizmos.renderer.as_ref().is_some_and(|renderer| renderer.uses_text())).hash(hasher)));
         total
     }
 
@@ -383,27 +382,27 @@ impl App {
             self.shaders.set_instance(key, &material.shader, &material.params);
             overlays.push((key.clone(), Kind::Ui));
         }
-        for (name, lines) in self.renderer.render_sets.all_lines() {
+        for (name, lines) in self.visuals.render_sets.all_lines() {
             let key = RenderSets::lines_key(name, lines);
             self.shaders.set_instance(&key, &lines.material.shader, &lines.material.params);
             overlays.push((key, Kind::Lines));
         }
-        for (name, text) in self.renderer.render_sets.all_text() {
+        for (name, text) in self.visuals.render_sets.all_text() {
             let key = RenderSets::text_key(name, text);
             self.shaders.set_instance(&key, &text.material.shader, &text.material.params);
             overlays.push((key, Kind::Text));
         }
         // The nodes' lines and text, once a scene has any.
-        if self.renderer.node_visuals.uses_lines() {
+        if self.visuals.node_visuals.uses_lines() {
             self.shaders.set_instance(NODE_LINES, THICK_LINES, &Default::default());
             overlays.push((NODE_LINES.to_owned(), Kind::Lines));
         }
-        if self.renderer.node_visuals.uses_text() {
+        if self.visuals.node_visuals.uses_text() {
             self.shaders.set_instance(NODE_TEXT, SDF_TEXT, &Default::default());
             overlays.push((NODE_TEXT.to_owned(), Kind::Text));
         }
         // The gizmos' text, once there's been any.
-        if self.renderer.gizmo_renderer.uses_text() {
+        if self.gizmos.renderer.as_ref().is_some_and(|renderer| renderer.uses_text()) {
             self.shaders.set_instance(GIZMO_TEXT, SDF_TEXT, &Default::default());
             overlays.push((GIZMO_TEXT.to_owned(), Kind::Text));
         }
@@ -441,23 +440,6 @@ impl App {
             }
         }
         ready
-    }
-
-    /// Runs the Fullscreen material `key` (see ShaderLibrary::prepare_fullscreen)
-    /// over all of `view`.
-    fn draw_fullscreen(&self, encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView, key: &str) {
-        let Some((pipeline, bind_group)) = self.shaders.fullscreen(key) else { return };
-        let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("Fullscreen pass"),
-            color_attachments: &[color_attachment(view, wgpu::LoadOp::Load)],
-            depth_stencil_attachment: None,
-            occlusion_query_set: None,
-            timestamp_writes: None,
-        });
-        render_pass.set_pipeline(pipeline);
-        render_pass.set_bind_group(0, bind_group, &[]);
-        render_pass.set_bind_group(1, &self.frame.light.rendering_data.bind_group, &[]);
-        render_pass.draw(0..3, 0..1);
     }
 
     /// Draws, into `render_pass`, everything in the scene pass `pass` (see
@@ -618,176 +600,10 @@ impl App {
         }
     }
 
-    // Particles and trails (see ParticleRenderer) - after everything solid
-    // and see-through, so they blend over all of it. The update (compute)
-    // pass runs first, then the scene's depth - everything drawn so far - is
-    // snapshotted for their soft fading (any pass before reading the depth is
-    // done with its own copy by then).
-    fn render_particle_pass(&mut self, encoder: &mut wgpu::CommandEncoder) {
-        if !self.particles.has_work() || !self.scene_manager.cameras().is_some_and(|c| c.has_active_camera()) {
-            return;
-        }
-        self.particles.simulate(encoder);
-        self.frame.depth.snapshot_depth(encoder);
-
-        let view = &self.frame.blur.scene_color.view;
-        let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("Particle Render Pass"),
-            color_attachments: &[color_attachment(view, wgpu::LoadOp::Load)],
-            depth_stencil_attachment: depth_attachment(&self.frame.depth.texture.view, wgpu::LoadOp::Load),
-            occlusion_query_set: None,
-            timestamp_writes: None,
-        });
-        self.particles.draw(&mut render_pass, &self.renderer.camera_resources.bind_group);
-    }
-
-    /// Draws this frame's plan (`App::frame_plan` - the scene's) - see
-    /// engine::core::frame.
-    pub(crate) fn render_scene_passes(&mut self, encoder: &mut wgpu::CommandEncoder, screen_texture: &wgpu::Texture, view: &wgpu::TextureView) {
-        let mut plan = std::mem::take(&mut self.frame.plan);
-        self.run_frame_plan(&mut plan, encoder, screen_texture, view);
-        self.frame.plan = plan;
-    }
-
-    /// Runs `plan`'s steps in order, onto `screen` (or the target a step
-    /// switched to). A step naming something that doesn't exist is skipped,
-    /// and said once.
-    fn run_frame_plan(&mut self, plan: &mut FramePlan, encoder: &mut wgpu::CommandEncoder, screen_texture: &wgpu::Texture, screen: &wgpu::TextureView) {
-        // The image the steps draw into - the screen, or a named target's (a
-        // fresh view, so it can be borrowed while `self` is in use).
-        let mut target: Option<wgpu::TextureView> = None;
-        let mut missing = Vec::new();
-        let preparing = crate::core::tooling::profile::scope("rec materials + draw list");
-        let fullscreen_ready = {
-            let _timed = crate::core::tooling::profile::scope("place materials");
-            self.place_materials(plan)
-        };
-        {
-            let _timed = crate::core::tooling::profile::scope("draw list");
-            self.update_draw_list(plan);
-        }
-        drop(preparing);
-        let culling = crate::core::tooling::profile::scope("rec culling");
-        // What the camera sees of every model, for the scene passes' draws
-        // (see render_pipeline::culling).
-        if let (Some(list), true) = (&self.renderer.draw_list, self.scene_manager.cameras().is_some_and(|c| c.has_active_camera())) {
-            let view_proj = nalgebra::Matrix4::from(self.renderer.camera_resources.uniform.view_proj);
-            let drawn = &self.assets.models.drawn;
-            let timestamps = self.frame.gpu_timer.compute_passes(crate::core::tooling::gpu_timer::Span::Cull);
-            if !self.renderer.culling.run(&self.gpu.queue, encoder, view_proj, &list.culls, |model_ref| drawn.get(model_ref).map(|model| model.model.radius()), timestamps) {
-                self.frame.gpu_timer.unmark(crate::core::tooling::gpu_timer::Span::Cull);
-            }
-        }
-        self.frame.gpu_timer.mark(encoder, || "culling".to_owned());
-        drop(culling);
-        let shadows = crate::core::tooling::profile::scope("rec shadows");
-        // The sun's shadow map, before anything reads it - once the
-        // materials are placed, which says which meshes cast.
-        self.render_shadow_pass(encoder);
-        self.frame.gpu_timer.mark(encoder, || "shadows".to_owned());
-        drop(shadows);
-        // The scene blurred for the UI's frosted panels - once, before the
-        // first UI step, once the world's drawn. Only when something reads
-        // it: a blurred main-layer node, or a Fullscreen shader reading
-        // "blurred" (last frame's, so it's kept up every frame).
-        let fullscreen_reads_blur = plan.steps.iter().any(|step| matches!(step, FrameStep::Fullscreen { shader }
-            if fullscreen_ready.contains(shader) && self.shaders.settings(shader).is_some_and(|settings| settings.inputs.iter().any(|input| input == "blurred"))));
-        let mut blurred = false;
-        // Whether a scene pass has something to draw this frame - one that
-        // doesn't is skipped (starting and ending a render pass costs
-        // something on every backend even when empty), and so is a depth copy
-        // no pass after it needs. "opaque" always runs: it clears the frame
-        // and draws the sky.
-        let has_camera = self.scene_manager.cameras().is_some_and(|c| c.has_active_camera());
-        let list = self.renderer.draw_list.as_ref().filter(|_| has_camera);
-        let draws: Vec<bool> = plan.steps.iter().map(|step| matches!(step, FrameStep::Scene { pass } if list.is_some_and(|list| list.bundle(pass).is_some()))).collect();
-        let last_depth_reader = plan.steps.iter().rposition(|step| matches!(step, FrameStep::Scene { pass } if pass != "opaque" && list.is_some_and(|list| list.reads_depth(pass))));
-        // The debug views go over the world once it's all drawn - after its
-        // last scene pass.
-        let last_scene = plan.steps.iter().rposition(|step| matches!(step, FrameStep::Scene { .. }));
-        for (index, step) in plan.steps.iter().enumerate() {
-            if Some(index) == last_scene.map(|last| last + 1) {
-                self.draw_debug_views(encoder);
-            }
-            let view = target.as_ref().unwrap_or(screen);
-            let _timed = crate::core::tooling::profile::named_scope(|| format!("rec {}", step.name()));
-            match step {
-                FrameStep::Scene { pass } => match pass.as_str() {
-                    "opaque" => self.render_opaque_pass(encoder),
-                    _ if !draws[index] => {}
-                    "transparent" => self.render_transparent_pass(encoder),
-                    _ => self.render_scene_pass(encoder, pass),
-                },
-                // Before the passes that read it - copy_texture_to_texture
-                // isn't valid mid-pass. Only when a scene pass after it draws
-                // something that reads it (`reads: [Depth]`) - a full-screen
-                // copy isn't free.
-                FrameStep::CopyDepth => {
-                    if last_depth_reader.is_some_and(|reader| reader > index) {
-                        self.frame.depth.snapshot_depth(encoder);
-                    }
-                }
-                FrameStep::Particles => self.render_particle_pass(encoder),
-                FrameStep::Nodes3D => self.render_nodes_3d(encoder, view, target.is_some()),
-                FrameStep::Nodes2D => self.render_nodes_2d(encoder, view),
-                FrameStep::Target { name, clear } => match self.frame.targets.get(name) {
-                    Some(image) => {
-                        let view = image.texture.create_view(&wgpu::TextureViewDescriptor::default());
-                        if *clear {
-                            self.clear_target(encoder, &view);
-                        }
-                        target = Some(view);
-                    }
-                    None => missing.push(format!("target \"{name}\" doesn't exist (see Renderer::add_target)")),
-                },
-                FrameStep::EndTarget => target = None,
-                FrameStep::Lines { set } => {
-                    if !self.draw_line_set(encoder, view, set) {
-                        missing.push(format!("line set \"{set}\" doesn't exist"));
-                    }
-                }
-                FrameStep::Text { set } => {
-                    if !self.draw_text_set(encoder, view, set) {
-                        missing.push(format!("text set \"{set}\" doesn't exist"));
-                    }
-                }
-                FrameStep::Ui { layer } => {
-                    // The always-on-top layer blurs the screen as drawn so
-                    // far - not while drawing into another target, where it
-                    // falls back to the scene's blur.
-                    let frame = if target.is_none() { Some(screen_texture) } else { None };
-                    let rendering = &self.ui.ui_rendering;
-                    let needs_blur = fullscreen_reads_blur
-                        || (*layer != UiPass::OnTop && rendering.main_uses_blur)
-                        || (*layer != UiPass::Main && rendering.uses_blur && frame.is_none());
-                    if needs_blur && !blurred {
-                        self.frame.blur.blur_scene(encoder);
-                        blurred = true;
-                    }
-                    self.render_ui_pass(encoder, view, *layer, frame);
-                }
-                // A shader over the whole target - or, if it can't be used,
-                // the scene plain (engine/blit; why is said once).
-                FrameStep::Fullscreen { shader } => {
-                    let key = if fullscreen_ready.contains(shader) { shader.as_str() } else { BLIT };
-                    self.draw_fullscreen(encoder, view, key);
-                }
-                FrameStep::Custom { run, .. } => run(self, encoder, view),
-            }
-            self.frame.gpu_timer.mark(encoder, || step.name());
-        }
-        if last_scene == Some(plan.steps.len() - 1) {
-            self.draw_debug_views(encoder);
-        }
-        for what in missing {
-            plan.report(what);
-        }
-    }
-
     /// The debug views that are on (see `Renderer::debug`), over the world
     /// drawn so far: its models' edges, then - in place of the world - its
     /// depth.
-    fn draw_debug_views(&mut self, encoder: &mut wgpu::CommandEncoder) {
+    pub(crate) fn draw_debug_views(&mut self, encoder: &mut wgpu::CommandEncoder) {
         let crate::core::gpu::Gpu { device, config, .. } = &self.gpu;
         let crate::core::frame::Frame { blur, depth: depth_render, .. } = &mut self.frame;
         let Renderer { debug, wireframe, camera_resources, .. } = &mut self.renderer;
@@ -803,79 +619,6 @@ impl App {
         }
     }
 
-    /// Draws the line set `set` into `view`, over what's there - false if
-    /// there's no such set. Nothing when it's empty.
-    fn draw_line_set(&mut self, encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView, set: &str) -> bool {
-        let camera_position = self.scene_manager.cameras().map(|c| c.active().camera.position()).unwrap_or_else(nalgebra::Point3::origin);
-        let screen = [self.window.pixel_size.width as f32, self.window.pixel_size.height as f32];
-        let Some(lines) = self.renderer.render_sets.get_lines_mut(set) else { return false };
-        if lines.is_empty() {
-            return true;
-        }
-        let key = RenderSets::lines_key(set, lines);
-        let Some(material) = self.frame.overlay_materials.get(&key).and_then(|key| self.shaders.overlay(key, Overlay::Lines)) else { return true };
-        let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("Line set pass"),
-            color_attachments: &[color_attachment(view, wgpu::LoadOp::Load)],
-            depth_stencil_attachment: None,
-            occlusion_query_set: None,
-            timestamp_writes: None,
-        });
-        lines.draw(
-            &self.gpu.device,
-            &self.gpu.queue,
-            &mut render_pass,
-            material,
-            &self.renderer.camera_resources.bind_group,
-            &self.frame.light.rendering_data.bind_group,
-            [camera_position.x, camera_position.y, camera_position.z],
-            screen,
-        );
-        true
-    }
-
-    /// Draws the SDF text set `set` into `view`, over what's there - false
-    /// if there's no such set. Nothing when it's empty.
-    fn draw_text_set(&mut self, encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView, set: &str) -> bool {
-        let camera_position = self.scene_manager.cameras().map(|c| c.active().camera.position()).unwrap_or_else(nalgebra::Point3::origin);
-        let screen = [self.window.pixel_size.width as f32, self.window.pixel_size.height as f32];
-        let Some(text) = self.renderer.render_sets.get_text_mut(set) else { return false };
-        if text.is_empty() {
-            return true;
-        }
-        let key = RenderSets::text_key(set, text);
-        let Some(material) = self.frame.overlay_materials.get(&key).and_then(|key| self.shaders.overlay(key, Overlay::Text)) else { return true };
-        let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("Text set pass"),
-            color_attachments: &[color_attachment(view, wgpu::LoadOp::Load)],
-            depth_stencil_attachment: None,
-            occlusion_query_set: None,
-            timestamp_writes: None,
-        });
-        text.draw(
-            &self.gpu.device,
-            &self.gpu.queue,
-            &mut render_pass,
-            material,
-            &self.renderer.camera_resources.bind_group,
-            &self.frame.light.rendering_data.bind_group,
-            [camera_position.x, camera_position.y, camera_position.z],
-            screen,
-        );
-        true
-    }
-
-    /// Clears one of the game's targets (see Renderer::add_target) to
-    /// transparent, before this frame's steps draw into it.
-    fn clear_target(&self, encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView) {
-        let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("Target clear"),
-            color_attachments: &[color_attachment(view, wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT))],
-            depth_stencil_attachment: None,
-            occlusion_query_set: None,
-            timestamp_writes: None,
-        });
-    }
 }
 
 #[cfg(test)]
@@ -898,15 +641,6 @@ mod tests {
         assert_ne!(material_hash(&base), material_hash(&base.clone().mesh("Canopy", Material::shader("glass"))), "a mesh's material");
     }
 
-    #[test]
-    fn a_plan_step_hashes_by_what_it_is_and_names() {
-        let step_hash = |step: &FrameStep| hash_of(|hasher| hash_step(step, hasher));
-        let water = FrameStep::Scene { pass: "water".into() };
-        assert_eq!(step_hash(&water), step_hash(&FrameStep::Scene { pass: "water".into() }));
-        assert_ne!(step_hash(&water), step_hash(&FrameStep::Scene { pass: "lava".into() }));
-        assert_ne!(step_hash(&FrameStep::Particles), step_hash(&FrameStep::Nodes2D));
-        assert_ne!(step_hash(&FrameStep::Target { name: "hud".into(), clear: true }), step_hash(&FrameStep::Target { name: "hud".into(), clear: false }));
-    }
 }
 
 /// `material`'s params with the floating origin's offset added, for a

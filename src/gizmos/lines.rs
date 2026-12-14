@@ -1,12 +1,11 @@
 //! Lines - thin, one color at each end, in the world. Anyone can fill a
-//! `Lines`: the game (`app.renderer.lines`, drawn this frame), a physics
+//! `Lines`: the game (`app.gizmos.lines`, drawn this frame), a physics
 //! behavior (its `debug_draw`, for the physics debug view), the engine's own
 //! views. For thick or styled lines (a laser, a HUD) see the line sets
 //! (visuals::render_sets).
 
 use nalgebra::Vector3;
 
-use crate::rendering::vertex::LineVertex;
 
 /// Line segments, each from one point to another - built up with `line`,
 /// `ray`, `cross` and `outline`.
@@ -225,5 +224,25 @@ impl FaceRenderer {
         render_pass.set_bind_group(1, camera, &[]);
         render_pass.set_vertex_buffer(0, self.vertices.slice(..size));
         render_pass.draw(0..faces.triangles.len() as u32 * 3, 0..1);
+    }
+}
+
+/// A point of a line, with its color - see gizmos::lines.
+#[repr(C)]
+#[derive(Copy, Clone, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct LineVertex {
+    pub position: [f32; 3],
+    pub color: [f32; 3],
+}
+
+impl LineVertex {
+    const ATTRIBUTES: [wgpu::VertexAttribute; 2] = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3];
+
+    pub fn desc() -> wgpu::VertexBufferLayout<'static> {
+        wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<LineVertex>() as wgpu::BufferAddress,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &Self::ATTRIBUTES,
+        }
     }
 }

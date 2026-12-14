@@ -1,30 +1,20 @@
 
-use wgpu::{Queue, SurfaceConfiguration};
-use glyphon::{Cache, Resolution, Viewport};
 
 use crate::rendering::debug_views::{DebugViews, WireframeRenderer};
-use crate::gizmos::lines::{LineRenderer, Lines};
 use crate::rendering::camera::handler::CameraResources;
 use crate::core::frame::light::LightSlot;
 use crate::rendering::render_pipeline::shadow_casting::{shadow_bias, ShadowCasting};
 use crate::core::gpu::Gpu;
 use crate::rendering::models::model::Mesh;
 use crate::core::texture::Texture;
-use crate::visuals::render_sets::RenderSets;
 use crate::core::shader_library::ShaderLibrary;
-
-pub struct Glyphon {
-  pub(crate) cache: Cache,
-  pub viewport: Viewport,
-}
 
 /**
  * # Renderer
  *
  * The 3D world and how it's drawn (`app.renderer`): the camera buffer,
- * culling, instances, what casts shadows - and, until they find homes of
- * their own, the 2D sets, the gizmos' drawing and the UI's text cache. The
- * GPU is `app.gpu`, the frame's images `app.frame`, the light and shadows
+ * culling, instances, what casts shadows, the draw list and its debug views.
+ * The GPU is `app.gpu`, the frame's images `app.frame`, the light and shadows
  * `app.environment`.
  * What a scene draws (its nodes, cameras) lives on the scene itself.
  */
@@ -32,12 +22,6 @@ pub struct Glyphon {
 const WHITE_BY_DEFAULT: &str = "(params: { \"color\": (1.0, 1.0, 1.0, 1.0) })";
 
 pub struct Renderer {
-  /// `app.gpu`'s queue (wgpu's are shared handles), for `resize`.
-  queue: Queue,
-  /// The surface's settings as of the last resize - what the textures here
-  /// are sized and formatted for.
-  screen: SurfaceConfiguration,
-  pub glyphon: Glyphon,
 
   /// The active camera's GPU buffer and bind group - filled from whichever
   /// camera the active scene has selected, every frame.
@@ -55,23 +39,9 @@ pub struct Renderer {
   /// Staging memory for those uploads, used again every frame - a
   /// `queue.write_buffer` per model makes a new staging buffer each time.
   pub(crate) instance_belt: wgpu::util::StagingBelt,
-  /// 2D nodes' shapes, refilled each frame (see App::prepare_node_visuals).
-  pub shapes_2d: crate::visuals::shapes_2d::Shapes2D,
-  /// Nodes' text and lines, refilled each frame (see visuals::node_visuals).
-  pub(crate) node_visuals: crate::visuals::node_visuals::NodeVisuals,
-  /// The line and text sets the frame plan's steps draw - the active
-  /// scene's, registered in its start, dropped on a scene change (see
-  /// visuals::render_sets).
-  pub render_sets: RenderSets,
-  /// Lines the game wants drawn this frame, in the world, over everything -
-  /// emptied once it's drawn (see gizmos::lines).
-  pub lines: Lines,
   /// The engine's debug views - see rendering::debug_views.
   pub debug: DebugViews,
-  pub(crate) line_renderer: LineRenderer,
   pub(crate) wireframe: WireframeRenderer,
-  /// Draws `app.gizmos` (see gizmos).
-  pub(crate) gizmo_renderer: crate::gizmos::renderer::GizmoRenderer,
   /// The shadow bias this GPU can do - see render_pipeline::shadow_casting::shadow_bias.
   pub(crate) shadow_bias: wgpu::DepthBiasState,
 }
@@ -79,7 +49,7 @@ pub struct Renderer {
 impl Renderer {
   /// The renderer for `gpu`.
   pub fn new(gpu: &Gpu) -> Renderer {
-    let Gpu { device, queue, config, .. } = gpu;
+    let Gpu { device, config, .. } = gpu;
     let backend = gpu.backend();
     // Mesh places from the pose buffer where vertex shaders can read storage
     // buffers - see docs/instanced_parts.md. Before any mesh layout is made.
@@ -89,18 +59,6 @@ impl Renderer {
     }
     crate::rendering::models::model::set_parts_in_storage(parts_in_storage);
 
-    // G L Y P H O N
-    let cache = Cache::new(&device);
-    let mut viewport = Viewport::new(&device, &cache);
-
-    viewport.update(
-      &queue,
-      Resolution {
-          width: config.width,
-          height: config.height,
-      },
-    );
-    // G L Y P H O N
 
     let camera_resources = CameraResources::new(&device, &config);
     // The shadow pass is bound like the models are (see below).
@@ -116,37 +74,21 @@ impl Renderer {
     }
     let shadow_bias = shadow_bias(can_clamp_bias);
     let shadow_casting = ShadowCasting::new(&device, &model_layout, shadow_bias);
-    let light_layout = LightSlot::create_bind_group_layout(&device);
 
-    let line_renderer = LineRenderer::new(&device, config.format, &light_layout, &camera_resources.bind_group_layout);
     let wireframe = WireframeRenderer::new(&device, config.format, &camera_resources.bind_group_layout);
-    let gizmo_renderer = crate::gizmos::renderer::GizmoRenderer::new(&device, config.format, &camera_resources.bind_group_layout);
-    let shapes_2d = crate::visuals::shapes_2d::Shapes2D::new(&device, config.format);
 
 
     let culling = crate::rendering::render_pipeline::culling::Culling::new(&device);
 
     Renderer {
-      queue: queue.clone(),
-      screen: config.clone(),
-      glyphon: Glyphon {
-        cache,
-        viewport,
-      },
       camera_resources,
       shadow_casting,
       draw_list: None,
       culling,
       instance_uploads: Vec::new(),
       instance_belt: wgpu::util::StagingBelt::new(64 * 1024),
-      shapes_2d,
-      node_visuals: Default::default(),
-      render_sets: Default::default(),
-      lines: Lines::default(),
       debug: DebugViews::default(),
-      line_renderer,
       wireframe,
-      gizmo_renderer,
       shadow_bias,
     }
   }
@@ -187,14 +129,6 @@ impl Renderer {
   // Everything here is sized off the surface - called from App::resize,
   // after `gpu` was resized.
   pub(crate) fn resize(&mut self, gpu: &Gpu) {
-    self.screen = gpu.config.clone();
-    self.glyphon.viewport.update(
-      &self.queue,
-      Resolution {
-          width: self.screen.width,
-          height: self.screen.height,
-      },
-    );
-    self.camera_resources.resize(self.screen.width, self.screen.height);
+    self.camera_resources.resize(gpu.config.width, gpu.config.height);
   }
 }

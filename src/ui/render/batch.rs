@@ -9,7 +9,7 @@ use wgpu::{Buffer, Device};
 use crate::core::shader_library::UI;
 use crate::scene_manager::node::properties::Material;
 use crate::core::app::Size;
-use crate::rendering::vertex::{ImageVertex, VertexUi};
+use crate::ui::render::vertex::{ImageVertex, VertexUi};
 use crate::core::window::CursorIcon;
 
 

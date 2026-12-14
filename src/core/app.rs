@@ -25,6 +25,7 @@ use crate::core::gpu::Gpu;
 use crate::core::frame::Frame;
 use crate::core::frame::light::LightSlot;
 use crate::environment::Environment;
+use crate::visuals::Visuals;
 use crate::core::shader_library::ShaderLibrary;
 use crate::ui::ui::Ui;
 use crate::scene_manager::scene_access::SceneChanges;
@@ -96,6 +97,8 @@ pub struct App {
     /// The sky, the ambient light, the sun's shadows - see environment.
     pub environment: Environment,
     pub renderer: Renderer,
+    /// 2D shapes, node text and lines, the line and text sets - see visuals.
+    pub visuals: Visuals,
     pub assets: AssetManager,
     pub scene_manager: SceneManager,
     pub ui: Ui,
@@ -133,6 +136,10 @@ impl App {
         let environment = Environment::new(&gpu, &renderer.camera_resources.bind_group_layout);
         let light = LightSlot::new(&gpu.device, &environment.shadows.map);
         let mut frame = Frame::new(&gpu, light);
+        let visuals = Visuals::new(&gpu);
+        let mut gizmos = Gizmos::new();
+        gizmos.renderer = Some(crate::gizmos::renderer::GizmoRenderer::new(&gpu.device, gpu.config.format, &renderer.camera_resources.bind_group_layout));
+        gizmos.line_renderer = Some(crate::gizmos::lines::LineRenderer::new(&gpu.device, gpu.config.format, &frame.light.rendering_data.bind_group_layout, &renderer.camera_resources.bind_group_layout));
         frame.hand_to_shaders(&mut shaders);
         let particles = ParticleRenderer::new(&gpu.device, &gpu.queue, gpu.config.format, &renderer.camera_resources.bind_group_layout, &frame.depth.foam_depth_copy.view);
 
@@ -141,7 +148,6 @@ impl App {
             &gpu.device,
             &gpu.queue,
             &gpu.config,
-            &renderer.glyphon.cache,
             &frame.blur,
             shaders.overlay_layout(crate::core::shader_library::Overlay::UiBox),
         );
@@ -155,6 +161,7 @@ impl App {
             frame,
             environment,
             renderer,
+            visuals,
             assets,
             scene_manager: SceneManager::new(),
             ui,
@@ -164,7 +171,7 @@ impl App {
             physics: PhysicsWorld::new(),
             input,
             particles,
-            gizmos: Gizmos::new(),
+            gizmos,
             origin: WorldOrigin::new(),
             should_quit: false,
             event_pump: Some(event_pump),
@@ -271,7 +278,7 @@ impl App {
     pub fn add_line_set(&mut self, name: &str, screen_space: bool) {
         let mut lines = crate::visuals::thick_lines::ThickLines::new(&self.gpu.device, self.shaders.overlay_layout(crate::core::shader_library::Overlay::Lines));
         lines.screen_space = screen_space;
-        self.renderer.render_sets.insert_lines(name, lines);
+        self.visuals.render_sets.insert_lines(name, lines);
     }
 
     /// Registers an SDF text set for the frame plan's `Text` steps (see
@@ -279,7 +286,7 @@ impl App {
     pub fn add_text_set(&mut self, name: &str, screen_space: bool) {
         let mut text = crate::visuals::sdf_text::SdfText::new(&self.gpu.device, self.gpu.config.format, self.shaders.overlay_layout(crate::core::shader_library::Overlay::Text));
         text.screen_space = screen_space;
-        self.renderer.render_sets.insert_text(name, text);
+        self.visuals.render_sets.insert_text(name, text);
     }
 
     pub(crate) fn render(&mut self) -> Result<(), wgpu::SurfaceError> {
@@ -338,7 +345,7 @@ impl App {
             self.frame.gpu_timer.after_submit();
         }
         // Drawn - the game fills it again for the next frame.
-        self.renderer.lines.clear();
+        self.gizmos.lines.clear();
         {
             let _timed = crate::core::tooling::profile::scope("present");
             output.present();
@@ -558,7 +565,7 @@ impl App {
         self.physics.shift_origin(shift);
         self.particles.shift_origin(shift);
         self.gizmos.shift_origin(shift);
-        self.renderer.render_sets.shift_origin(&self.gpu.device, shift);
+        self.visuals.render_sets.shift_origin(&self.gpu.device, shift);
         self.origin.record_shift(shift);
         scene.run_origin_shift(self, shift);
     }

@@ -6,7 +6,7 @@ use crate::scene_manager::scene_access::SceneAccess;
 use crate::ui::frame::UiFrame;
 use crate::ui::render::batch::LayerBatch;
 use crate::scene_manager::node::properties::Material;
-use crate::rendering::vertex::{ImageVertex, VertexUi};
+use crate::ui::render::vertex::{ImageVertex, VertexUi};
 use crate::utils::lerps::lerp;
 use crate::core::window::CursorIcon;
 use crate::ui::widgets::text_input::TextInputState;

@@ -192,7 +192,7 @@ impl Overlay {
     }
 
     fn vertex_layout(self) -> wgpu::VertexBufferLayout<'static> {
-        use crate::rendering::vertex::{ImageVertex, VertexUi};
+        use crate::ui::render::vertex::{ImageVertex, VertexUi};
         match self {
             Overlay::UiBox => VertexUi::desc(),
             Overlay::UiImage => ImageVertex::desc(),

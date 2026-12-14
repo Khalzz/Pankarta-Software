@@ -15,6 +15,7 @@ pub mod core {
         pub mod frame;
         pub mod light;
         pub mod plan;
+        pub(crate) mod run;
 
         pub use frame::Frame;
         pub use plan::{CustomStep, FramePlan, FrameStep};
@@ -170,6 +171,7 @@ pub mod ui {
         pub mod batch;
         pub mod pass;
         pub mod text;
+        pub mod vertex;
     }
     pub mod ui_node;
     pub mod ui_transform;
@@ -244,7 +246,6 @@ pub mod rendering {
     pub mod debug_views;
     pub mod instance_management;
     pub mod renderer;
-    pub mod vertex;
     /// What a game reads here: `handler::CameraInstance` (through
     /// `scene.cameras`), `handler::SceneCameras` and
     /// `handler::CameraResources::{world_to_screen, screen_ray}`. Cameras
@@ -289,6 +290,9 @@ pub mod visuals {
     pub mod sdf_text;
     pub mod shapes_2d;
     pub mod thick_lines;
+    pub mod visuals;
+
+    pub use visuals::Visuals;
 }
 
 /// GPU particles and trails, emitted from nodes - see `emitter::Emitter`
@@ -298,6 +302,7 @@ pub mod visuals {
 pub mod particles {
     pub mod effect;
     pub mod emitter;
+    pub(crate) mod pass;
     pub mod renderer;
 
     pub use effect::*;

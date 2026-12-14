@@ -14,8 +14,7 @@ use std::ops::Range;
 use nalgebra::{Vector2, Vector3};
 
 use crate::core::app::App;
-use crate::rendering::render_pipeline::render_pass::{color_attachment, depth_attachment};
-use crate::rendering::renderer::Renderer;
+use crate::core::gpu::{color_attachment, depth_attachment};
 use crate::visuals::sdf_text::{srgb_to_linear, SdfText, TextFrame};
 use crate::core::shader_library::Overlay;
 use crate::visuals::shapes_2d::ShapeInstance;
@@ -149,7 +148,7 @@ impl App {
     pub(crate) fn prepare_node_visuals(&mut self) {
         let crate::core::gpu::Gpu { device, queue, config, .. } = &self.gpu;
         let shaders = &mut self.shaders;
-        let Renderer { node_visuals: visuals, shapes_2d, .. } = &mut self.renderer;
+        let crate::visuals::Visuals { node_visuals: visuals, shapes_2d, .. } = &mut self.visuals;
         visuals.clear();
         let mut shapes: Vec<ShapeInstance> = Vec::new();
         let screen_px = (config.width, config.height);
@@ -294,7 +293,8 @@ impl App {
         let crate::core::gpu::Gpu { device, queue, .. } = &self.gpu;
         let shaders = &mut self.shaders;
         let crate::core::frame::Frame { overlay_materials, depth: depth_render, light, .. } = &mut self.frame;
-        let Renderer { node_visuals: visuals, camera_resources, .. } = &mut self.renderer;
+        let camera_resources = &self.renderer.camera_resources;
+        let crate::visuals::Visuals { node_visuals: visuals, .. } = &mut self.visuals;
 
         let mut line_count = 0;
         if let Some(lines) = &mut visuals.world_lines {
@@ -352,7 +352,8 @@ impl App {
         let crate::core::gpu::Gpu { device, queue, .. } = &self.gpu;
         let shaders = &mut self.shaders;
         let crate::core::frame::Frame { overlay_materials, light, .. } = &mut self.frame;
-        let Renderer { node_visuals: visuals, camera_resources, shapes_2d, .. } = &mut self.renderer;
+        let camera_resources = &self.renderer.camera_resources;
+        let crate::visuals::Visuals { node_visuals: visuals, shapes_2d, .. } = &mut self.visuals;
         if visuals.runs_2d.is_empty() {
             return;
         }

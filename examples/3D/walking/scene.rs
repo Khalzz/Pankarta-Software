@@ -527,19 +527,19 @@ impl SceneBehaviour for WalkingScene {
             return;
         };
 
-        let lines = app.renderer.render_sets.lines(AIM_LINE);
+        let lines = app.visuals.render_sets.lines(AIM_LINE);
         lines.dynamic.clear();
         // World lines and text are drawn after the UI (see the frame plan):
         // not over the open menu.
         if crate::settings_menu::MENU_OPEN.load(std::sync::atomic::Ordering::Relaxed) {
-            app.renderer.render_sets.text(PLANE_NAME).clear();
+            app.visuals.render_sets.text(PLANE_NAME).clear();
             return;
         }
         lines.dynamic.push(LineInstance::segment(player.position.into(), plane.position.into(), [1.0, 0.0, 0.0, 1.0], 2.0));
 
         // Facing the camera, which looks along its -Z with +Y up - so its
         // right is +X.
-        let name = app.renderer.render_sets.text(PLANE_NAME);
+        let name = app.visuals.render_sets.text(PLANE_NAME);
         name.clear();
         name.push(
             "F-16",

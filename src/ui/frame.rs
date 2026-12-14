@@ -129,11 +129,11 @@ impl App {
             let keys = [crate::ui::render::text::text_areas_key(&text_areas), crate::ui::render::text::text_areas_key(&text_areas_on_top)];
             let text = &mut self.ui.text;
             if text.prepared[0] != Some(keys[0]) {
-                text.text_renderer.prepare(&self.gpu.device, &self.gpu.queue, &mut fonts, &mut text.text_atlas, &self.renderer.glyphon.viewport, text_areas, &mut text.text_cache).unwrap();
+                text.text_renderer.prepare(&self.gpu.device, &self.gpu.queue, &mut fonts, &mut text.text_atlas, &text.viewport, text_areas, &mut text.text_cache).unwrap();
                 text.prepared[0] = Some(keys[0]);
             }
             if text.prepared[1] != Some(keys[1]) {
-                text.text_renderer_on_top.prepare(&self.gpu.device, &self.gpu.queue, &mut fonts, &mut text.text_atlas, &self.renderer.glyphon.viewport, text_areas_on_top, &mut text.text_cache).unwrap();
+                text.text_renderer_on_top.prepare(&self.gpu.device, &self.gpu.queue, &mut fonts, &mut text.text_atlas, &text.viewport, text_areas_on_top, &mut text.text_cache).unwrap();
                 text.prepared[1] = Some(keys[1]);
             }
             drop(preparing_text);

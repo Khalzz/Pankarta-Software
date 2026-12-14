@@ -10,7 +10,7 @@ use wgpu::{util::DeviceExt, BindGroup, BindGroupLayout, BindGroupLayoutDescripto
 
 use crate::core::texture::Texture;
 use crate::core::frame::blur::BlurRender;
-use crate::rendering::vertex::ImageVertex;
+use crate::ui::render::vertex::ImageVertex;
 use crate::ui::layer::UiLayer;
 use crate::ui::widgets::toast::Toasts;
 
@@ -230,9 +230,12 @@ impl Ui {
     /// engine::core::shader_library) - engine/ui unless a node says
     /// otherwise (UiNode::set_material).
     #[allow(clippy::too_many_arguments)]
-    pub fn new(device: &Device, queue: &Queue, config: &SurfaceConfiguration, cache: &Cache, blur: &BlurRender, box_layout: &BindGroupLayout) -> Self {
+    pub fn new(device: &Device, queue: &Queue, config: &SurfaceConfiguration, blur: &BlurRender, box_layout: &BindGroupLayout) -> Self {
         let text_cache = SwashCache::new();
-        let mut text_atlas = TextAtlas::new(&device, queue, cache, config.format);
+        let cache = Cache::new(device);
+        let mut viewport = glyphon::Viewport::new(device, &cache);
+        viewport.update(queue, glyphon::Resolution { width: config.width, height: config.height });
+        let mut text_atlas = TextAtlas::new(&device, queue, &cache, config.format);
         let text_renderer: TextRenderer = TextRenderer::new(
             &mut text_atlas,
             &device,
@@ -291,6 +294,8 @@ impl Ui {
                 text_renderer_on_top,
                 text_cache,
                 text_atlas,
+                viewport,
+                _cache: cache,
                 prepared: [None; 2],
             },
             ui_rendering,
@@ -350,6 +355,7 @@ impl Ui {
     // node's background_blur pixel radius into that same UV space.
     pub fn resize_blur_binding(&mut self, device: &Device, queue: &Queue, blur: &BlurRender, width: u32, height: u32) {
         queue.write_buffer(&self.screen_size_buffer, 0, bytemuck::cast_slice(&[width as f32, height as f32, 0.0, 0.0]));
+        self.text.viewport.update(queue, glyphon::Resolution { width, height });
         self.blur_bind_group = Self::build_blur_bind_group(device, &self.blur_bind_group_layout, &blur.scene_color, blur, &self.screen_size_buffer);
         self.blur_bind_group_on_top = Self::build_blur_bind_group(device, &self.blur_bind_group_layout, &blur.backdrop, blur, &self.screen_size_buffer);
     }

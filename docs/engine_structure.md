@@ -15,7 +15,7 @@ time, logging and profiling. Without these nothing starts or draws a frame.
 | `app.rs` | `App`: creating everything, the loop, and the order each frame runs in. |
 | `window/` | The window, its mode, the display and the mouse cursor. |
 | `gpu.rs`, `graphics_backend.rs` | `Gpu` (`app.gpu`: the device, queue, surface and its settings, vsync, `backend()`), GPU helpers (`grow_buffer`, pipelines), and which graphics API is used. |
-| `frame/` | `app.frame`: the frame plan (`plan.rs`, what a frame draws, in order), the images its steps draw into and read (the depth buffer, `depth.rs`'s depth copy and view, `blur.rs`'s world image and blur, the game's own targets from `add_target`), the light slot (`light.rs`), the GPU timer and the frame log (`app.frame.stats()`). |
+| `frame/` | `app.frame`: the frame plan (`plan.rs`, what a frame draws, in order), the images its steps draw into and read (the depth buffer, `depth.rs`'s depth copy and view, `blur.rs`'s world image and blur, the game's own targets from `add_target`), the light slot (`light.rs`), the GPU timer and the frame log (`app.frame.stats()`). `run.rs` runs the plan's steps, calling each system's own drawing for its step. |
 | `shader_library.rs` | `app.shaders`: every shader and material, compiled and kept by key. `app.frame` hands it the images shaders read when they're rebuilt. |
 | `texture.rs` | `Texture`, the GPU image type every system uses. |
 | `timing.rs` | `app.time`. |
@@ -33,9 +33,10 @@ reads another. The light slot (`app.frame.light`) is filled by the environment
 every frame. The camera buffer is still in `Renderer` and becomes a slot with
 `world3d`.
 
-`Renderer` (`app.renderer`) is not core. It is being split into its owners:
-`world3d` (models, cameras, 3D text and lines, what casts shadows), `canvas`
-(2D, including the UI) and `gizmos`.
+`Renderer` (`app.renderer`) is not core: it now holds only the 3D world
+(the camera buffer, culling, instances, what casts shadows, the draw list,
+wireframe and depth views), and becomes `world3d`. Gizmos, the 2D visuals and
+the UI draw from their own systems.
 
 ## common: plain shared types
 
@@ -56,8 +57,8 @@ holds everything about itself, including how it is drawn and its debug view.
 
 | Where | What |
 |---|---|
-| `gizmos/` | `app.gizmos` (shapes, icons, text in the world for one frame or a while), plus `lines.rs`: `Lines`/`Faces` and the renderers that draw them. Its shaders are in `gizmos/shaders/`. |
-| `visuals/` | Drawing things that aren't 3D models: `Shape2D`, thick lines, SDF text, node visuals and render sets. Its shader is in `visuals/shaders/`. |
+| `gizmos/` | `app.gizmos` (shapes, icons, text in the world for one frame or a while), the game's own lines for this frame (`app.gizmos.lines`), and what draws them. `lines.rs`: `Lines`/`Faces` and the renderers that draw them, which physics' debug view uses too. Its shaders are in `gizmos/shaders/`. |
+| `visuals/` | `app.visuals`: drawing things that aren't 3D models - `Shape2D`, thick lines, SDF text, node visuals and the line and text sets (`app.visuals.render_sets`). Its shader is in `visuals/shaders/`. Splits into `canvas` and `world3d` later. |
 | `physics/` | Bodies, colliders, the world. `app.physics.debug` says which physics gizmos are on, and `debug_draw.rs` draws them with physics' own line and face renderers. |
 | `environment/` | `app.environment`: the sky (`Sky`, `set_sky`; `sky.rs`, `skybox.rs`), the ambient light, the sun's shadow maps and cascades (`shadows.rs`, `set_shadows`) and their debug views (`app.environment.debug`). `lighting.rs` fills the light slot each frame from the scene's sun (a directional `Light` node). |
 | `rendering/` | The 3D world (`app.renderer`): cameras, models, the render pipeline, what casts shadows (`shadow_casting.rs`: the casting pipelines and which casters held still) and its debug views (wireframe, depth, in `app.renderer.debug`). |

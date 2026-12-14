@@ -28,6 +28,7 @@
 //! that long (in game time - it holds while the game's paused). Something
 //! that happens in one step, a hit, is seen that way.
 
+use crate::gizmos::lines::Lines;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -587,13 +588,20 @@ pub struct Gizmos {
     /// The icons they can draw - the engine's, and the game's own (see
     /// `IconLibrary::load`).
     pub icons: IconLibrary,
+    /// Lines the game wants drawn this frame, in the world, over everything -
+    /// emptied once they're drawn (see gizmos::lines).
+    pub lines: Lines,
     channels: HashMap<Arc<str>, Channel>,
     pub(crate) list: GizmoList,
+    /// What draws the gizmos, and `lines` - made with the app (see App::new);
+    /// none in a `Gizmos` made on its own.
+    pub(crate) renderer: Option<crate::gizmos::renderer::GizmoRenderer>,
+    pub(crate) line_renderer: Option<crate::gizmos::lines::LineRenderer>,
 }
 
 impl Default for Gizmos {
     fn default() -> Self {
-        Self { visible: true, icons: IconLibrary::default(), channels: HashMap::new(), list: GizmoList::default() }
+        Self { visible: true, icons: IconLibrary::default(), lines: Lines::default(), channels: HashMap::new(), list: GizmoList::default(), renderer: None, line_renderer: None }
     }
 }
 

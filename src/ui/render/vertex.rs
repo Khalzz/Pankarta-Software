@@ -1,3 +1,5 @@
+//! The UI's vertices - its boxes' (`VertexUi`) and its images' (`ImageVertex`).
+
 #[repr(C)]
 #[derive(Clone, Debug, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct ImageVertex {
@@ -122,25 +124,6 @@ impl VertexUi {
                     format: wgpu::VertexFormat::Float32x4,
                 },
             ],
-        }
-    }
-}
-/// A point of a line, with its color - see gizmos::lines.
-#[repr(C)]
-#[derive(Copy, Clone, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
-pub struct LineVertex {
-    pub position: [f32; 3],
-    pub color: [f32; 3],
-}
-
-impl LineVertex {
-    const ATTRIBUTES: [wgpu::VertexAttribute; 2] = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3];
-
-    pub fn desc() -> wgpu::VertexBufferLayout<'static> {
-        wgpu::VertexBufferLayout {
-            array_stride: std::mem::size_of::<LineVertex>() as wgpu::BufferAddress,
-            step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &Self::ATTRIBUTES,
         }
     }
 }

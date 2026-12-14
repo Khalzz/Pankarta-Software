@@ -8,6 +8,9 @@
 
 use std::collections::HashMap;
 
+use crate::core::gpu::color_attachment;
+use crate::core::shader_library::Overlay;
+
 use super::sdf_text::SdfText;
 use super::thick_lines::ThickLines;
 
@@ -83,5 +86,69 @@ impl RenderSets {
     pub fn clear(&mut self) {
         self.lines.clear();
         self.text.clear();
+    }
+}
+
+impl crate::core::app::App {
+    /// Draws the line set `set` into `view`, over what's there - false if
+    /// there's no such set. Nothing when it's empty.
+    pub(crate) fn draw_line_set(&mut self, encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView, set: &str) -> bool {
+        let camera_position = self.scene_manager.cameras().map(|c| c.active().camera.position()).unwrap_or_else(nalgebra::Point3::origin);
+        let screen = [self.window.pixel_size.width as f32, self.window.pixel_size.height as f32];
+        let Some(lines) = self.visuals.render_sets.get_lines_mut(set) else { return false };
+        if lines.is_empty() {
+            return true;
+        }
+        let key = RenderSets::lines_key(set, lines);
+        let Some(material) = self.frame.overlay_materials.get(&key).and_then(|key| self.shaders.overlay(key, Overlay::Lines)) else { return true };
+        let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("Line set pass"),
+            color_attachments: &[color_attachment(view, wgpu::LoadOp::Load)],
+            depth_stencil_attachment: None,
+            occlusion_query_set: None,
+            timestamp_writes: None,
+        });
+        lines.draw(
+            &self.gpu.device,
+            &self.gpu.queue,
+            &mut render_pass,
+            material,
+            &self.renderer.camera_resources.bind_group,
+            &self.frame.light.rendering_data.bind_group,
+            [camera_position.x, camera_position.y, camera_position.z],
+            screen,
+        );
+        true
+    }
+
+    /// Draws the SDF text set `set` into `view`, over what's there - false
+    /// if there's no such set. Nothing when it's empty.
+    pub(crate) fn draw_text_set(&mut self, encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView, set: &str) -> bool {
+        let camera_position = self.scene_manager.cameras().map(|c| c.active().camera.position()).unwrap_or_else(nalgebra::Point3::origin);
+        let screen = [self.window.pixel_size.width as f32, self.window.pixel_size.height as f32];
+        let Some(text) = self.visuals.render_sets.get_text_mut(set) else { return false };
+        if text.is_empty() {
+            return true;
+        }
+        let key = RenderSets::text_key(set, text);
+        let Some(material) = self.frame.overlay_materials.get(&key).and_then(|key| self.shaders.overlay(key, Overlay::Text)) else { return true };
+        let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("Text set pass"),
+            color_attachments: &[color_attachment(view, wgpu::LoadOp::Load)],
+            depth_stencil_attachment: None,
+            occlusion_query_set: None,
+            timestamp_writes: None,
+        });
+        text.draw(
+            &self.gpu.device,
+            &self.gpu.queue,
+            &mut render_pass,
+            material,
+            &self.renderer.camera_resources.bind_group,
+            &self.frame.light.rendering_data.bind_group,
+            [camera_position.x, camera_position.y, camera_position.z],
+            screen,
+        );
+        true
     }
 }

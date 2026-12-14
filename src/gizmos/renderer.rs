@@ -18,8 +18,7 @@ use crate::core::app::App;
 use crate::gizmos::gizmos::{GizmoColor, GizmoParts, LineGizmo, Shape};
 use crate::gizmos::icons::{ATLAS_SIZE, FIELD_SIZE, REF_SIZE};
 use crate::core::texture::Texture;
-use crate::rendering::render_pipeline::render_pass::{color_attachment, depth_attachment};
-use crate::rendering::renderer::Renderer;
+use crate::core::gpu::{color_attachment, depth_attachment};
 use crate::visuals::sdf_text::{srgb_to_linear, SdfText, TextFrame};
 use crate::core::shader_library::Overlay;
 use crate::common::fonts::Font;
@@ -465,9 +464,16 @@ impl App {
     /// This frame's gizmos (`app.gizmos`) as the renderer's instances - see
     /// the module doc. Before the frame's drawn.
     pub(crate) fn prepare_gizmos(&mut self) {
+        // Taken out while it's used, so `app.gizmos` can be read beside it.
+        let Some(mut renderer) = self.gizmos.renderer.take() else { return };
+        self.prepare_gizmos_with(&mut renderer);
+        self.gizmos.renderer = Some(renderer);
+    }
+
+    fn prepare_gizmos_with(&mut self, renderer: &mut GizmoRenderer) {
         let crate::core::gpu::Gpu { device, queue, config, .. } = &self.gpu;
         let shaders = &mut self.shaders;
-        let Renderer { gizmo_renderer: renderer, camera_resources, .. } = &mut self.renderer;
+        let camera_resources = &self.renderer.camera_resources;
         renderer.clear();
         let view = self.scene_manager.cameras().filter(|cameras| cameras.has_active_camera()).map(|cameras| {
             let active = cameras.active();
@@ -556,11 +562,17 @@ impl App {
     /// the first UI step. `on_screen`: `view` is the screen (not one of the
     /// game's own images), so the world's depth can hide them.
     pub(crate) fn render_gizmos(&mut self, encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView, on_screen: bool) {
+        let Some(mut renderer) = self.gizmos.renderer.take() else { return };
+        self.render_gizmos_with(&mut renderer, encoder, view, on_screen);
+        self.gizmos.renderer = Some(renderer);
+    }
+
+    fn render_gizmos_with(&mut self, renderer: &mut GizmoRenderer, encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView, on_screen: bool) {
         let screen = [self.window.pixel_size.width as f32, self.window.pixel_size.height as f32];
         let crate::core::gpu::Gpu { device, queue, .. } = &self.gpu;
         let shaders = &mut self.shaders;
         let crate::core::frame::Frame { overlay_materials, depth: depth_render, light, .. } = &mut self.frame;
-        let Renderer { gizmo_renderer: renderer, camera_resources, .. } = &mut self.renderer;
+        let camera_resources = &self.renderer.camera_resources;
         if renderer.drawn || renderer.is_empty() {
             return;
         }

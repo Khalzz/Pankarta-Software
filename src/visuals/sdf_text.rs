@@ -215,6 +215,10 @@ pub struct SdfText {
     pub mask: Option<Vec<[f32; 3]>>,
     /// Frames are in screen pixels (x, y from the top left), not the world.
     pub screen_space: bool,
+    /// Makes every glyph thicker (+) or thinner (-), in the distance field's
+    /// units (0.5 is the edge; ~0.05 is about a pixel of stroke at 16 px).
+    /// 0: as the font draws it.
+    pub boldness: f32,
     /// The target stores sRGB - colors are turned linear for it, as glyphon
     /// does, so this text matches the labels' in the same color.
     srgb_target: bool,
@@ -272,6 +276,7 @@ impl SdfText {
             layouts: HashMap::new(),
             mask: None,
             screen_space: false,
+            boldness: 0.0,
             srgb_target: color_format.is_srgb(),
         }
     }
@@ -460,7 +465,7 @@ impl SdfText {
         let uniform = TextUniform {
             camera_position: [camera_position[0], camera_position[1], camera_position[2], 1.0],
             screen: [screen[0], screen[1], 0.0, 0.0],
-            mask_info: [edges.len().min(MAX_MASK_EDGES) as f32, if self.screen_space { 1.0 } else { 0.0 }, 0.0, 0.0],
+            mask_info: [edges.len().min(MAX_MASK_EDGES) as f32, if self.screen_space { 1.0 } else { 0.0 }, self.boldness, 0.0],
             mask,
         };
         queue.write_buffer(&self.uniform_buffer, 0, bytemuck::cast_slice(&[uniform]));

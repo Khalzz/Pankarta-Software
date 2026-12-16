@@ -84,11 +84,24 @@ struct LineUniform {
     camera_position: [f32; 4],
     screen: [f32; 4],
     /// x: how many of `mask`'s edges are used (0: no mask); y: 1 when the
-    /// lines are in screen pixels (see `ThickLines::screen_space`).
+    /// lines are in screen pixels (see `ThickLines::screen_space`); z: 1 when
+    /// their width is in world units (see `WidthUnit`).
     mask_info: [f32; 4],
     /// Each edge of the mask's outline: (a, b, c) - a pixel (x, y) is inside
     /// it while a*x + b*y + c >= 0.
     mask: [[f32; 4]; MAX_MASK_EDGES],
+}
+
+/// What a line's `width` is measured in.
+#[derive(Copy, Clone, Debug, Default, PartialEq)]
+pub enum WidthUnit {
+    /// Screen pixels: the same at any distance or zoom.
+    #[default]
+    Pixels,
+    /// World units (meters): the line is a strip that wide, so it shrinks
+    /// with distance and grows with zoom like anything else in the world.
+    /// Not for lines in screen space.
+    World,
 }
 
 pub struct ThickLines {
@@ -112,6 +125,11 @@ pub struct ThickLines {
     /// The lines are in screen pixels (x, y; z unused - from the top left),
     /// not the world - drawn where they're put, whatever the camera does.
     pub screen_space: bool,
+    /// What the instances' `width` is in (pixels unless set otherwise).
+    pub width_unit: WidthUnit,
+    /// With `WidthUnit::World`: no line is thinner than this many pixels on
+    /// screen, however far or zoomed out (0: no floor).
+    pub min_width: f32,
 }
 
 /// The edges of the smallest convex outline around `points` (screen
@@ -177,6 +195,8 @@ impl ThickLines {
             dynamic_buffer: None,
             mask: None,
             screen_space: false,
+            width_unit: WidthUnit::Pixels,
+            min_width: 0.0,
         }
     }
 
@@ -269,7 +289,7 @@ impl ThickLines {
         let uniform = LineUniform {
             camera_position: [camera_position[0], camera_position[1], camera_position[2], 1.0],
             screen: [screen[0], screen[1], 0.0, 0.0],
-            mask_info: [edges.len().min(MAX_MASK_EDGES) as f32, if self.screen_space { 1.0 } else { 0.0 }, 0.0, 0.0],
+            mask_info: [edges.len().min(MAX_MASK_EDGES) as f32, if self.screen_space { 1.0 } else { 0.0 }, if self.width_unit == WidthUnit::World { 1.0 } else { 0.0 }, self.min_width],
             mask,
         };
         queue.write_buffer(&self.uniform_buffer, 0, bytemuck::cast_slice(&[uniform]));

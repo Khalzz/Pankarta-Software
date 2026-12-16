@@ -1,13 +1,13 @@
 use nalgebra::Vector3;
-use pankarta_software::prelude::*;
-use pankarta_software::core::frame::FramePlan;
-use pankarta_software::visuals::sdf_text::TextFrame;
-use pankarta_software::visuals::thick_lines::LineInstance;
 use pankarta_software::common::fonts::Font;
+use pankarta_software::core::frame::FramePlan;
+use pankarta_software::prelude::*;
 use pankarta_software::ui::ui_node::UiNode;
 use pankarta_software::ui::ui_transform::SizeValue;
 use pankarta_software::ui::widgets::text;
 use pankarta_software::ui::TextStyle;
+use pankarta_software::visuals::sdf_text::TextFrame;
+use pankarta_software::visuals::thick_lines::LineInstance;
 
 use crate::player::Player;
 use crate::sensor_gallery::{sensor_gallery, SENSORS};
@@ -100,11 +100,22 @@ const AMBIENT_GROUND_LEVELS: [(f32, &str); 4] = [
 const DEFAULT_AMBIENT_GROUND: usize = 2;
 
 fn physics_debug_text(gizmos: PhysicsGizmos) -> String {
-    let on: Vec<&str> = [(gizmos.colliders, "colliders"), (gizmos.sensors, "sensors"), (gizmos.rigidbodies, "bodies")]
-        .into_iter()
-        .filter_map(|(on, name)| on.then_some(name))
-        .collect();
-    format!("F5: physics gizmos ({})", if on.is_empty() { "off".to_owned() } else { on.join(", ") })
+    let on: Vec<&str> = [
+        (gizmos.colliders, "colliders"),
+        (gizmos.sensors, "sensors"),
+        (gizmos.rigidbodies, "bodies"),
+    ]
+    .into_iter()
+    .filter_map(|(on, name)| on.then_some(name))
+    .collect();
+    format!(
+        "F5: physics gizmos ({})",
+        if on.is_empty() {
+            "off".to_owned()
+        } else {
+            on.join(", ")
+        }
+    )
 }
 
 fn shadow_debug_text(app: &App) -> String {
@@ -138,13 +149,16 @@ const PLANE_NAME_HEIGHT: f32 = 4.0;
 
 /// Colliders and no body: it stays put.
 fn static_box(size: Vector3<f32>) -> Colliders {
-    Colliders::new().add(ColliderBuilder::cuboid(size.x / 2.0, size.y / 2.0, size.z / 2.0))
+    Colliders::new().add(ColliderBuilder::cuboid(
+        size.x / 2.0,
+        size.y / 2.0,
+        size.z / 2.0,
+    ))
 }
 
 impl WalkingScene {
     pub fn new(scene: &mut Scene, app: &mut App) -> Self {
-        app.environment
-            .set_sky(Sky::Procedural { sun: true });
+        app.environment.set_sky(Sky::Procedural { sun: true });
 
         let ground = Node::new("ground")
             .with_property(Transform3D::default())
@@ -163,7 +177,10 @@ impl WalkingScene {
             // A thick slab with its top at y 0, not a halfspace: convex
             // hulls (the profile shapes) never settle on Rapier's halfspace -
             // they rock, sink in and wander off (see docs/colliders.md).
-            .with_property(Colliders::new().add(ColliderBuilder::cuboid(100.0, 1.0, 100.0).translation(-Vector3::y())));
+            .with_property(
+                Colliders::new()
+                    .add(ColliderBuilder::cuboid(100.0, 1.0, 100.0).translation(-Vector3::y())),
+            );
 
         // A big static jet to walk on: its exact surface, every mesh of the
         // file merged into one triangle mesh - fine for a body that never
@@ -175,7 +192,11 @@ impl WalkingScene {
                 scale: Vector3::new(14.0, 14.0, 14.0),
                 ..Default::default()
             })
-            .with_property(Colliders::new().add(Collider::from_model(&f16, Meshes::all(), ModelShape::Trimesh)))
+            .with_property(Colliders::new().add(Collider::from_model(
+                &f16,
+                Meshes::all(),
+                ModelShape::Trimesh,
+            )))
             .with_property(f16);
 
         // A small jet that falls and can be pushed around: a moving body
@@ -203,8 +224,13 @@ impl WalkingScene {
             // Each of its 9 parts weighs 5 kg: Rapier works out where its
             // center of mass is and how it spins from where they are.
             .with_property(RigidBodyBuilder::dynamic().angular_damping(2.0))
-            .with_property(Colliders::new()
-                .add(Collider::from_model(&toy_model, toy_parts.each(), ModelShape::ConvexHull).mass(5.0).friction(0.8)))
+            .with_property(
+                Colliders::new().add(
+                    Collider::from_model(&toy_model, toy_parts.each(), ModelShape::ConvexHull)
+                        .mass(5.0)
+                        .friction(0.8),
+                ),
+            )
             .with_property(toy_model);
 
         let player = Node::new("player").with_behavior(Player::new(Vector3::new(
@@ -220,32 +246,59 @@ impl WalkingScene {
         // Walk up behind it and look through it.
         let glass = sign_glass("sign_glass", Vector3::new(3.0, 0.0, -6.0), 0.0);
 
-
         // A barrel to push around: a 12-sided cylinder, drawn flat-sided like
         // Blender's, and colliding with exactly the mesh it's drawn with.
         let barrel = Node::new("barrel")
-            .with_property(Transform3D { position: Vector3::new(-2.0, 0.6, -30.0), ..Default::default() })
-            .with_property(Mesh::cylinder_shape(0.5, 1.2, 12).material(Material::standard().color(Color::Rgb(170, 90, 40))))
+            .with_property(Transform3D {
+                position: Vector3::new(-2.0, 0.6, -30.0),
+                ..Default::default()
+            })
+            .with_property(
+                Mesh::cylinder_shape(0.5, 1.2, 12)
+                    .material(Material::standard().color(Color::Rgb(170, 90, 40))),
+            )
             .with_property(RigidBodyBuilder::dynamic().angular_damping(1.0))
-            .with_property(Colliders::new().add(Collider::from_own_mesh(ModelShape::ConvexHull).mass(30.0)));
+            .with_property(
+                Colliders::new().add(Collider::from_own_mesh(ModelShape::ConvexHull).mass(30.0)),
+            );
 
         // A stool built from parts - a seat and three legs - each part its own
         // convex collider (`.each()`), so you can see under it.
         let leg = |angle: f32| {
             let (sin, cos) = angle.to_radians().sin_cos();
-            Mesh::cylinder_shape(0.05, 0.6, 6).transform(Transform3D { position: Vector3::new(cos * 0.3, 0.3, sin * 0.3), ..Default::default() })
+            Mesh::cylinder_shape(0.05, 0.6, 6).transform(Transform3D {
+                position: Vector3::new(cos * 0.3, 0.3, sin * 0.3),
+                ..Default::default()
+            })
         };
         let stool_model = Model::new()
-            .part("seat", Mesh::cylinder_shape(0.4, 0.08, 16).transform(Transform3D { position: Vector3::new(0.0, 0.64, 0.0), ..Default::default() }))
+            .part(
+                "seat",
+                Mesh::cylinder_shape(0.4, 0.08, 16).transform(Transform3D {
+                    position: Vector3::new(0.0, 0.64, 0.0),
+                    ..Default::default()
+                }),
+            )
             .part("leg_a", leg(90.0))
             .part("leg_b", leg(210.0))
             .part("leg_c", leg(330.0))
             .material(Material::standard().color(Color::Rgb(200, 170, 120)));
         let stool = Node::new("stool")
-            .with_property(Transform3D { position: Vector3::new(2.0, 0.0, -30.0), ..Default::default() })
+            .with_property(Transform3D {
+                position: Vector3::new(2.0, 0.0, -30.0),
+                ..Default::default()
+            })
             .with_property(RigidBodyBuilder::dynamic().angular_damping(1.0))
-            .with_property(Colliders::new()
-                .add(Collider::from_model(&stool_model, Meshes::all().each(), ModelShape::ConvexHull).mass(1.5)))
+            .with_property(
+                Colliders::new().add(
+                    Collider::from_model(
+                        &stool_model,
+                        Meshes::all().each(),
+                        ModelShape::ConvexHull,
+                    )
+                    .mass(1.5),
+                ),
+            )
             .with_property(stool_model);
 
         // Profile shapes: each turned around Y through its rings (height,
@@ -253,7 +306,10 @@ impl WalkingScene {
         // Heights are from the node, so each stands on the ground at y 0.
         let profiled = |id: &str, x: f32, mesh: Mesh, shape: ModelShape, mass: f32| {
             Node::new(id)
-                .with_property(Transform3D { position: Vector3::new(x, 0.0, -30.0), ..Default::default() })
+                .with_property(Transform3D {
+                    position: Vector3::new(x, 0.0, -30.0),
+                    ..Default::default()
+                })
                 .with_property(mesh)
                 .with_property(RigidBodyBuilder::dynamic().angular_damping(1.0))
                 .with_property(Colliders::new().add(Collider::from_own_mesh(shape).mass(mass)))
@@ -305,20 +361,42 @@ impl WalkingScene {
         let nose = Node::new("nose")
             .with_property(Transform3D {
                 position: Vector3::new(11.0, 0.7, -28.0),
-                rotation: UnitQuaternion::from_axis_angle(&Vector3::x_axis(), -std::f32::consts::FRAC_PI_2),
+                rotation: UnitQuaternion::from_axis_angle(
+                    &Vector3::x_axis(),
+                    -std::f32::consts::FRAC_PI_2,
+                ),
                 ..Default::default()
             })
             .with_property(
                 Mesh::profile_shape(24)
-                    .ring(0.0, 0.6).stretch(1.0, 0.85)
-                    .ring(0.8, 0.48).offset(0.0, -0.03).stretch(1.0, 0.85)
-                    .ring(1.6, 0.3).offset(0.0, -0.12).stretch(1.0, 0.95)
-                    .ring(2.2, 0.0).offset(0.0, -0.3)
+                    .ring(0.0, 0.6)
+                    .stretch(1.0, 0.85)
+                    .ring(0.8, 0.48)
+                    .offset(0.0, -0.03)
+                    .stretch(1.0, 0.85)
+                    .ring(1.6, 0.3)
+                    .offset(0.0, -0.12)
+                    .stretch(1.0, 0.95)
+                    .ring(2.2, 0.0)
+                    .offset(0.0, -0.3)
                     .material(Material::standard().color(Color::Rgb(150, 155, 165))),
             )
             .with_property(Colliders::new().add(Collider::from_own_mesh(ModelShape::ConvexHull)));
 
-        let mut nodes = vec![ground, player, plane, toy_jet, barrel, stool, traffic_cone, bucket, vase, nose, sun, glass];
+        let mut nodes = vec![
+            ground,
+            player,
+            plane,
+            toy_jet,
+            barrel,
+            stool,
+            traffic_cone,
+            bucket,
+            vase,
+            nose,
+            sun,
+            glass,
+        ];
         // Sensors of every shape, outside the cubes - see sensor_gallery.rs.
         nodes.extend(sensor_gallery());
 
@@ -375,9 +453,12 @@ impl WalkingScene {
                 )
                 .set_child(
                     "physics_debug",
-                    text(&physics_debug_text(app.physics.debug), &TextStyle::default())
-                        .set_padding((10.0, 4.0))
-                        .set_size(SizeValue::Pixels(500.0), SizeValue::Fit),
+                    text(
+                        &physics_debug_text(app.physics.debug),
+                        &TextStyle::default(),
+                    )
+                    .set_padding((10.0, 4.0))
+                    .set_size(SizeValue::Pixels(500.0), SizeValue::Fit),
                 )
                 .set_child(
                     "shadow_debug",
@@ -393,15 +474,21 @@ impl WalkingScene {
                 )
                 .set_child(
                     "menu",
-                    text("Tab: settings menu (shadows, frame times)", &TextStyle::default())
-                        .set_padding((10.0, 4.0))
-                        .set_size(SizeValue::Pixels(700.0), SizeValue::Fit),
+                    text(
+                        "Tab: settings menu (shadows, frame times)",
+                        &TextStyle::default(),
+                    )
+                    .set_padding((10.0, 4.0))
+                    .set_size(SizeValue::Pixels(700.0), SizeValue::Fit),
                 )
                 .set_child(
                     "free_camera",
-                    text("F: free camera (WASD, Space up, Ctrl down, Shift fast)", &TextStyle::default())
-                        .set_padding((10.0, 4.0))
-                        .set_size(SizeValue::Pixels(700.0), SizeValue::Fit),
+                    text(
+                        "F: free camera (WASD, Space up, Ctrl down, Shift fast)",
+                        &TextStyle::default(),
+                    )
+                    .set_padding((10.0, 4.0))
+                    .set_size(SizeValue::Pixels(700.0), SizeValue::Fit),
                 )
                 .set_child(
                     "zone",
@@ -428,7 +515,8 @@ impl WalkingScene {
         app.window.set_cursor_locked(true);
         app.environment
             .set_ambient_ground(AMBIENT_GROUND_LEVELS[DEFAULT_AMBIENT_GROUND].0);
-        app.environment.set_shadows(BEST_SHADOWS.shadows(app.environment.shadows()));
+        app.environment
+            .set_shadows(BEST_SHADOWS.shadows(app.environment.shadows()));
 
         // The settings menu (Tab), with the frame times measured from the
         // start - so they're there the first time it's opened.
@@ -470,12 +558,25 @@ impl SceneBehaviour for WalkingScene {
             shadows.enabled = !shadows.enabled;
             app.environment.set_shadows(shadows);
         }
-        let keys = [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7];
+        let keys = [
+            Key::Num1,
+            Key::Num2,
+            Key::Num3,
+            Key::Num4,
+            Key::Num5,
+            Key::Num6,
+            Key::Num7,
+        ];
         for (setting, key) in keys.into_iter().enumerate() {
             if app.input.is_just_pressed(InputSource::key(key)) {
-                let values = if setting == 6 { SHADOW_FILTERS.len() } else { 3 };
+                let values = if setting == 6 {
+                    SHADOW_FILTERS.len()
+                } else {
+                    3
+                };
                 self.shadows.0[setting] = (self.shadows.0[setting] + 1) % values;
-                app.environment.set_shadows(self.shadows.shadows(app.environment.shadows()));
+                app.environment
+                    .set_shadows(self.shadows.shadows(app.environment.shadows()));
             }
         }
         update_menu(scene, app, &self.shadows);
@@ -535,7 +636,12 @@ impl SceneBehaviour for WalkingScene {
             app.visuals.render_sets.text(PLANE_NAME).clear();
             return;
         }
-        lines.dynamic.push(LineInstance::segment(player.position.into(), plane.position.into(), [1.0, 0.0, 0.0, 1.0], 2.0));
+        lines.dynamic.push(LineInstance::segment(
+            player.position.into(),
+            plane.position.into(),
+            [1.0, 0.0, 0.0, 1.0],
+            2.0,
+        ));
 
         // Facing the camera, which looks along its -Z with +Y up - so its
         // right is +X.

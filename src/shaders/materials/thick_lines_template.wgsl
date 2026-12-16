@@ -18,7 +18,8 @@ struct LineUniform {
     // Screen size in pixels (x, y).
     screen: vec4<f32>,
     // x: how many of `mask`'s edges are used - 0, no mask. y: 1 when the
-    // lines are in screen pixels (from the top left), not the world.
+    // lines are in screen pixels (from the top left), not the world. z: 1 when
+    // the widths are world units, not pixels. w: the least width then, in pixels.
     mask_info: vec4<f32>,
     // A convex outline on screen to draw inside: each edge (a, b, c) keeps a
     // pixel (x, y) while a*x + b*y + c >= 0.
@@ -139,7 +140,18 @@ fn vs_main(@builtin(vertex_index) vertex_index: u32, line: LineInstance) -> Vert
 
     let direction = direction_of(pixel_a, pixel_b);
     let across = vec2<f32>(-direction.y, direction.x);
-    let half_width = line.width * 0.5;
+    var width = line.width;
+    if (lines.mask_info.z > 0.5 && lines.mask_info.y < 0.5) {
+        // World units: as many pixels as that is at the line's distance.
+        // The lens's own vertical scale: the length of the matrix's y row, which the camera's turning doesn't change
+        // (its [1][1] alone does - it mixes the lens with where the camera looks).
+        let focal = length(vec3<f32>(camera.view_proj[0][1], camera.view_proj[1][1], camera.view_proj[2][1]));
+        // Its distance from the camera, not its depth: turning the camera must not change a line's width.
+        let distance = max(length(0.5 * (line.start + line.end) - lines.camera_position.xyz), NEAR);
+        width = line.width * 0.5 * lines.screen.y * focal / distance;
+        width = max(width, lines.mask_info.w);
+    }
+    let half_width = width * 0.5;
     // Half the width either side, and a pixel more for the soft edge.
     let reach = half_width + 1.0;
 

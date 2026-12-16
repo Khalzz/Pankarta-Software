@@ -527,9 +527,20 @@ fn vs_main(model: VertexInput, instance: InstanceInput) -> VertexOutput {
 
     // Placed in the scene's local space, then made camera-relative - what
     // everything after this works in.
-    let placed = model_matrix * part_matrix(instance.pose) * vec4<f32>(model.position, 1.0);
+    let part = part_matrix(instance.pose);
+    let placed = model_matrix * part * vec4<f32>(model.position, 1.0);
     let world_position = vec4<f32>(placed.xyz - camera.position.xyz, 1.0);
-    let v = vertex(VertexIn(world_position.xyz, normal_matrix * model.normal, model.tex_coords));
+    // The normal goes through the mesh's own turn and size in its model too.
+    // By the cofactor matrix, not `part` itself: under a size that differs per
+    // axis the latter tilts normals off their surface. Its sign is put back
+    // for a mirrored part.
+    let x = part[0].xyz;
+    let y = part[1].xyz;
+    let z = part[2].xyz;
+    let cofactor = mat3x3<f32>(cross(y, z), cross(z, x), cross(x, y));
+    let mirrored = select(1.0, -1.0, dot(x, cross(y, z)) < 0.0);
+    let turned = normalize(cofactor * model.normal) * mirrored;
+    let v = vertex(VertexIn(world_position.xyz, normal_matrix * turned, model.tex_coords));
 
     var out: VertexOutput;
     out.tex_coords = v.uv;

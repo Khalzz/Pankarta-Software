@@ -18,6 +18,7 @@ struct TextUniform {
     screen: vec4<f32>,
     // x: how many of `mask`'s edges are used - 0, no mask. y: 1 when the
     // glyphs are in screen pixels (from the top left), not the world.
+    // z: boldness, added to the field before the edge (0: as drawn).
     mask_info: vec4<f32>,
     // A convex outline on screen to draw inside: each edge (a, b, c) keeps a
     // pixel (x, y) while a*x + b*y + c >= 0.
@@ -137,7 +138,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     // taken with every pixel of the quad still running.
     let distance = textureSample(t_atlas, s_atlas, input.uv).r;
     let pixel = max(fwidth(distance), 1e-5);
-    let coverage = clamp((distance - 0.5) / pixel + 0.5, 0.0, 1.0);
+    let coverage = clamp((distance - 0.5 + text.mask_info.z) / pixel + 0.5, 0.0, 1.0);
 
     let edges = u32(text.mask_info.x);
     for (var i = 0u; i < edges; i = i + 1u) {

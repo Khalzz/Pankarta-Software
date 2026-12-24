@@ -338,7 +338,10 @@ impl Model {
         Some(models::variant_key(&self.file_key()?, Some(&own_variant(node))))
     }
 
-    /// Sets a part's material - one it was given, or a mesh of its file.
+    /// Sets a part's material - one it was given, or a mesh of its file. An
+    /// object of the file with several materials loads as one mesh for each:
+    /// `"MFD"` is all of it, `"MFD#prim20"` its 21st alone (glTF's primitive
+    /// 20 - its screen, say), which takes that over the whole object's.
     pub fn set_part_material(&mut self, name: &str, material: Material) {
         if let Some(mesh) = self.part_mut(name) {
             mesh.material = Some(material);
@@ -348,6 +351,13 @@ impl Model {
             Some((_, existing)) => *existing = material,
             None => self.file_materials.push((name.to_owned(), material)),
         }
+    }
+
+    /// Takes a mesh of its file's material (see `set_part_material`) off:
+    /// drawn like the rest of the model again. A part it was given keeps its
+    /// own.
+    pub fn clear_part_material(&mut self, name: &str) {
+        self.file_materials.retain(|(mesh, _)| mesh != name);
     }
 
     /// The file's drawn copy, on node `node`: its key, its double-sided

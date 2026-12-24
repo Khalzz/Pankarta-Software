@@ -5,6 +5,17 @@ use wgpu::{BindGroup, BindGroupLayout, Device, Queue};
 use super::folder::{asset_path, normalize};
 use crate::core::texture::Texture;
 
+/// How a `Material::texture` names one of the frame's targets instead of a
+/// file: `"target:mfd_left"` is what the frame plan drew into the target
+/// "mfd_left" (see App::add_display_target) - a screen in the world showing
+/// a picture drawn every frame.
+pub const TARGET_PREFIX: &str = "target:";
+
+/// Whether `path` names a frame target (see `TARGET_PREFIX`), not a file.
+pub fn is_target(path: &str) -> bool {
+    path.starts_with(TARGET_PREFIX)
+}
+
 /// An image ready to draw on a model, in place of its own texture - see
 /// `Material::texture`. It repeats past its edges, so a mesh whose texture
 /// coordinates go past 0..1 shows it tiled.
@@ -39,7 +50,8 @@ impl TextureCache {
     pub(crate) fn load_missing<'a>(&mut self, device: &Device, queue: &Queue, paths: impl IntoIterator<Item = &'a str>) {
         for path in paths {
             let key = normalize(path);
-            if self.loaded.contains_key(&key) || self.failed.contains(&key) {
+            // A target is put in by App::add_display_target, never read from a file
+            if is_target(&key) || self.loaded.contains_key(&key) || self.failed.contains(&key) {
                 continue;
             }
             match load_texture_file(&key, device, queue, &self.layout) {
@@ -58,7 +70,7 @@ impl TextureCache {
     pub(crate) fn missing_from<'a>(&self, paths: impl IntoIterator<Item = &'a String>) -> Vec<String> {
         let mut missing: Vec<String> = paths.into_iter()
             .map(|path| normalize(path))
-            .filter(|key| !self.loaded.contains_key(key))
+            .filter(|key| !is_target(key) && !self.loaded.contains_key(key))
             .collect();
         missing.sort();
         missing.dedup();
@@ -83,8 +95,24 @@ impl TextureCache {
     /// Drops every texture but `keep`'s - the scene opening's.
     pub(crate) fn keep_only<'a>(&mut self, keep: impl IntoIterator<Item = &'a String>) {
         let keep: HashSet<String> = keep.into_iter().map(|path| normalize(path)).collect();
-        self.loaded.retain(|key, _| keep.contains(key));
+        // The targets are the app's, through every scene
+        self.loaded.retain(|key, _| is_target(key) || keep.contains(key));
         self.failed.clear();
+    }
+
+    /// The frame target `name`'s image (`texture`), drawn on models whose
+    /// material's texture is `"target:<name>"` - see App::add_display_target.
+    pub(crate) fn insert_target(&mut self, device: &Device, name: &str, texture: &Texture) {
+        let key = format!("{TARGET_PREFIX}{name}");
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some(&key),
+            layout: &self.layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&texture.view) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&texture.sampler) },
+            ],
+        });
+        self.loaded.insert(key, ModelTexture { texture: texture.clone(), bind_group });
     }
 
     pub(crate) fn layout(&self) -> &BindGroupLayout {

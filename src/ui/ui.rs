@@ -30,6 +30,8 @@ pub struct ImageDraw {
     /// vertex, `base_vertex`.
     pub indices: std::ops::Range<u32>,
     pub base_vertex: i32,
+    /// Drawn before the pass's boxes (see `UiNode::behind_boxes`), not after.
+    pub behind: bool,
 }
 
 
@@ -119,6 +121,13 @@ impl Ui {
     pub(crate) const LIST_Z: i32 = i32::MAX - 1;
     /// Where toasts stack: over everything, a dropdown's list included.
     pub(crate) const TOAST_Z: i32 = i32::MAX;
+
+    /// Whether a dropdown's list is open - while it is, a click is the
+    /// list's, not the world's under it (a game reading the mouse itself
+    /// should leave it alone).
+    pub fn dropdown_open(&self) -> bool {
+        self.layers.iter().any(|(key, _)| key.starts_with("__dropdown"))
+    }
 
     /// The UI's own shaders: the toasts' icons and the dropdowns' chevron.
     pub(crate) fn add_shaders(shaders: &mut crate::core::shader_library::ShaderLibrary) {
@@ -379,7 +388,7 @@ impl Ui {
         let mut all_vertices: Vec<ImageVertex> = Vec::new();
         let mut all_indices: Vec<u16> = Vec::new();
 
-        for ((material, path), vertices) in &self.ui_rendering.image_quads {
+        for ((material, path, behind), vertices) in &self.ui_rendering.image_quads {
             let material = &self.ui_rendering.materials[*material as usize].0;
             let first_index = all_indices.len() as u32;
             let quad_count = (vertices.len() / 4) as u32;
@@ -392,6 +401,7 @@ impl Ui {
                 material: material.clone(),
                 indices: first_index..all_indices.len() as u32,
                 base_vertex: all_vertices.len() as i32,
+                behind: *behind,
             });
             all_vertices.extend_from_slice(vertices);
         }

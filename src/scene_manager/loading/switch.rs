@@ -130,6 +130,11 @@ impl SceneManager {
         // The old scene's gizmos still up (a duration left) - its places mean
         // nothing in the new one.
         app.gizmos.clear();
+        // Its smoke, sparks and trails too - they'd hang in the new one.
+        app.particles.clear(&app.gpu.queue);
+        // A clock the old scene slowed or stopped (a pause, a replay's speed)
+        // would hold the new one too: every scene starts in real time.
+        app.time.time_scale = 1.0;
         app.visuals.render_sets = load.frame.render_sets;
         app.frame.plan = load.frame.plan;
         app.scene_manager.active = name;

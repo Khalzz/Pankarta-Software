@@ -40,8 +40,48 @@ pub enum Sky {
     /// sun disc and glow, no cubemap needed. See `sky.wgsl` /
     /// `SkyboxRender::new_procedural`. `sun`: whether the sun's disc and glow
     /// are drawn in it - pointing the way the lighting comes from - or it's
-    /// just the sky.
-    Procedural { sun: bool },
+    /// just the sky. `colors`: its palette (`SkyColors::default()` is the
+    /// clear-day one).
+    Procedural { sun: bool, colors: SkyColors },
+}
+
+/// The procedural sky's palette, linear RGB - see `Sky::Procedural` and
+/// sky.wgsl. Change it for another time of day or weather; the default is
+/// the clear-day sea sky.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SkyColors {
+    /// Straight up.
+    pub zenith: [f32; 3],
+    /// Low in the sky, where the gradient from the zenith ends.
+    pub horizon: [f32; 3],
+    /// The band right on the horizon line - brighter than the sea below it,
+    /// which is what makes the horizon read as a line.
+    pub haze: [f32; 3],
+    /// Below the horizon: what the sea turns far out. A game drawing its own
+    /// sea should fade it to the same color, or the two won't meet.
+    pub sea_horizon: [f32; 3],
+    /// The sun's disc and glow (added on top of the sky).
+    pub sun: [f32; 3],
+}
+
+impl SkyColors {
+    /// Based on clear-day sea photos: a deep blue overhead brightening to a
+    /// pale blue near the horizon, a pale blue-white haze band right on it,
+    /// and an open-ocean blue sea that's darker than the sky just above -
+    /// that contrast IS the horizon line.
+    pub const CLEAR_DAY: SkyColors = SkyColors {
+        zenith: [0.014, 0.147, 0.430],
+        horizon: [0.342, 0.587, 0.711],
+        haze: [0.448, 0.604, 0.711],
+        sea_horizon: [0.147, 0.296, 0.477],
+        sun: [1.0, 0.95, 0.85],
+    };
+}
+
+impl Default for SkyColors {
+    fn default() -> Self {
+        SkyColors::CLEAR_DAY
+    }
 }
 
 impl Default for Sky {
@@ -77,8 +117,8 @@ pub fn prepare_sky(device: &Device, queue: &Queue, camera_bind_group_layout: &Bi
     let default_clear = clear_color(DEFAULT_CLEAR_COLOR, srgb);
     match environment {
         Sky::Color(color) => PreparedSky { skybox: None, clear_color: clear_color(color, srgb) },
-        Sky::Procedural { sun } => PreparedSky {
-            skybox: Some(SkyboxRender::new_procedural(device, config, camera_bind_group_layout, sun)),
+        Sky::Procedural { sun, colors } => PreparedSky {
+            skybox: Some(SkyboxRender::new_procedural(device, config, camera_bind_group_layout, sun, &colors)),
             clear_color: default_clear,
         },
         Sky::Skybox(faces) => {

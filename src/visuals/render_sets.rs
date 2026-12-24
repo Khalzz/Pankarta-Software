@@ -92,9 +92,10 @@ impl RenderSets {
 impl crate::core::app::App {
     /// Draws the line set `set` into `view`, over what's there - false if
     /// there's no such set. Nothing when it's empty.
-    pub(crate) fn draw_line_set(&mut self, encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView, set: &str) -> bool {
+    pub(crate) fn draw_line_set(&mut self, encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView, set: &str, size: Option<(u32, u32)>) -> bool {
         let camera_position = self.scene_manager.cameras().map(|c| c.active().camera.position()).unwrap_or_else(nalgebra::Point3::origin);
-        let screen = [self.window.pixel_size.width as f32, self.window.pixel_size.height as f32];
+        // Screen-space ones are in the pixels of what they're drawn into: the window, or a sized target's own
+        let screen = size.map_or([self.window.pixel_size.width as f32, self.window.pixel_size.height as f32], |(width, height)| [width as f32, height as f32]);
         let Some(lines) = self.visuals.render_sets.get_lines_mut(set) else { return false };
         if lines.is_empty() {
             return true;
@@ -123,9 +124,10 @@ impl crate::core::app::App {
 
     /// Draws the SDF text set `set` into `view`, over what's there - false
     /// if there's no such set. Nothing when it's empty.
-    pub(crate) fn draw_text_set(&mut self, encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView, set: &str) -> bool {
+    pub(crate) fn draw_text_set(&mut self, encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView, set: &str, size: Option<(u32, u32)>) -> bool {
         let camera_position = self.scene_manager.cameras().map(|c| c.active().camera.position()).unwrap_or_else(nalgebra::Point3::origin);
-        let screen = [self.window.pixel_size.width as f32, self.window.pixel_size.height as f32];
+        // Screen-space ones are in the pixels of what they're drawn into: the window, or a sized target's own
+        let screen = size.map_or([self.window.pixel_size.width as f32, self.window.pixel_size.height as f32], |(width, height)| [width as f32, height as f32]);
         let Some(text) = self.visuals.render_sets.get_text_mut(set) else { return false };
         if text.is_empty() {
             return true;

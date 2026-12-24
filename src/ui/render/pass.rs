@@ -99,29 +99,17 @@ impl App {
         // regardless, since all text - modal's and panel's alike - drew after
         // all quads unconditionally.
         let main_index_count = self.ui.ui_rendering.main_index_count;
+        // Pictures asked to be under the boxes (see UiNode::behind_boxes) first
+        if which != UiPass::OnTop {
+            self.draw_ui_images(&mut render_pass, true);
+        }
         if which != UiPass::OnTop && main_index_count > 0 {
             self.draw_ui_boxes(&mut render_pass, 0, main_index_count, false);
         }
 
-        // One draw call per distinct image - see Ui::build_image_draws. Not
-        // itself split into a main/on-top pair (nothing on top uses
-        // Image content today), so it renders as one batch here, same relative
-        // position (after the main pass's quads, before the on-top pass) it
-        // always has.
-        if which != UiPass::OnTop && !self.ui.image_draws.is_empty() {
-            render_pass.set_vertex_buffer(0, self.ui.image_vertex_buffer.slice(..));
-            render_pass.set_index_buffer(self.ui.image_index_buffer.slice(..), wgpu::IndexFormat::Uint16);
-            for draw in &self.ui.image_draws {
-                let material = self.frame.overlay_materials.get(&draw.material).and_then(|key| self.shaders.overlay(key, Overlay::UiImage));
-                if let (Some(image), Some((pipeline, material))) = (self.assets.images.get(&draw.path), material) {
-                    render_pass.set_pipeline(pipeline);
-                    render_pass.set_bind_group(0, material, &[]);
-                    render_pass.set_bind_group(1, &self.frame.camera.bind_group, &[]);
-                    render_pass.set_bind_group(2, &image.bind_group, &[]);
-                    render_pass.set_bind_group(3, &self.frame.light.rendering_data.bind_group, &[]);
-                    render_pass.draw_indexed(draw.indices.clone(), draw.base_vertex, 0..1);
-                }
-            }
+        // The rest of the pictures, over the boxes.
+        if which != UiPass::OnTop {
+            self.draw_ui_images(&mut render_pass, false);
         }
 
         // Render text (text renderer handles empty content gracefully)
@@ -135,6 +123,28 @@ impl App {
 
         if which != UiPass::Main {
             self.ui.text.text_renderer_on_top.render(&self.ui.text.text_atlas, &self.ui.text.viewport, &mut render_pass).unwrap();
+        }
+    }
+
+    /// One draw call per distinct image - see Ui::build_image_draws - of the ones drawn behind the boxes
+    /// (`behind`, see `UiNode::behind_boxes`) or of the rest. Not itself split into a main/on-top pair (nothing on
+    /// top uses Image content today).
+    fn draw_ui_images(&self, render_pass: &mut wgpu::RenderPass<'_>, behind: bool) {
+        if self.ui.image_draws.iter().all(|draw| draw.behind != behind) {
+            return;
+        }
+        render_pass.set_vertex_buffer(0, self.ui.image_vertex_buffer.slice(..));
+        render_pass.set_index_buffer(self.ui.image_index_buffer.slice(..), wgpu::IndexFormat::Uint16);
+        for draw in self.ui.image_draws.iter().filter(|draw| draw.behind == behind) {
+            let material = self.frame.overlay_materials.get(&draw.material).and_then(|key| self.shaders.overlay(key, Overlay::UiImage));
+            if let (Some(image), Some((pipeline, material))) = (self.assets.images.get(&draw.path), material) {
+                render_pass.set_pipeline(pipeline);
+                render_pass.set_bind_group(0, material, &[]);
+                render_pass.set_bind_group(1, &self.frame.camera.bind_group, &[]);
+                render_pass.set_bind_group(2, &image.bind_group, &[]);
+                render_pass.set_bind_group(3, &self.frame.light.rendering_data.bind_group, &[]);
+                render_pass.draw_indexed(draw.indices.clone(), draw.base_vertex, 0..1);
+            }
         }
     }
 

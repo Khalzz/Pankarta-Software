@@ -867,6 +867,11 @@ impl Input {
         self.raw.keys_down.contains("LEFT CTRL") || self.raw.keys_down.contains("RIGHT CTRL")
     }
 
+    /// Whether either Alt key is held right now.
+    pub fn alt_down(&self) -> bool {
+        self.raw.keys_down.contains("LEFT ALT") || self.raw.keys_down.contains("RIGHT ALT")
+    }
+
     /// This frame's raw typing, in order - see `TypedInput`.
     pub fn typed_input(&self) -> &[TypedInput] {
         &self.typed

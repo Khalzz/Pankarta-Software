@@ -158,7 +158,7 @@ fn static_box(size: Vector3<f32>) -> Colliders {
 
 impl WalkingScene {
     pub fn new(scene: &mut Scene, app: &mut App) -> Self {
-        app.environment.set_sky(Sky::Procedural { sun: true });
+        app.environment.set_sky(Sky::Procedural { sun: true, colors: SkyColors::default() });
 
         let ground = Node::new("ground")
             .with_property(Transform3D::default())

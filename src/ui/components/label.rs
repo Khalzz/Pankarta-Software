@@ -66,6 +66,14 @@ pub struct Label {
     /// font or size change measures it again, smaller as well as bigger (see
     /// UiNode::set_font_size). A width given stays, only ever growing.
     pub(crate) auto_width: bool,
+    /// Its height is `Fit` (see `UiNode::resolve`): the text wraps at its width, and its height is what the lines
+    /// make - `single_height` for one, a line's more for each other. A label with a height given doesn't wrap: it's
+    /// one line, as long as it is.
+    pub(crate) fit_height: bool,
+    /// Whether it wraps now: not when its width is only what its container makes of the text (see `UiNode::layout`).
+    pub(crate) wraps: bool,
+    /// What one line of its text takes (its padding not in it), while `fit_height`.
+    pub(crate) single_height: f32,
     // Its text or font changed since the UI last looked (see
     // `UiNode::take_changes`).
     changed: bool,
@@ -97,7 +105,7 @@ impl Label {
         buffer.set_wrap(font_system, glyphon::Wrap::None);
         buffer.shape_until_scroll(font_system, true);
 
-        Self { buffer, placed: None, text: text.to_owned(), font: Font::default(), auto_width: false, changed: true }
+        Self { buffer, placed: None, text: text.to_owned(), font: Font::default(), auto_width: false, fit_height: false, wraps: true, single_height: height, changed: true }
     }
 
     /// The text shown.
@@ -141,10 +149,23 @@ impl Label {
     /// out (see `UiNode::layout`).
     pub(crate) fn apply_style(&mut self, font_system: &mut FontSystem, font_size: f32, align: Align) {
         self.buffer.set_metrics(font_system, Metrics::new(font_size, font_size * LINE_HEIGHT_RATIO));
+        self.buffer.set_wrap(font_system, if self.fit_height && self.wraps { glyphon::Wrap::WordOrGlyph } else { glyphon::Wrap::None });
         self.buffer.lines.iter_mut().for_each(|line| {
             line.set_align(Some(align));
         });
         self.buffer.shape_until_scroll(font_system, true);
+    }
+
+    /// How tall a `fit_height` label's text is wrapped to `width` (its padding not in it): its one-line height and a
+    /// line's more for each line after the first.
+    pub(crate) fn wrapped_height(&mut self, font_system: &mut FontSystem, width: f32, font_size: f32, align: Align) -> f32 {
+        self.buffer.set_size(font_system, Some(width), None);
+        self.apply_style(font_system, font_size, align);
+        if !self.wraps {
+            return self.single_height;
+        }
+        let lines = self.buffer.layout_runs().count().max(1);
+        self.single_height + (lines - 1) as f32 * font_size * LINE_HEIGHT_RATIO
     }
 
     // `dpi_scale` (pixel_size / points size, see Window) - everything
@@ -207,6 +228,10 @@ impl Label {
     }
 
     fn vertical_positioning_in_rect(&self, rect: &Rect) -> f32 {
+        // Wrapped text starts at the top, its first line where a one-line label would have it
+        if self.fit_height && self.wraps {
+            return rect.top + (self.single_height - self.buffer.metrics().line_height) / 2.0;
+        }
         (rect.bottom - (rect.bottom - rect.top) / 2.0) - (self.buffer.metrics().line_height / 2.0)
     }
 

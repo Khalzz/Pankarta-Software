@@ -83,7 +83,7 @@ struct FarFromOriginScene {
 
 impl FarFromOriginScene {
     fn new(scene: &mut Scene, app: &mut App) -> Self {
-        app.environment.set_sky(Sky::Procedural { sun: true });
+        app.environment.set_sky(Sky::Procedural { sun: true, colors: SkyColors::default() });
 
         let sun = Node::new("sun")
             .with_property(Transform3D::facing(Vector3::new(-0.3, -1.0, -0.2)))

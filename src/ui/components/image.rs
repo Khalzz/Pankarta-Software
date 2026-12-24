@@ -10,13 +10,15 @@ pub struct ImageNode {
     /// isn't rotated: size it for the rotated image (e.g. width/height
     /// swapped for 1 or 3 turns). See `UiNode::rotate_image`.
     pub(crate) quarter_turns: u8,
+    /// Drawn before the pass's boxes instead of after them - see `UiNode::behind_boxes`.
+    pub(crate) behind: bool,
     // Its image changed since the UI last looked (see `UiNode::take_changes`).
     changed: bool,
 }
 
 impl ImageNode {
     pub fn new(path: String) -> Self {
-        Self { path, quarter_turns: 0, changed: true }
+        Self { path, quarter_turns: 0, behind: false, changed: true }
     }
 
     /// The image it draws, by its path in the assets folder.

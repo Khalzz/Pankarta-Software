@@ -84,7 +84,37 @@ impl From<[f32; 4]> for Color {
     }
 }
 
+/// `from` toward `to` by `t`, mixing the colors weighted by their alpha (as CSS does): a color fading in from
+/// nothing is its own color all along, not a gray that is part way to it - transparent black to white used to
+/// pass through a half-see-through gray before it arrived.
 pub(crate) fn lerp_rgba(from: [f32; 4], to: [f32; 4], t: f32) -> [f32; 4] {
-    [lerp(from[0], to[0], t), lerp(from[1], to[1], t), lerp(from[2], to[2], t), lerp(from[3], to[3], t)]
+    let alpha = lerp(from[3], to[3], t);
+    let weighted = |channel: usize| lerp(from[channel] * from[3], to[channel] * to[3], t);
+    // Nothing of either left to see: whatever it's going to
+    if alpha <= 1e-6 {
+        return [to[0], to[1], to[2], 0.0];
+    }
+    [weighted(0) / alpha, weighted(1) / alpha, weighted(2) / alpha, alpha]
 }
 
+
+#[cfg(test)]
+mod lerp_tests {
+    use super::lerp_rgba;
+
+    #[test]
+    fn fading_in_from_clear_keeps_the_colour() {
+        // Transparent black to opaque white, half way: still white, half see-through - not gray
+        let [r, g, b, a] = lerp_rgba([0.0, 0.0, 0.0, 0.0], [1.0, 1.0, 1.0, 1.0], 0.5);
+        assert!((r - 1.0).abs() < 1e-5 && (g - 1.0).abs() < 1e-5 && (b - 1.0).abs() < 1e-5);
+        assert!((a - 0.5).abs() < 1e-5);
+    }
+
+    #[test]
+    fn fading_out_keeps_the_colour_and_opaque_colours_mix_plainly() {
+        let [r, _, _, a] = lerp_rgba([1.0, 1.0, 1.0, 1.0], [0.0, 0.0, 0.0, 0.0], 0.25);
+        assert!((r - 1.0).abs() < 1e-5 && (a - 0.75).abs() < 1e-5);
+        let [r, _, _, a] = lerp_rgba([0.0, 0.0, 0.0, 1.0], [1.0, 1.0, 1.0, 1.0], 0.5);
+        assert!((r - 0.5).abs() < 1e-5 && a == 1.0);
+    }
+}

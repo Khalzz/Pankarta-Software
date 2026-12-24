@@ -161,6 +161,7 @@ impl UiLayer {
         let painted_for = (frame.size, frame.dpi_scale.to_bits(), frame.debug_bounds);
         if lay_out || changes.look || frame.repaint || self.batch.painted_for != Some(painted_for) {
             self.batch.clear();
+            self.batch.srgb = frame.srgb;
             self.root.paint(&mut self.batch, &frame.size, frame.dpi_scale, None);
             if frame.debug_bounds {
                 self.root.paint_bounds(&mut self.batch, &frame.size, frame.dpi_scale);

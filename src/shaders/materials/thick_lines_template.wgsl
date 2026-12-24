@@ -70,6 +70,47 @@ struct VertexOutput {
 // Moves `a` along to `b` until it's in front of the camera (clip w > NEAR) -
 // a segment running behind the camera is cut where it crosses, not flipped.
 const NEAR: f32 = 0.01;
+// And cut where it leaves a band round the screen this many times its half
+// size: a point just in front of the camera but far off to the side lands
+// millions of pixels away, where a float can't tell one pixel from the next -
+// the line breaks up into dashes. Past the band nothing's on screen anyway.
+const GUARD: f32 = 4.0;
+
+// How far inside each of the planes that keep a clip-space point drawable
+// `p` is (+ inside): in front of the camera, and inside the guard band.
+fn inside_of(p: vec4<f32>) -> array<f32, 5> {
+    return array<f32, 5>(p.w - NEAR, GUARD * p.w - p.x, GUARD * p.w + p.x, GUARD * p.w - p.y, GUARD * p.w + p.y);
+}
+
+// The part of a -> b (from x to y, 0 at a and 1 at b) inside every one of
+// `inside_of`'s planes - x > y: none of it.
+fn clip_range(a: vec4<f32>, b: vec4<f32>) -> vec2<f32> {
+    var da = inside_of(a);
+    var db = inside_of(b);
+    var range = vec2<f32>(0.0, 1.0);
+    for (var i = 0u; i < 5u; i = i + 1u) {
+        if (da[i] < 0.0 && db[i] < 0.0) {
+            return vec2<f32>(1.0, 0.0);
+        }
+        if (da[i] < 0.0) {
+            range.x = max(range.x, da[i] / (da[i] - db[i]));
+        } else if (db[i] < 0.0) {
+            range.y = min(range.y, da[i] / (da[i] - db[i]));
+        }
+    }
+    return range;
+}
+
+// `far`, brought to at most `limit` pixels from `corner` along the same way -
+// a neighbour's far point, kept where a float still has pixels to spare.
+fn bounded(corner: vec2<f32>, far: vec2<f32>, limit: f32) -> vec2<f32> {
+    let d = far - corner;
+    let l = length(d);
+    if (l <= limit) {
+        return far;
+    }
+    return corner + d / l * limit;
+}
 
 fn clip_of(point: vec3<f32>) -> vec4<f32> {
     if (lines.mask_info.y > 0.5) {
@@ -99,26 +140,30 @@ fn vs_main(@builtin(vertex_index) vertex_index: u32, line: LineInstance) -> Vert
     var output: VertexOutput;
     output.color = line.color;
 
-    var a = clip_of(line.start);
-    var b = clip_of(line.end);
+    let start = clip_of(line.start);
+    let end = clip_of(line.end);
     var ends = line.ends;
-    if (a.w < NEAR && b.w < NEAR) {
-        // All behind the camera - nothing to draw.
+    let range = clip_range(start, end);
+    if (range.x > range.y) {
+        // All behind the camera, or all far off the screen - nothing to draw.
         output.position = vec4<f32>(0.0, 0.0, 0.0, 0.0);
         return output;
     }
-    // An end cut at the camera isn't its neighbour's point any more: it's
-    // drawn as a square end there.
-    if (a.w < NEAR) {
-        a = mix(a, b, (NEAR - a.w) / (b.w - a.w));
+    // An end cut at the camera or the guard band isn't its neighbour's point
+    // any more: it's drawn as a square end there (off the screen, if it's the
+    // band).
+    let a = mix(start, end, range.x);
+    let b = mix(start, end, range.y);
+    if (range.x > 0.0) {
         ends.x = CAP_SQUARE;
     }
-    if (b.w < NEAR) {
-        b = mix(b, a, (NEAR - b.w) / (a.w - b.w));
+    if (range.y < 1.0) {
         ends.y = CAP_SQUARE;
     }
     let pixel_a = pixel_of(a);
     let pixel_b = pixel_of(b);
+    // The farthest a neighbour's point is put from its corner (pixels)
+    let limit = GUARD * max(lines.screen.x, lines.screen.y);
     var pixel_prev = pixel_a;
     var pixel_next = pixel_b;
     if (ends.x >= JOIN_MITER) {
@@ -126,7 +171,7 @@ fn vs_main(@builtin(vertex_index) vertex_index: u32, line: LineInstance) -> Vert
         if (prev.w < NEAR) {
             ends.x = CAP_SQUARE;
         } else {
-            pixel_prev = pixel_of(prev);
+            pixel_prev = bounded(pixel_a, pixel_of(prev), limit);
         }
     }
     if (ends.y >= JOIN_MITER) {
@@ -134,7 +179,7 @@ fn vs_main(@builtin(vertex_index) vertex_index: u32, line: LineInstance) -> Vert
         if (next.w < NEAR) {
             ends.y = CAP_SQUARE;
         } else {
-            pixel_next = pixel_of(next);
+            pixel_next = bounded(pixel_b, pixel_of(next), limit);
         }
     }
 

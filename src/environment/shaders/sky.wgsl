@@ -21,7 +21,7 @@ struct SkyUniform {
     sun_color: vec4<f32>,
     // pale blue-white haze band right on the horizon line
     haze_color: vec4<f32>,
-    // the sea's own color at the horizon (see water.wgsl's SEA_HORIZON_COLOR)
+    // the sea's own color at the horizon (SkyColors::sea_horizon)
     sea_horizon_color: vec4<f32>,
 };
 @group(1) @binding(0)

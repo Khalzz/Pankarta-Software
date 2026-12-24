@@ -30,6 +30,9 @@ pub(crate) struct UiFrame<'a> {
     pub(crate) repaint: bool,
     /// The number of the last painting (see `LayerBatch::version`).
     pub(crate) paintings: u64,
+    /// The screen is an sRGB one: it encodes what's drawn, so a box's colors are decoded to linear first
+    /// (see `LayerBatch::srgb`).
+    pub(crate) srgb: bool,
     /// The cursor the topmost node under the mouse asks for.
     pub(crate) cursor: Option<CursorIcon>,
     /// A text input is being typed into.
@@ -59,6 +62,7 @@ impl App {
             debug_bounds: self.ui.debug_bounds,
             repaint: self.ui.has_changed,
             paintings: self.ui.paintings,
+            srgb: self.gpu.config.format.is_srgb(),
             cursor: None,
             typing: false,
         };
@@ -147,7 +151,7 @@ impl App {
         // An image that turned up while the scene runs loads now. Not while
         // a scene loads - its images are on the loading thread.
         if !self.scene_manager.is_switching() {
-            let paths = self.ui.ui_rendering.image_quads.keys().map(|(_, path)| path.as_str());
+            let paths = self.ui.ui_rendering.image_quads.keys().map(|(_, path, _)| path.as_str());
             self.assets.images.load_missing(&self.gpu.device, &self.gpu.queue, paths);
         }
     }

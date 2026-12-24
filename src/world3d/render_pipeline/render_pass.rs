@@ -39,9 +39,13 @@ pub(super) fn material_runs(model: &ModelDataInstance) -> impl Iterator<Item = (
 }
 
 /// The material a run drawn with `material` and the mesh materials `meshes`
-/// draws the mesh `mesh_key` with: the mesh's own, else `material`.
+/// draws the mesh `mesh_key` with: one set for that very part of an object
+/// with several materials (`"MFD#prim20"` - its screen alone), else the one
+/// set for the whole object (`"MFD"`), else `material`.
 pub(super) fn run_mesh_material<'a>(meshes: &'a [(String, String)], mesh_key: &str, material: &'a str) -> &'a str {
-    mesh_material(meshes, mesh_base_name(mesh_key)).unwrap_or(material)
+    let base = mesh_base_name(mesh_key);
+    let own = if base.len() < mesh_key.len() { mesh_material(meshes, mesh_key) } else { None };
+    own.or_else(|| mesh_material(meshes, base)).unwrap_or(material)
 }
 
 /// What `material` is set up from - its shader, its texture, whether it has
@@ -663,6 +667,16 @@ mod tests {
 
     fn material_hash(material: &Material) -> u64 {
         hash_of(|hasher| hash_material(material, hasher))
+    }
+
+    #[test]
+    fn one_part_of_an_object_takes_its_own_material_before_the_whole_objects() {
+        // Sorted by name, as runs keep them
+        let meshes = vec![("MFD".to_owned(), "bezel".to_owned()), ("MFD#prim20".to_owned(), "screen".to_owned())];
+        assert_eq!(run_mesh_material(&meshes, "MFD#prim20", "jet"), "screen");
+        assert_eq!(run_mesh_material(&meshes, "MFD#prim3", "jet"), "bezel");
+        assert_eq!(run_mesh_material(&meshes, "MFD", "jet"), "bezel");
+        assert_eq!(run_mesh_material(&meshes, "Wing", "jet"), "jet");
     }
 
     #[test]

@@ -108,7 +108,7 @@ pub mod prelude {
     pub use crate::scene_manager::node::properties::{
         degrees_from_rotation, rotation_from_degrees, CameraLens, Light, LightKind, Line, LinePoint, LineSpace, LookAt, Material, Mesh, MeshShape, Model, ModelMesh, OriginAnchor, Shape2D, ShapeKind, Text, TextureSpace, Transform2D, Transform3D, UiLayer,
     };
-    pub use crate::environment::sky::Sky;
+    pub use crate::environment::sky::{Sky, SkyColors};
     pub use crate::gizmos::{GizmoColor, Icon};
     pub use crate::environment::shadows::{ShadowFilter, Shadows};
     pub use crate::asset_manager::DoubleSidedMeshes;
@@ -120,8 +120,10 @@ pub mod prelude {
 
 pub mod audio {
     pub mod audio;
+    pub mod tone;
 
     pub use audio::{Audio, Sound, SoundCallback, SoundId};
+    pub use tone::{Tone, Wave};
 }
 
 pub mod input {
@@ -240,7 +242,7 @@ pub mod environment {
 
     pub use environment::{Environment, EnvironmentDebug};
     pub use shadows::{ShadowFilter, Shadows};
-    pub use sky::{Sky, SkyboxFaces};
+    pub use sky::{Sky, SkyColors, SkyboxFaces};
 }
 
 /// The 3D world and how it's drawn - `app.world3d` (see `world3d::World3D`):

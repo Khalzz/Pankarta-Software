@@ -273,6 +273,33 @@ impl App {
         }
     }
 
+    /// A screen in the world - an MFD in a cockpit, a monitor, a billboard -
+    /// showing a picture the game draws every frame: a frame target `name`
+    /// of `width` x `height` pixels (see Frame::add_sized_target) that a
+    /// model's material shows in place of its texture with
+    /// `Material::texture("target:<name>")` (see
+    /// asset_manager::textures::TARGET_PREFIX).
+    ///
+    /// The frame plan draws into it between `.target(name, true)` and
+    /// `.end_target()` - screen-space line and text sets there are in its
+    /// pixels, (0, 0) its top left. Put those steps before the scene passes
+    /// that show it, or the screen shows last frame's picture. It clears to
+    /// transparent: the material's shader decides what an empty spot looks
+    /// like (dark glass, say).
+    ///
+    /// Kept for the app's life, through every scene; a second call with the
+    /// same name does nothing.
+    pub fn add_display_target(&mut self, name: &str, width: u32, height: u32) {
+        if self.frame.has_target(name) {
+            return;
+        }
+        self.frame.add_sized_target(name, width, height);
+        let Some(texture) = self.frame.target(name).cloned() else { return };
+        self.assets.textures.insert_target(&self.gpu.device, name, &texture);
+        // Materials already set up looked for it and didn't find it: set them up again
+        self.frame.placed = None;
+    }
+
     /// Registers a line set for the frame plan's `Lines` steps - see
     /// engine::visuals::render_sets. `screen_space`: in screen pixels, not
     /// the world.

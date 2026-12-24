@@ -73,10 +73,36 @@ struct UiIn {
 
 //@HOOKS
 
+// An image drawn smaller than it is: the GPU's own pick of mipmap is made for
+// 3D textures, and blends in copies that were shrunk soft - an icon goes
+// mushy. Instead, read the full image (or the one copy that's at most 2x the
+// drawn size, for a big shrink) with four taps spread across the pixel's
+// footprint on the image, and average them - a box filter, sharp at the
+// edges, without the sparkle of one tap. Averaged premultiplied, so a
+// see-through texel's color doesn't bleed into the edge of the shape.
+fn sample_image(uv: vec2<f32>) -> vec4<f32> {
+    let size = vec2<f32>(textureDimensions(image_texture, 0));
+    let dx = dpdx(uv);
+    let dy = dpdy(uv);
+    let footprint = max(length(dx * size), length(dy * size));
+    let lod = max(log2(max(footprint, 1.0)) - 1.0, 0.0);
+    // The taps spread out as the shrink grows: none at 1:1 or bigger (one tap, so an image drawn at its own
+    // size or enlarged isn't blurred by the filter), the full spread from 2x
+    let spread = clamp(footprint - 1.0, 0.0, 1.0);
+    var sum = vec4<f32>(0.0);
+    for (var i = 0; i < 4; i = i + 1) {
+        let corner = spread * vec2<f32>(select(-0.25, 0.25, (i & 1) == 1), select(-0.25, 0.25, (i & 2) == 2));
+        let taken = textureSampleLevel(image_texture, image_sampler, uv + dx * corner.x + dy * corner.y, lod);
+        sum = sum + vec4<f32>(taken.rgb * taken.a, taken.a);
+    }
+    sum = sum * 0.25;
+    return vec4<f32>(select(sum.rgb / sum.a, vec3<f32>(0.0), sum.a <= 0.0), sum.a);
+}
+
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     engine = engine_values();
-    var color = textureSample(image_texture, image_sampler, in.uv);
+    var color = sample_image(in.uv);
     color.a = color.a * in.alpha;
     return fragment(UiIn(in.clip_position.xy, in.uv, color));
 }

@@ -727,6 +727,20 @@ impl ParticleRenderer {
     }
 
     /// Anything to simulate or draw this frame.
+    /// Drops everything put out so far - every live particle and trail, and
+    /// what each emitter was doing - as if no emitter had ever run. For a
+    /// scene change, or a replay jumping in time, where what is still in the
+    /// air belongs to a moment that is gone. Emitters still on nodes start
+    /// again from nothing next `update`.
+    pub fn clear(&mut self, queue: &wgpu::Queue) {
+        let runtimes: Vec<EmitterRuntime> = self.runtimes.drain().map(|(_, runtime)| runtime).collect();
+        for mut runtime in runtimes {
+            self.release(queue, &mut runtime);
+        }
+        self.draws.clear();
+        self.previous_camera = None;
+    }
+
     pub fn has_work(&self) -> bool {
         !self.draws.is_empty()
     }

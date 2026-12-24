@@ -142,6 +142,20 @@ impl Texture {
     /// - what the GPU reads from when it's drawn small, far away, instead of
     /// picking single texels out of the full image (which sparkles).
     pub fn from_image(image: &DynamicImage, device: &Device, queue: &Queue, label: Option<&str>) -> Result<Self> {
+        Self::from_image_alpha(image, device, queue, label, false)
+    }
+
+    /// `from_image`, for an image whose alpha is how much of each texel is
+    /// covered (a UI icon, a sprite): its mipmaps are averaged with the
+    /// color weighted by the alpha, so the see-through texels' color - often
+    /// black, as image editors export it - doesn't darken the shape's edges
+    /// when it's drawn small. Not for a texture whose alpha holds something
+    /// else (a mask, roughness...).
+    pub fn from_coverage_image(image: &DynamicImage, device: &Device, queue: &Queue, label: Option<&str>) -> Result<Self> {
+        Self::from_image_alpha(image, device, queue, label, true)
+    }
+
+    fn from_image_alpha(image: &DynamicImage, device: &Device, queue: &Queue, label: Option<&str>, coverage: bool) -> Result<Self> {
         let (width, height) = image.dimensions();
         let levels = mip_level_count(width, height);
 
@@ -156,12 +170,24 @@ impl Texture {
             view_formats: &[],
         });
 
+        // With `coverage`, the copies are shrunk premultiplied (see from_coverage_image) and each is put back
+        // straight as it's sent
         let mut level = image.to_rgba8();
+        if coverage {
+            premultiply(&mut level, true);
+        }
         for mip_level in 0..levels {
             let (level_width, level_height) = level.dimensions();
+            let straight = if coverage {
+                let mut straight = level.clone();
+                premultiply(&mut straight, false);
+                Some(straight)
+            } else {
+                None
+            };
             queue.write_texture(
                 wgpu::TexelCopyTextureInfo { texture: &texture, mip_level, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
-                &level,
+                straight.as_ref().unwrap_or(&level),
                 wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(4 * level_width), rows_per_image: Some(level_height) },
                 Extent3d { width: level_width, height: level_height, depth_or_array_layers: 1 },
             );
@@ -309,5 +335,22 @@ mod tests {
         assert_eq!(mip_level_count(1024, 1024), 11);
         assert_eq!(mip_level_count(1024, 16), 11, "the larger side decides");
         assert_eq!(mip_level_count(300, 200), 9, "300, 150, 75, 37, 18, 9, 4, 2, 1");
+    }
+}
+
+// Each texel's color times its alpha (`on`), or divided by it back (not `on`; a see-through texel's color is 0)
+fn premultiply(image: &mut image::RgbaImage, on: bool) {
+    for pixel in image.pixels_mut() {
+        let alpha = pixel[3] as u32;
+        for channel in 0..3 {
+            let value = pixel[channel] as u32;
+            pixel[channel] = if on {
+                ((value * alpha + 127) / 255) as u8
+            } else if alpha == 0 {
+                0
+            } else {
+                ((value * 255 + alpha / 2) / alpha).min(255) as u8
+            };
+        }
     }
 }

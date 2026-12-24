@@ -63,7 +63,7 @@ struct OrthographicScene {
 
 impl OrthographicScene {
     fn new(scene: &mut Scene, app: &mut App) -> Self {
-        app.environment.set_sky(Sky::Procedural { sun: true });
+        app.environment.set_sky(Sky::Procedural { sun: true, colors: SkyColors::default() });
 
         let mut nodes = vec![
             Node::new("ground")

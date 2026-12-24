@@ -11,11 +11,21 @@
 //! Every sound plays on its own, at the same time as the others. Its
 //! callbacks run on the main thread, with the whole `App`, the frame they're
 //! due (see `App::run`).
+//!
+//! A sound can also be made rather than read: `play_tone`, a generated tone
+//! changed as it plays with `set_tone` (see tone.rs).
+//!
+//! Every sound is heard at its own volume times the master volume
+//! (`set_master_volume`) - the player's one knob for the whole game.
 
+use rodio::cpal::traits::{DeviceTrait, HostTrait};
 use rodio::{OutputStream, OutputStreamHandle, Sink, Source};
+
+use std::sync::{Arc, Mutex};
 
 use crate::core::app::App;
 use crate::asset_manager::sounds::Clip;
+use super::tone::{SharedTone, Tone, ToneSource};
 
 /// Something to run when a sound gets to a point - given the whole app.
 pub type SoundCallback = Box<dyn FnOnce(&mut App)>;
@@ -28,8 +38,14 @@ pub struct SoundId(u64);
 struct Playing {
     id: SoundId,
     sink: Sink,
-    /// What it plays - kept to queue again for `Sound::looping`.
-    clip: Clip,
+    /// What it plays - kept to queue again for `Sound::looping`. None for a
+    /// tone (it never ends).
+    clip: Option<Clip>,
+    /// A tone's settings, which `set_tone` changes as it plays.
+    tone: Option<SharedTone>,
+    /// Its own volume, before the master volume - kept so a master change
+    /// can be put on it again.
+    volume: f32,
     /// `at`'s callbacks, soonest first - each run once.
     cues: Vec<(f32, SoundCallback)>,
     on_finish: Option<SoundCallback>,
@@ -41,39 +57,76 @@ pub struct Audio {
     output: Option<(OutputStream, OutputStreamHandle)>,
     playing: Vec<Playing>,
     next_id: u64,
+    /// What every sound's volume is multiplied by - 1 as they are, 0 silent.
+    master: f32,
 }
 
 impl Audio {
     pub fn new() -> Self {
         let output = match OutputStream::try_default() {
-            Ok(output) => Some(output),
+            Ok(output) => {
+                // Which device it went to - the system's default output when the game started, kept for the run
+                let device = rodio::cpal::default_host().default_output_device().and_then(|device| device.name().ok());
+                println!("Audio: playing on \"{}\"", device.as_deref().unwrap_or("the default output"));
+                Some(output)
+            }
             Err(error) => {
                 eprintln!("No audio device ({error}) - the game runs without sound");
                 None
             }
         };
-        Self { output, playing: Vec::new(), next_id: 1 }
+        Self { output, playing: Vec::new(), next_id: 1, master: 1.0 }
     }
 
     /// Starts `clip` - see `App::play_sound`, which finds it by path.
     pub fn play(&mut self, clip: Clip) -> Sound<'_> {
         let id = self.new_id();
-        let Some((_, handle)) = &self.output else { return Sound { id, playing: None } };
+        let Some((_, handle)) = &self.output else { return Sound { id, master: 1.0, playing: None } };
         let sink = match Sink::try_new(handle) {
             Ok(sink) => sink,
             Err(error) => {
                 eprintln!("A sound couldn't start: {error}");
-                return Sound { id, playing: None };
+                return Sound { id, master: 1.0, playing: None };
             }
         };
         sink.append(clip.clone());
-        self.playing.push(Playing { id, sink, clip, cues: Vec::new(), on_finish: None });
-        Sound { id, playing: self.playing.last_mut() }
+        sink.set_volume(self.master);
+        self.playing.push(Playing { id, sink, clip: Some(clip), tone: None, volume: 1.0, cues: Vec::new(), on_finish: None });
+        Sound { id, master: self.master, playing: self.playing.last_mut() }
+    }
+
+    /// Starts a generated tone (see tone.rs): it plays until it's stopped, and
+    /// `set_tone` changes it as it goes.
+    pub fn play_tone(&mut self, tone: Tone) -> Sound<'_> {
+        let id = self.new_id();
+        let Some((_, handle)) = &self.output else { return Sound { id, master: 1.0, playing: None } };
+        let sink = match Sink::try_new(handle) {
+            Ok(sink) => sink,
+            Err(error) => {
+                eprintln!("A tone couldn't start: {error}");
+                return Sound { id, master: 1.0, playing: None };
+            }
+        };
+        let shared: SharedTone = Arc::new(Mutex::new(tone));
+        sink.append(ToneSource::new(shared.clone()));
+        sink.set_volume(self.master);
+        self.playing.push(Playing { id, sink, clip: None, tone: Some(shared), volume: 1.0, cues: Vec::new(), on_finish: None });
+        Sound { id, master: self.master, playing: self.playing.last_mut() }
+    }
+
+    /// What the tone `sound` sounds like from now on - nothing for a sound
+    /// that isn't a tone, or has stopped.
+    pub fn set_tone(&mut self, sound: SoundId, tone: Tone) {
+        if let Some(shared) = self.find(sound).and_then(|playing| playing.tone.as_ref()) {
+            if let Ok(mut now) = shared.lock() {
+                *now = tone;
+            }
+        }
     }
 
     /// A sound that couldn't start - its settings do nothing.
     pub(crate) fn nothing(&mut self) -> Sound<'_> {
-        Sound { id: self.new_id(), playing: None }
+        Sound { id: self.new_id(), master: 1.0, playing: None }
     }
 
     /// Stops `sound` - its callbacks don't run (`on_finish` is for a sound
@@ -99,11 +152,32 @@ impl Audio {
         }
     }
 
-    /// 1 is the sound as it is, 0 silent.
+    /// 1 is the sound as it is, 0 silent - then times the master volume.
     pub fn set_volume(&mut self, sound: SoundId, volume: f32) {
+        let master = self.master;
         if let Some(playing) = self.find(sound) {
-            playing.sink.set_volume(volume.max(0.0));
+            playing.volume = volume.max(0.0);
+            playing.sink.set_volume(playing.volume * master);
         }
+    }
+
+    /// Every sound's volume is multiplied by this - 1 as they are, 0 silent.
+    /// The sounds playing now change too.
+    pub fn set_master_volume(&mut self, volume: f32) {
+        self.master = volume.max(0.0);
+        for playing in &mut self.playing {
+            playing.sink.set_volume(playing.volume * self.master);
+        }
+    }
+
+    pub fn master_volume(&self) -> f32 {
+        self.master
+    }
+
+    /// A sound's volume as heard - its own times the master. None once it's
+    /// stopped.
+    pub fn heard_volume(&self, sound: SoundId) -> Option<f32> {
+        self.playing.iter().find(|playing| playing.id == sound).map(|playing| playing.sink.volume())
     }
 
     /// Whether `sound` is still going - paused counts.
@@ -145,14 +219,18 @@ impl Audio {
 /// settings do nothing when it couldn't start (no file, no audio device).
 pub struct Sound<'a> {
     id: SoundId,
+    /// The master volume when it started, put on its own.
+    master: f32,
     playing: Option<&'a mut Playing>,
 }
 
 impl Sound<'_> {
-    /// 1 is the sound as it is, 0 silent.
-    pub fn volume(self, volume: f32) -> Self {
-        if let Some(playing) = &self.playing {
-            playing.sink.set_volume(volume.max(0.0));
+    /// 1 is the sound as it is, 0 silent - then times the master volume.
+    pub fn volume(mut self, volume: f32) -> Self {
+        let master = self.master;
+        if let Some(playing) = &mut self.playing {
+            playing.volume = volume.max(0.0);
+            playing.sink.set_volume(playing.volume * master);
         }
         self
     }
@@ -161,8 +239,10 @@ impl Sound<'_> {
     pub fn looping(self) -> Self {
         if let Some(playing) = &self.playing {
             // The first play is already queued: after it, the same sound
-            // without end.
-            playing.sink.append(playing.clip.clone().repeat_infinite());
+            // without end. A tone never ends anyway
+            if let Some(clip) = &playing.clip {
+                playing.sink.append(clip.clone().repeat_infinite());
+            }
         }
         self
     }
@@ -234,14 +314,16 @@ mod tests {
         Playing {
             id: SoundId(id),
             sink,
-            clip: clip(),
+            clip: Some(clip()),
+            tone: None,
+            volume: 1.0,
             cues: cues.iter().map(|time| (*time, Box::new(|_: &mut App| {}) as SoundCallback)).collect(),
             on_finish: on_finish.then(|| Box::new(|_: &mut App| {}) as SoundCallback),
         }
     }
 
     fn audio(playing: Vec<Playing>) -> Audio {
-        Audio { output: None, playing, next_id: 100 }
+        Audio { output: None, playing, next_id: 100, master: 1.0 }
     }
 
     #[test]
@@ -273,10 +355,30 @@ mod tests {
     fn cues_go_in_by_time_whatever_order_they_are_added_in() {
         let mut audio = audio(Vec::new());
         audio.playing.push(playing(7, true, &[], false));
-        let sound = Sound { id: SoundId(7), playing: audio.playing.last_mut() };
+        let sound = Sound { id: SoundId(7), master: 1.0, playing: audio.playing.last_mut() };
         sound.at(2.0, |_| {}).at(0.0, |_| {}).at(1.0, |_| {});
         let times: Vec<f32> = audio.playing[0].cues.iter().map(|(time, _)| *time).collect();
         assert_eq!(times, [0.0, 1.0, 2.0]);
+    }
+
+    #[test]
+    fn a_sound_is_heard_at_its_own_volume_times_the_master() {
+        let mut audio = audio(vec![playing(1, true, &[], false)]);
+        audio.set_volume(SoundId(1), 0.5);
+        audio.set_master_volume(0.4);
+        assert!((audio.heard_volume(SoundId(1)).unwrap() - 0.2).abs() < 1e-6);
+        audio.set_volume(SoundId(1), 1.0);
+        assert!((audio.heard_volume(SoundId(1)).unwrap() - 0.4).abs() < 1e-6, "its own change keeps the master");
+        audio.set_master_volume(1.0);
+        assert!((audio.heard_volume(SoundId(1)).unwrap() - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_tone_without_an_audio_device_does_nothing_and_breaks_nothing() {
+        let mut audio = audio(Vec::new());
+        let id = audio.play_tone(Tone::steady(1000.0)).looping().id();
+        audio.set_tone(id, Tone::silent());
+        assert!(!audio.is_playing(id));
     }
 
     #[test]

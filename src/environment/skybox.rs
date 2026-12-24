@@ -2,6 +2,7 @@ use nalgebra::Vector3;
 use wgpu::{util::DeviceExt, BindGroup, BindGroupLayout, BindGroupLayoutDescriptor, Buffer, Device, RenderPipeline, SurfaceConfiguration};
 
 use crate::core::texture::Texture;
+use crate::environment::sky::SkyColors;
 
 #[repr(C)]
 #[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
@@ -73,7 +74,7 @@ struct SkyUniform {
     sun_color: [f32; 4],
     // The haze band hugging the horizon line.
     haze_color: [f32; 4],
-    // What the sea turns at the horizon (water.wgsl's SEA_HORIZON_COLOR) -
+    // What the sea turns at the horizon (SkyColors::sea_horizon) -
     // any sky seen below the water's edge uses it, so it reads as sea.
     sea_horizon_color: [f32; 4],
 }
@@ -129,35 +130,28 @@ impl SkyboxRender {
         Self { texture: Some(texture), bind_group_layout, bind_group, render_pipeline, vertex_buffer, sky: None }
     }
 
-    /// Procedural clear-day sea sky - no cubemap. Group 1 is a small params
-    /// uniform (sun direction + palette, set once here) instead of a texture;
+    /// Procedural sea sky - no cubemap. Group 1 is a small params uniform
+    /// (sun direction + `colors`, set once here) instead of a texture;
     /// everything else (the camera-centred cube, the no-depth pipeline, the
-    /// `render` path) is identical to a real skybox. Tune the look below.
-    /// `sun`: whether its sun disc and glow are drawn - without, just the sky.
-    pub fn new_procedural(device: &Device, config: &SurfaceConfiguration, camera_bind_group_layout: &BindGroupLayout, sun: bool) -> Self {
+    /// `render` path) is identical to a real skybox. `sun`: whether its sun
+    /// disc and glow are drawn - without, just the sky.
+    pub fn new_procedural(device: &Device, config: &SurfaceConfiguration, camera_bind_group_layout: &BindGroupLayout, sun: bool, colors: &SkyColors) -> Self {
         let normalize3 = |v: [f32; 3]| {
             let inv = 1.0 / (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
             [v[0] * inv, v[1] * inv, v[2] * inv, 0.0]
         };
+        let rgba = |[r, g, b]: [f32; 3]| [r, g, b, 1.0];
         let sky_uniform = SkyUniform {
             // 40 degrees above the horizon - only the starting value: App::run
             // points it at the scene's sun `Light` every frame (see
             // `set_sun`).
             sun_direction: normalize3([0.4452, 0.6428, 0.6233]),
-            // Based on clear-day sea photos (assets/sprites/examples:
-            // sea2.jpg, water.png), in linear: a deep blue overhead
-            // brightening to a pale blue near the horizon, a pale blue-white
-            // haze band right on it, and an open-ocean blue sea that's darker
-            // than the sky just above - that contrast IS the horizon line.
-            // (sea2's own near-horizon water is shallow tropical turquoise -
-            // too green for open ocean, so the sea tone is bluer than it.)
-            zenith_color: [0.014, 0.147, 0.430, 1.0],
-            horizon_color: [0.342, 0.587, 0.711, 1.0],
+            zenith_color: rgba(colors.zenith),
+            horizon_color: rgba(colors.horizon),
             // Added on top of the sky (see sky.wgsl) - black draws no sun.
-            sun_color: if sun { [1.0, 0.95, 0.85, 1.0] } else { [0.0, 0.0, 0.0, 1.0] },
-            haze_color: [0.448, 0.604, 0.711, 1.0],
-            // Keep in sync with water.wgsl's SEA_HORIZON_COLOR.
-            sea_horizon_color: [0.147, 0.296, 0.477, 1.0],
+            sun_color: if sun { rgba(colors.sun) } else { [0.0, 0.0, 0.0, 1.0] },
+            haze_color: rgba(colors.haze),
+            sea_horizon_color: rgba(colors.sea_horizon),
         };
 
         let bind_group_layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor {

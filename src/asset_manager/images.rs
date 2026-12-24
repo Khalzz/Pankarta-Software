@@ -108,7 +108,7 @@ impl ImageCache {
 pub(crate) fn load_image_file(path: &str, device: &Device, queue: &Queue, layout: &BindGroupLayout) -> Result<Image, String> {
     let bytes = std::fs::read(asset_path(path)).map_err(|error| format!("failed to load image '{path}': {error}"))?;
     let decoded = image::load_from_memory(&bytes).map_err(|error| format!("failed to load image '{path}': {error}"))?;
-    let texture = Texture::from_image(&decoded, device, queue, Some(path)).map_err(|error| format!("failed to load image '{path}': {error}"))?;
+    let texture = Texture::from_coverage_image(&decoded, device, queue, Some(path)).map_err(|error| format!("failed to load image '{path}': {error}"))?;
     let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some(path),
         layout,

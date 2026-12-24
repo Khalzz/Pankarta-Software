@@ -636,8 +636,9 @@ fn fs_main(in: VertexOutput, @builtin(front_facing) front_facing: bool) -> @loca
     let result = lighting * object_color.xyz + emissive;
 
     // Long-distance atmospheric haze - same start/end as water.wgsl's fog,
-    // fading toward the sky's horizon haze (SkyboxRender::new_procedural's
-    // haze_color), since distant objects are seen against the sky.
+    // fading toward the clear-day sky's horizon haze (SkyColors::CLEAR_DAY's
+    // haze - it doesn't follow a sky with other colors), since distant
+    // objects are seen against the sky.
     let fog_start = 80000.0;
     let fog_end = 1400000.0;
     let fog_factor = smoothstep(fog_start, fog_end, in.view_depth);

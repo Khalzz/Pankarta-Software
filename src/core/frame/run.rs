@@ -47,6 +47,9 @@ impl App {
         // The image the steps draw into - the screen, or a named target's (a
         // fresh view, so it can be borrowed while `self` is in use).
         let mut target: Option<wgpu::TextureView> = None;
+        // A target with a size of its own (see Frame::add_sized_target): what
+        // screen-space sets drawn into it measure their pixels in.
+        let mut sized: Option<(u32, u32)> = None;
         let mut missing = Vec::new();
         let fullscreen_ready = self.prepare_world_3d(plan, encoder);
         // The scene blurred for the UI's frosted panels - once, before the
@@ -100,17 +103,21 @@ impl App {
                             self.clear_target(encoder, &view);
                         }
                         target = Some(view);
+                        sized = self.frame.sized.get(name).copied();
                     }
                     None => missing.push(format!("target \"{name}\" doesn't exist (see Frame::add_target)")),
                 },
-                FrameStep::EndTarget => target = None,
+                FrameStep::EndTarget => {
+                    target = None;
+                    sized = None;
+                }
                 FrameStep::Lines { set } => {
-                    if !self.draw_line_set(encoder, view, set) {
+                    if !self.draw_line_set(encoder, view, set, sized) {
                         missing.push(format!("line set \"{set}\" doesn't exist"));
                     }
                 }
                 FrameStep::Text { set } => {
-                    if !self.draw_text_set(encoder, view, set) {
+                    if !self.draw_text_set(encoder, view, set, sized) {
                         missing.push(format!("text set \"{set}\" doesn't exist"));
                     }
                 }

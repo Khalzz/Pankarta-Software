@@ -224,10 +224,10 @@ fn lerp_corners(from: [[f32; 4]; 4], to: [[f32; 4]; 4], t: f32) -> [[f32; 4]; 4]
 // while only the color lerped) is exactly what looked wrong for the sidebar
 // hover accent earlier, just for a background fill instead of a border.
 fn lerp_fill(from: &Fill, to: &Fill, t: f32) -> Fill {
-    match (from, to) {
-        (Fill::Solid(a), Fill::Solid(b)) => Fill::Solid(Color::from(lerp_rgba((*a).into(), (*b).into(), t))),
-        _ => Fill::Corners(lerp_corners(from.corner_colors(), to.corner_colors(), t)),
-    }
+    // Always as the four corner colors, which hold their channels as floats: a `Fill::Solid` holds whole 0-255
+    // steps, so each frame's small step was cut down to the step below and an approach upward stalled a few
+    // dozen levels short of its target - then jumped the rest of the way when it counted as stuck.
+    Fill::Corners(lerp_corners(from.corner_colors(), to.corner_colors(), t))
 }
 
 /// Every animatable `Style` field, resolved to a concrete value (no `Option`s left)
@@ -446,6 +446,13 @@ fn in_flow(node: &UiNode) -> bool {
     node.is_active && node.pending_position.is_none()
 }
 
+/// A box color's channels decoded from sRGB to linear light (alpha as it is) - see `LayerBatch::srgb`.
+fn decode_srgb(color: [f32; 4]) -> [f32; 4] {
+    let [r, g, b, a] = color;
+    let linear = crate::visuals::sdf_text::srgb_to_linear;
+    [linear(r), linear(g), linear(b), a]
+}
+
 impl UiNode {
     /// Fills in every field every constructor (`label`/`image`/`container`)
     /// needs identically, so they only have to state what's actually
@@ -616,6 +623,16 @@ impl UiNode {
         }
     }
 
+    /// Scrolls this scrollable container so its child `key` is at the top (as far as it can go: the content's
+    /// end stops it), at once, not eased - done at the next layout, when where each child is is known. For a
+    /// list that opens on the entry that matters. No-op on a container that isn't scrollable, or without that child.
+    pub fn scroll_to_child(&mut self, key: &str) {
+        if let UiNodeContent::Container(container) = &mut self.content {
+            container.scroll_to_child = Some(key.to_owned());
+        }
+        self.mark_layout();
+    }
+
     pub fn as_container_mut(&mut self) -> Option<&mut Container> {
         match &mut self.content {
             UiNodeContent::Container(container) => Some(container),
@@ -765,6 +782,7 @@ impl UiNode {
         for (_, child) in &mut container.children {
             child.measure_fit();
         }
+        let height_cap = container.max_height;
         let flow: Vec<(f32, f32)> = container.children.iter()
             .filter(|(_, c)| in_flow(c))
             .map(|(_, c)| (c.transform.width, c.transform.height))
@@ -782,7 +800,8 @@ impl UiNode {
             self.transform.width = natural_width + self.padding.left + self.padding.right;
         }
         if self.transform.fit.vertical {
-            self.transform.height = natural_height + self.padding.top + self.padding.bottom;
+            let height = natural_height + self.padding.top + self.padding.bottom;
+            self.transform.height = height_cap.map_or(height, |max| height.min(max));
         }
     }
 
@@ -928,7 +947,9 @@ impl UiNode {
         let from = previous.clone().or_else(|| self.enter.as_ref().map(|enter| enter.or(&style).resolve_concrete()));
         let current = match (from, self.transition_ms) {
             (Some(from), Some(ms)) if ms > 0.0 => {
-                let t = (delta_time / (ms / 1000.0)).min(1.0);
+                // A frame that took long (a menu's first blur, a load) moves it no further than a slow one would,
+                // instead of jumping most of the way at once
+                let t = (delta_time.min(1.0 / 30.0) / (ms / 1000.0)).min(1.0);
                 let next = from.lerp(&target, t);
                 // Close enough, or stuck (a color in whole steps that a small
                 // step rounds back to): it stops - an ease like this never
@@ -1021,6 +1042,42 @@ impl UiNode {
                     }
                 }
 
+                // Text that wraps (a label with a `Fit` height): its height from the lines its width makes of it - known
+                // before the container works its own height out from its children
+                {
+                    let content_w = (self.transform.width - self.padding.left - self.padding.right).max(0.0);
+                    let horizontal = matches!(direction, Orientation::Horizontal);
+                    let grows = |c: &UiNode| in_flow(c) && c.is_active && c.transform.grow.horizontal;
+                    let grow_count = if horizontal { container.children.iter().filter(|(_, c)| grows(c)).count() } else { 0 };
+                    let fixed: f32 = if horizontal { container.children.iter().filter(|(_, c)| in_flow(c) && c.is_active && !grows(c)).map(|(_, c)| c.transform.width).sum() } else { 0.0 };
+                    let grow_width = if grow_count > 0 { (content_w - fixed - gaps).max(0.0) / grow_count as f32 } else { 0.0 };
+                    for (_, child) in &mut container.children {
+                        if !child.is_active || !in_flow(child) {
+                            continue;
+                        }
+                        let width = match (child.transform.grow.horizontal, horizontal) {
+                            (true, true) => grow_width,
+                            (true, false) => content_w,
+                            _ => child.transform.width,
+                        };
+                        let child_grows = child.transform.grow.horizontal;
+                        let (padding, align) = (child.padding, child.align);
+                        let font_size = child.current_style.as_ref().map_or(DEFAULT_FONT_SIZE, |style| style.font_size);
+                        if let UiNodeContent::Text(label) = &mut child.content {
+                            if label.fit_height {
+                                // A label growing to its text in a container that's only as wide as its children (a button in a
+                                // `Fit` column) is as long as the text: that's where the container's width comes from
+                                label.wraps = !(auto_width && child_grows);
+                                let height = label.wrapped_height(fonts, (width - padding.left - padding.right).max(1.0), font_size, align) + padding.top + padding.bottom;
+                                if height != child.transform.height {
+                                    child.transform.height = height;
+                                    child.transform.apply_transformation();
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // An End/Center-anchored auto height is known before the
                 // children are placed, so they're placed in the final box. A
                 // Start one grows down from where they end up (below).
@@ -1030,6 +1087,7 @@ impl UiNode {
                         Orientation::Horizontal => container.children.iter().filter(|(_, c)| in_flow(c)).map(|(_, c)| c.transform.height).fold(0.0f32, f32::max),
                     };
                     let new_height = natural_height + self.padding.top + self.padding.bottom;
+                    let new_height = container.max_height.map_or(new_height, |max| new_height.min(max));
                     self.transform.height = new_height;
                     if self.transform.self_anchor.vertical == Anchor::End {
                         self.transform.rect.top = self.transform.rect.bottom - new_height;
@@ -1113,6 +1171,21 @@ impl UiNode {
                 // back (see `animate`).
                 container.max_scroll = if container.scrollable && matches!(direction, Orientation::Vertical) { (total_children_main - content_h).max(0.0) } else { 0.0 };
                 container.content_length = total_children_main;
+                // Asked to bring a child to the top (see `scroll_to_child`): now its place is known
+                if let (Some(key), Orientation::Vertical) = (container.scroll_to_child.take(), direction) {
+                    let mut at: f32 = 0.0;
+                    for (name, child) in &container.children {
+                        if !in_flow(child) {
+                            continue;
+                        }
+                        if *name == key {
+                            container.scroll_target = at.clamp(0.0, container.max_scroll);
+                            container.scroll_offset = container.scroll_target;
+                            break;
+                        }
+                        at += main_size(child) + container.gap;
+                    }
+                }
                 container.scroll_target = container.scroll_target.clamp(0.0, container.max_scroll);
                 let scroll_offset = container.scroll_offset;
 
@@ -1177,12 +1250,17 @@ impl UiNode {
 
                 // A Start-anchored auto height grows down to where the children
                 // ended up (Vertical), or to the tallest one (Horizontal).
+                // No taller than its max height, if it has one (where its children
+                // would end unscrolled, against it).
                 if auto_height && self.transform.self_anchor.vertical == Anchor::Start {
-                    self.transform.rect.bottom = match direction {
-                        Orientation::Vertical => end_extent + padding.bottom,
+                    let bottom = match direction {
+                        Orientation::Vertical => end_extent + scroll_offset + padding.bottom,
                         Orientation::Horizontal => content_top + cross_height + padding.bottom,
                     };
-                    self.transform.height = self.transform.rect.bottom - self.transform.rect.top;
+                    let height = bottom - self.transform.rect.top;
+                    let height = container.max_height.map_or(height, |max| height.min(max));
+                    self.transform.rect.bottom = self.transform.rect.top + height;
+                    self.transform.height = height;
                 }
             }
         }
@@ -1240,8 +1318,10 @@ impl UiNode {
             UiNodeContent::Image(image) => {
                 // Inside the padding, batched by image (see Ui::build_image_draws).
                 let inner_rect = Self::inner_rect(&self.transform, &self.padding);
-                let vertices = Self::compute_image_vertices(&inner_rect, size, current.alpha, image.quarter_turns);
-                batch.push_image(self.material.as_ref(), &image.path, vertices);
+                // Cut to its scrollable ancestor (see `clip`) here, as the image pass has no clip of its own
+                if let Some(vertices) = Self::compute_image_vertices(&inner_rect, self.clip.as_ref(), size, current.alpha, image.quarter_turns) {
+                    batch.push_image(self.material.as_ref(), &image.path, image.behind, vertices);
+                }
             }
             UiNodeContent::Container(container) => {
                 batch.use_material(self.material.as_ref());
@@ -1449,11 +1529,21 @@ impl UiNode {
 
     // ── Vertex/Index helpers ──
 
-    fn compute_image_vertices(rect: &Rect, screen_size: &Size, alpha: f32, quarter_turns: u8) -> [ImageVertex; 4] {
-        let top = 1.0 - (rect.top / (screen_size.height as f32 / 2.0));
-        let left = (rect.left / (screen_size.width as f32 / 2.0)) - 1.0;
-        let bottom = 1.0 - (rect.bottom / (screen_size.height as f32 / 2.0));
-        let right = (rect.right / (screen_size.width as f32 / 2.0)) - 1.0;
+    /// The image's quad over `rect`, cut down to `clip` (the part of the
+    /// texture each cut corner shows found the same way) - None when nothing of
+    /// it is left inside.
+    fn compute_image_vertices(rect: &Rect, clip: Option<&Rect>, screen_size: &Size, alpha: f32, quarter_turns: u8) -> Option<[ImageVertex; 4]> {
+        let cut = match clip {
+            Some(clip) => Rect { top: rect.top.max(clip.top), left: rect.left.max(clip.left), bottom: rect.bottom.min(clip.bottom), right: rect.right.min(clip.right) },
+            None => Rect { top: rect.top, left: rect.left, bottom: rect.bottom, right: rect.right },
+        };
+        if cut.right <= cut.left || cut.bottom <= cut.top {
+            return None;
+        }
+        let top = 1.0 - (cut.top / (screen_size.height as f32 / 2.0));
+        let left = (cut.left / (screen_size.width as f32 / 2.0)) - 1.0;
+        let bottom = 1.0 - (cut.bottom / (screen_size.height as f32 / 2.0));
+        let right = (cut.right / (screen_size.width as f32 / 2.0)) - 1.0;
 
         // Texture corners in the same TL, BL, BR, TR order as the quad's own
         // corners below. Rotating the image one quarter turn clockwise means
@@ -1461,13 +1551,25 @@ impl UiNode {
         // (screen TL shows texture BL, ...), hence the offset index.
         const CORNER_UVS: [[f32; 2]; 4] = [[0.0, 0.0], [0.0, 1.0], [1.0, 1.0], [1.0, 0.0]];
         let uv = |corner: usize| CORNER_UVS[(corner + quarter_turns as usize) % 4];
+        // A point of the cut quad: how far across and down the whole image it is, blended from the four corners
+        let (width, height) = ((rect.right - rect.left).max(f32::EPSILON), (rect.bottom - rect.top).max(f32::EPSILON));
+        let at = |x: f32, y: f32| {
+            let (fx, fy) = ((x - rect.left) / width, (y - rect.top) / height);
+            let weights = [(1.0 - fx) * (1.0 - fy), (1.0 - fx) * fy, fx * fy, fx * (1.0 - fy)];
+            let mut blended = [0.0; 2];
+            for (corner, weight) in weights.iter().enumerate() {
+                blended[0] += uv(corner)[0] * weight;
+                blended[1] += uv(corner)[1] * weight;
+            }
+            blended
+        };
 
-        [
-            ImageVertex { position: vector![left, top, 0.0].into(), uv: uv(0), alpha },
-            ImageVertex { position: vector![left, bottom, 0.0].into(), uv: uv(1), alpha },
-            ImageVertex { position: vector![right, bottom, 0.0].into(), uv: uv(2), alpha },
-            ImageVertex { position: vector![right, top, 0.0].into(), uv: uv(3), alpha },
-        ]
+        Some([
+            ImageVertex { position: vector![left, top, 0.0].into(), uv: at(cut.left, cut.top), alpha },
+            ImageVertex { position: vector![left, bottom, 0.0].into(), uv: at(cut.left, cut.bottom), alpha },
+            ImageVertex { position: vector![right, bottom, 0.0].into(), uv: at(cut.right, cut.bottom), alpha },
+            ImageVertex { position: vector![right, top, 0.0].into(), uv: at(cut.right, cut.top), alpha },
+        ])
     }
 
     /// Builds a node's own background/border quad - a single independent
@@ -1554,6 +1656,8 @@ impl UiNode {
         let background_blur = visibility.background_blur * dpi_scale;
         let quad = |batch: &mut LayerBatch, left: f32, top: f32, right: f32, bottom: f32, bg: [[f32; 4]; 4], bd: [[f32; 4]; 4]| {
             let base = batch.vertices.len() as u16;
+            // What the shader writes, for the screen to encode (see LayerBatch::srgb)
+            let (bg, bd) = if batch.srgb { (bg.map(decode_srgb), bd.map(decode_srgb)) } else { (bg, bd) };
             batch.vertices.extend_from_slice(&[
                 VertexUi { position: vector![ndc_x(left), ndc_y(top), 0.0].into(), color: bg[0], rect, border_color: bd[0], corner_radius, border_width, background_blur, border_edges, clip_rect: clip },
                 VertexUi { position: vector![ndc_x(left), ndc_y(bottom), 0.0].into(), color: bg[1], rect, border_color: bd[1], corner_radius, border_width, background_blur, border_edges, clip_rect: clip },
@@ -1656,6 +1760,18 @@ impl UiNode {
         Self::base(transform, Style::default(), content)
     }
 
+    /// Draws this image under the UI's boxes. A pass draws all of its boxes, then all of its images, then its
+    /// text - so an image is always over every box, a fade or a panel meant to cover it included. A background
+    /// picture calls this, and the boxes laid over it (a gradient, a veil) then show. Boxes under it stop
+    /// showing, too: it hides what's behind it (in the page, or another layer) but for the world. No-op on
+    /// other node types.
+    pub fn behind_boxes(mut self) -> Self {
+        if let UiNodeContent::Image(image) = &mut self.content {
+            image.behind = true;
+        }
+        self
+    }
+
     /// Draws this image node's texture rotated clockwise by `quarter_turns`
     /// quarter turns (see `ImageNode::quarter_turns`). No-op on other node
     /// types.
@@ -1726,6 +1842,16 @@ impl UiNode {
             // constructor already measured/set instead.
             let is_container = matches!(self.content, UiNodeContent::Container(_));
             let width = if !is_container && matches!(width, SizeValue::Fit) { SizeValue::Pixels(self.transform.width) } else { width };
+            // A label's `Fit` height wraps its text at its width and grows with its lines (see `Label::fit_height`)
+            // - only with a width to wrap at: a `Fit` one is as long as the text, on one line
+            if let (UiNodeContent::Text(label), SizeValue::Fit, false) = (&mut self.content, height, matches!(width, SizeValue::Fit)) {
+                if !label.fit_height {
+                    label.fit_height = true;
+                    // Inside its padding: the text's own height, centred in the box inside the padding (see
+                    // `Label::vertical_positioning_in_rect`) - the padding's added back as it's laid out
+                    label.single_height = (self.transform.height - self.padding.top - self.padding.bottom).max(0.0);
+                }
+            }
             let height = if !is_container && matches!(height, SizeValue::Fit) { SizeValue::Pixels(self.transform.height) } else { height };
             self.transform.resolve_size(width, height, parent_width, parent_height);
         }
@@ -1817,6 +1943,19 @@ impl UiNode {
         }
     }
 
+    /// Mutates this node's hover style in place - the runtime counterpart of `.on_hover(...)`, as
+    /// `update_style` is of the resting style. Starts the closure from the hover style it has now (an empty
+    /// one if it has none), so it changes just what it sets: a selected row can keep its hover from
+    /// overriding its selected look, and give it back when it's not selected any more.
+    pub fn update_hover_style(&mut self, build: impl FnOnce(Style) -> Style) {
+        let before = self.hover.clone();
+        let hover = build(self.hover.take().unwrap_or_default());
+        if before.as_ref() != Some(&hover) {
+            self.mark_look();
+        }
+        self.hover = Some(hover);
+    }
+
     /// Smooths style changes (hover in/out, or a runtime change like `set_alpha`)
     /// over `ms` milliseconds instead of snapping instantly - like Tailwind's
     /// `transition` utility. Approximate rather than a strict linear/eased duration:
@@ -1890,6 +2029,21 @@ impl UiNode {
     /// it isn't one.
     pub fn input_value(&self) -> Option<&str> {
         self.text_input.as_ref().map(|input| input.value.as_str())
+    }
+
+    /// Puts `value` in this text input, the caret at its end and nothing
+    /// selected (shown from its next input pass) - no-op if it isn't one.
+    pub fn set_input_value(&mut self, value: &str) {
+        if let Some(input) = self.text_input.as_deref_mut() {
+            input.set_value(value);
+            self.mark_look();
+        }
+    }
+
+    /// Whether this text input has focus (is being typed into) - false if it
+    /// isn't one.
+    pub fn is_input_focused(&self) -> bool {
+        self.text_input.as_ref().is_some_and(|input| input.focused)
     }
 
     /// Makes this node a toggle - see `widgets::toggle`, which builds the
@@ -2110,6 +2264,37 @@ impl UiNode {
             container.scrollable = scrollable;
         }
         self
+    }
+
+    /// The tallest this container grows to with a `Fit` height, in UI units -
+    /// past it, a scrollable one (see `set_scrollable`) scrolls through the
+    /// rest, so a card is as tall as what's in it up to where it'd run off
+    /// the screen. No-op if this node isn't a container.
+    pub fn set_max_height(mut self, max: f32) -> Self {
+        if let UiNodeContent::Container(container) = &mut self.content {
+            container.max_height = Some(max);
+        }
+        self
+    }
+
+    /// How far this scrollable container is scrolled, in UI units (0.0 for
+    /// one that isn't) - to put it back where it was in a rebuilt tree (see
+    /// `set_scroll_offset`).
+    pub fn scroll_offset(&self) -> f32 {
+        match &self.content {
+            UiNodeContent::Container(container) => container.scroll_target,
+            _ => 0.0,
+        }
+    }
+
+    /// Scrolls this scrollable container to `offset` at once, kept within
+    /// what it can scroll at its next layout. No-op if this node isn't a
+    /// container.
+    pub fn set_scroll_offset(&mut self, offset: f32) {
+        if let UiNodeContent::Container(container) = &mut self.content {
+            container.scroll_offset = offset.max(0.0);
+            container.scroll_target = offset.max(0.0);
+        }
     }
 
     /// How this scrollable container's scrollbar looks (see `Scrollbar`).

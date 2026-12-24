@@ -12,7 +12,7 @@ use pankarta_software::common::color::Color;
 struct S;
 impl S {
     fn new(scene: &mut Scene, app: &mut App) -> Self {
-        app.environment.set_sky(Sky::Procedural { sun: true });
+        app.environment.set_sky(Sky::Procedural { sun: true, colors: SkyColors::default() });
         let blur: f32 = std::env::var("BLUR").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0);
         app.environment.set_shadows(Shadows { resolution: 4096, softness: 2.0, blur, distance: 40.0, cascades: 4, near: 0.5, ..app.environment.shadows() });
         let sides: u32 = std::env::var("SIDES").ok().and_then(|v| v.parse().ok()).unwrap_or(8);

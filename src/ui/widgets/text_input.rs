@@ -338,6 +338,18 @@ impl TextInputState {
         true
     }
 
+    /// `value` in place of what's there, the caret at its end, nothing
+    /// selected (see `UiNode::set_input_value`).
+    pub(crate) fn set_value(&mut self, value: &str) {
+        self.value = match self.max_length {
+            Some(max) => value.chars().take(max).collect(),
+            None => value.to_owned(),
+        };
+        self.caret = self.value.chars().count();
+        self.anchor = None;
+        self.blink = 0.0;
+    }
+
     /// The selected characters' range (start, end), if any are.
     fn selection(&self) -> Option<(usize, usize)> {
         let anchor = self.anchor?;

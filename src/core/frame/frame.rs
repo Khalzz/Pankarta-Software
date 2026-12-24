@@ -36,6 +36,9 @@ pub struct Frame {
   pub light: LightSlot,
   /// The game's own images to draw into - see `add_target`.
   pub(crate) targets: HashMap<String, Texture>,
+  /// The targets of a size of their own (see `add_sized_target`), by name -
+  /// kept at it when the window's resized.
+  pub(crate) sized: HashMap<String, (u32, u32)>,
   /// Where each material in use is drawn this frame (worked out at the start
   /// of the frame plan).
   pub material_placements: HashMap<String, Placement>,
@@ -72,6 +75,7 @@ impl Frame {
       camera,
       light,
       targets: HashMap::new(),
+      sized: HashMap::new(),
       material_placements: HashMap::new(),
       overlay_materials: HashMap::new(),
       placed: None,
@@ -91,7 +95,7 @@ impl Frame {
     self.depth.resize(&self.device, &self.screen);
     self.depth_texture = Texture::create_depth_texture(&self.device, &self.screen, "depth_texture");
     self.blur.resize(&self.device, &self.screen);
-    for (name, target) in self.targets.iter_mut() {
+    for (name, target) in self.targets.iter_mut().filter(|(name, _)| !self.sized.contains_key(*name)) {
       *target = offscreen_texture(&self.device, width.max(1), height.max(1), self.screen.format, name);
     }
     self.images_changed = true;
@@ -137,6 +141,35 @@ impl Frame {
     let target = offscreen_texture(&self.device, self.screen.width.max(1), self.screen.height.max(1), self.screen.format, name);
     self.targets.insert(name.to_owned(), target);
     self.images_changed = true;
+  }
+
+  /// `add_target`, at `width` x `height` pixels instead of the screen's
+  /// size, kept at it when the window's resized - a picture for a screen in
+  /// the world (see App::add_display_target), the same sharpness however big
+  /// the window. A target of that name already there is left as it is.
+  pub fn add_sized_target(&mut self, name: &str, width: u32, height: u32) {
+    if BUILTIN_SCREEN_INPUTS.contains(&name) {
+      eprintln!("add_sized_target: \"{name}\" is one of the engine's own images ({}) - pick another name", BUILTIN_SCREEN_INPUTS.join(", "));
+      return;
+    }
+    if self.targets.contains_key(name) {
+      return;
+    }
+    let target = offscreen_texture(&self.device, width.max(1), height.max(1), self.screen.format, name);
+    self.targets.insert(name.to_owned(), target);
+    self.sized.insert(name.to_owned(), (width.max(1), height.max(1)));
+    self.images_changed = true;
+  }
+
+  /// The image of the target `name`, if there is one.
+  pub(crate) fn target(&self, name: &str) -> Option<&Texture> {
+    self.targets.get(name)
+  }
+
+  /// How big the target `name` is in pixels (the screen's size, unless it
+  /// was added with one of its own).
+  pub fn target_size(&self, name: &str) -> Option<(u32, u32)> {
+    self.targets.contains_key(name).then(|| self.sized.get(name).copied().unwrap_or((self.screen.width.max(1), self.screen.height.max(1))))
   }
 
   /// Whether the game added a target `name` (see `add_target`).

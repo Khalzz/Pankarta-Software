@@ -26,7 +26,9 @@ pub(crate) struct LayerBatch {
     /// Every material it draws with, with its key (see `material_key`).
     pub(crate) materials: Vec<(String, Material)>,
     /// Its image quads: material, image path, the quads.
-    pub(crate) image_quads: Vec<(u16, String, Vec<ImageVertex>)>,
+    /// Its image quads: material, image path, whether it's drawn behind the boxes (see `UiNode::behind_boxes`),
+    /// the quads.
+    pub(crate) image_quads: Vec<(u16, String, bool, Vec<ImageVertex>)>,
     pub(crate) uses_blur: bool,
     /// Which painting this is - a new number each time it's painted, so the
     /// UI can tell whether what's on the GPU is still every layer's latest.
@@ -35,6 +37,11 @@ pub(crate) struct LayerBatch {
     /// What it was painted for: the layout size, the scale to real pixels
     /// and the debug outlines - any of them different, it's painted again.
     pub(crate) painted_for: Option<(Size, u32, bool)>,
+    /// Painted for an sRGB screen (see `UiFrame::srgb`): the boxes' colors are decoded to linear as they go into
+    /// the vertices, because the screen encodes what the shader writes - without it a dark fill comes out much
+    /// lighter than its color says (0F1A24 drew as 495A69). Text is already right; so are the engine's other
+    /// colors (sky, gizmos, lines, materials), which each do this same decode.
+    pub(crate) srgb: bool,
 }
 
 /// The key a material's shader instance is kept under - its shader, or (with
@@ -83,11 +90,11 @@ impl LayerBatch {
     }
 
     /// Adds an image quad, drawn with `material`.
-    pub(crate) fn push_image(&mut self, material: Option<&Material>, path: &str, quad: [ImageVertex; 4]) {
+    pub(crate) fn push_image(&mut self, material: Option<&Material>, path: &str, behind: bool, quad: [ImageVertex; 4]) {
         let id = self.material_id(material);
-        match self.image_quads.iter_mut().find(|(known, known_path, _)| *known == id && known_path == path) {
-            Some((_, _, quads)) => quads.extend_from_slice(&quad),
-            None => self.image_quads.push((id, path.to_owned(), quad.to_vec())),
+        match self.image_quads.iter_mut().find(|(known, known_path, known_behind, _)| *known == id && known_path == path && *known_behind == behind) {
+            Some((_, _, _, quads)) => quads.extend_from_slice(&quad),
+            None => self.image_quads.push((id, path.to_owned(), behind, quad.to_vec())),
         }
     }
 }
@@ -111,7 +118,7 @@ pub struct UiRendering {
     // Image quads, by material (its place in `materials`) and image path -
     // every node drawing the same image with the same material shares one
     // draw call (see Ui::build_image_draws).
-    pub image_quads: HashMap<(u16, String), Vec<ImageVertex>>,
+    pub image_quads: HashMap<(u16, String, bool), Vec<ImageVertex>>,
     /// Where each material's quads start in `indices`, and the material (its
     /// place in `materials`) - a run lasts until the next one (or the end).
     /// Drawn one draw call per run.
@@ -181,8 +188,8 @@ impl UiRendering {
                 ids.push(id as u16);
             }
             self.runs.extend(batch.runs.iter().map(|(at, id)| (start + at, ids[*id as usize])));
-            for (id, path, quads) in &batch.image_quads {
-                self.image_quads.entry((ids[*id as usize], path.clone())).or_default().extend_from_slice(quads);
+            for (id, path, behind, quads) in &batch.image_quads {
+                self.image_quads.entry((ids[*id as usize], path.clone(), *behind)).or_default().extend_from_slice(quads);
             }
             self.uses_blur |= batch.uses_blur;
         }

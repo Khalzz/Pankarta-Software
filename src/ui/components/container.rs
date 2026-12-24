@@ -54,8 +54,13 @@ pub struct Container {
     // orientation - from its last layout (see UiNode::layout).
     pub(crate) max_scroll: f32,
     pub(crate) content_length: f32,
+    // A child it's to scroll to at its next layout (see `UiNode::scroll_to_child`).
+    pub(crate) scroll_to_child: Option<String>,
     // How the scrollbar a scrollable container draws looks.
     pub(crate) scrollbar: Scrollbar,
+    // The tallest a Fit-height container grows to, in UI units (see
+    // UiNode::set_max_height) - past it, a scrollable one scrolls.
+    pub(crate) max_height: Option<f32>,
     // Its children were replaced since the UI last looked (see
     // `UiNode::take_changes`).
     changed: bool,
@@ -63,7 +68,7 @@ pub struct Container {
 
 impl Container {
     pub fn new(gap: f32, children: Vec<(String, UiNode)>) -> Self {
-        Self { gap, children, scrollable: false, clip_children: false, scroll_offset: 0.0, scroll_target: 0.0, max_scroll: 0.0, content_length: 0.0, scrollbar: Scrollbar::default(), changed: true }
+        Self { gap, children, scrollable: false, clip_children: false, scroll_offset: 0.0, scroll_target: 0.0, max_scroll: 0.0, content_length: 0.0, scroll_to_child: None, scrollbar: Scrollbar::default(), max_height: None, changed: true }
     }
 
     /// Its children, in the order they're laid out, with their ids.

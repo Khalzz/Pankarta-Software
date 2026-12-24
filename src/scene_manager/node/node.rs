@@ -270,6 +270,23 @@ impl Node {
         self.behaviors.iter_mut().find_map(|behavior| behavior.as_any_mut().downcast_mut::<B>())
     }
 
+    /// Takes every attached behavior off - what's left only shows: a
+    /// prefab's look without what makes it act (a replay's puppet). Before
+    /// it's spawned, so no `on_spawn` runs either.
+    pub fn clear_behaviors(&mut self) {
+        self.behaviors.clear();
+    }
+
+    /// Runs `f` on this node and on every child given with `with_child`
+    /// (theirs too, all the way down) - before it's spawned: once it's in
+    /// the scene its children are nodes of their own.
+    pub fn for_each_in_tree(&mut self, f: &mut dyn FnMut(&mut Node)) {
+        f(self);
+        for child in &mut self.children {
+            child.for_each_in_tree(f);
+        }
+    }
+
     /// Runs `on_spawn` on every attached behavior. Called once by
     /// `SceneNodes::spawn`, right after the node is actually in the scene -
     /// not part of construction, since a behavior's `on_spawn` may want to see

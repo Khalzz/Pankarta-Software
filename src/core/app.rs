@@ -111,6 +111,8 @@ pub struct App {
     pub gizmos: Gizmos,
     pub origin: WorldOrigin,
     pub should_quit: bool,
+    /// The pictures asked for - see `App::capture`.
+    pub(crate) captures: crate::core::frame::capture::Captures,
     event_pump: Option<EventPump>,
 }
 
@@ -175,6 +177,7 @@ impl App {
             gizmos,
             origin: WorldOrigin::new(),
             should_quit: false,
+            captures: Default::default(),
             event_pump: Some(event_pump),
         })
     }
@@ -226,7 +229,7 @@ impl App {
     /// Feeds every node's `Emitter` (at wherever the node is being
     /// drawn this frame) to the particle renderer - see ParticleRenderer::
     /// update. Once per frame, after the camera has moved.
-    fn update_particles(&mut self) {
+    pub(crate) fn update_particles(&mut self) {
         let Some(cameras) = self.scene_manager.cameras() else { return };
         if !cameras.has_active_camera() {
             return;
@@ -409,6 +412,7 @@ impl App {
 
             if !app_state.is_running || self.should_quit {
                 self.physics.stop();
+                self.captures.finish();
                 break
             }
 
@@ -522,6 +526,7 @@ impl App {
             self.run_debug_ui();
 
             let rendered = self.render();
+            self.run_captures();
             // This frame's gizmos are drawn (or the frame couldn't be) - the
             // ones without time left come down.
             self.gizmos.end_frame(self.time.delta_time);
@@ -658,7 +663,7 @@ impl App {
 
     /// This frame's instance data into the models' buffers, ahead of
     /// everything that reads it.
-    fn upload_instances(&mut self, encoder: &mut wgpu::CommandEncoder) {
+    pub(crate) fn upload_instances(&mut self, encoder: &mut wgpu::CommandEncoder) {
         let world3d = &mut self.world3d;
         for (buffer, raws) in world3d.instance_uploads.drain(..) {
             let bytes: &[u8] = bytemuck::cast_slice(&raws);
@@ -676,7 +681,7 @@ impl App {
     /// shadow pass draws (ModelDataInstance::shadow_runs; see
     /// environment::shadows for why the still ones are kept
     /// apart).
-    fn write_instance_buffers(&mut self, camera_position: Vector3<f32>) {
+    pub(crate) fn write_instance_buffers(&mut self, camera_position: Vector3<f32>) {
         // One instance: its material, what it is to the shadows (0 a still
         // caster, 1 a moving one, 2 none), how it's drawn, where it is
         // (the scene's local space) and its biggest scale.

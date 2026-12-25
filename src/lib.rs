@@ -12,12 +12,14 @@ pub mod core {
     pub mod frame {
         pub mod blur;
         pub mod camera;
+        pub mod capture;
         pub mod depth;
         pub mod frame;
         pub mod light;
         pub mod plan;
         pub(crate) mod run;
 
+        pub use capture::{Capture, CaptureResult};
         pub use frame::Frame;
         pub use plan::{CustomStep, FramePlan, FrameStep};
     }

@@ -15,7 +15,7 @@ time, logging and profiling. Without these nothing starts or draws a frame.
 | `app.rs` | `App`: creating everything, the loop, and the order each frame runs in. |
 | `window/` | The window, its mode, the display and the mouse cursor. |
 | `gpu.rs`, `graphics_backend.rs` | `Gpu` (`app.gpu`: the device, queue, surface and its settings, vsync, `backend()`), GPU helpers (`grow_buffer`, pipelines), and which graphics API is used. |
-| `frame/` | `app.frame`: the frame plan (`plan.rs`, what a frame draws, in order), the images its steps draw into and read (the depth buffer, `depth.rs`'s depth copy and view, `blur.rs`'s world image and blur, the game's own targets from `add_target`), the camera and light slots (`camera.rs`, `light.rs`), the GPU timer and the frame log (`app.frame.stats()`). `run.rs` runs the plan's steps, calling each system's own drawing for its step. |
+| `frame/` | `app.frame`: the frame plan (`plan.rs`, what a frame draws, in order), the images its steps draw into and read (the depth buffer, `depth.rs`'s depth copy and view, `blur.rs`'s world image and blur, the game's own targets from `add_target`), the camera and light slots (`camera.rs`, `light.rs`), the GPU timer and the frame log (`app.frame.stats()`). `capture.rs` draws a frame at any size into a PNG (`app.capture`). `run.rs` runs the plan's steps, calling each system's own drawing for its step. |
 | `shader_library.rs` | `app.shaders`: every shader and material, compiled and kept by key. `app.frame` hands it the images shaders read when they're rebuilt. |
 | `texture.rs` | `Texture`, the GPU image type every system uses. |
 | `timing.rs` | `app.time`. |

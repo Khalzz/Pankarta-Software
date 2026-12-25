@@ -67,7 +67,8 @@ impl Gpu {
             // Timestamps where there are, for the engine log's GPU times
             // (see tooling::gpu_timer).
             required_features: adapter.features() & (wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS),
-            required_limits: Limits::default(),
+            // Images as big as this GPU draws, for captures (see frame::capture).
+            required_limits: Limits { max_texture_dimension_2d: adapter.limits().max_texture_dimension_2d, ..Limits::default() },
             memory_hints: wgpu::MemoryHints::Performance,
             trace: wgpu::Trace::Off,
         },

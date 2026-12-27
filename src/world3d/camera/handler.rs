@@ -266,6 +266,12 @@ impl SceneCameras {
         self.cameras.get(&self.active).expect("active camera must always exist")
     }
 
+    /// The active camera's lens, to change for one picture (see
+    /// core::frame::capture) - `place` sets it again every frame.
+    pub(crate) fn active_projection_mut(&mut self) -> Option<&mut Projection> {
+        self.cameras.get_mut(&self.active).map(|instance| &mut instance.projection)
+    }
+
     /// Camera node `name`'s camera - read-only (see `CameraInstance`).
     pub fn get(&self, name: &str) -> Option<&CameraInstance> {
         self.cameras.get(name)

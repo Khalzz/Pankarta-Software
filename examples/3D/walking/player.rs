@@ -214,6 +214,10 @@ impl Behavior for Player {
         let forward = heading * -Vector3::z();
         let right = heading * Vector3::x();
 
+        // The ground underfoot, for holding still on a slope (below).
+        let gravity = app.physics.gravity();
+        let ground_normal = if grounded { ground_normal(&app.physics, &node.id) } else { None };
+
         if let Some(body) = app.physics.body_mut(&node.id) {
             body.reset_forces(false);
 
@@ -243,14 +247,16 @@ impl Behavior for Player {
             }
 
             let falling = velocity.y < 0.0;
-            body.set_gravity_scale(
-                if falling {
-                    self.movement.fall_gravity
-                } else {
-                    1.0
-                },
-                true,
-            );
+            let gravity_scale = if falling { self.movement.fall_gravity } else { 1.0 };
+            body.set_gravity_scale(gravity_scale, true);
+
+            // With no friction, the part of gravity that runs along a slope
+            // would slide it downhill: pushed back by just that much.
+            if let Some(normal) = ground_normal {
+                let pull = gravity * gravity_scale;
+                let downhill = pull - normal * pull.dot(&normal);
+                body.add_force(-downhill * body.mass(), true);
+            }
 
             body.set_linvel(velocity, true); // true wakes the body if it was asleep
         }
@@ -281,6 +287,14 @@ fn room_to_stand(physics: &PhysicsWorld, id: &str) -> bool {
     [Vector3::zeros(), Vector3::x() * edge, -Vector3::x() * edge, Vector3::z() * edge, -Vector3::z() * edge]
         .iter()
         .all(|offset| physics.cast_ray(center + offset, Vector3::y(), PLAYER_HALF_HEIGHT + GROUND_MARGIN, Some(id)).is_none())
+}
+
+/// The way the ground faces under node `id`'s middle.
+fn ground_normal(physics: &PhysicsWorld, id: &str) -> Option<Vector3<f32>> {
+    let center = *physics.body(id)?.translation();
+    // Farther than `on_ground` looks: on a slope the ground under the middle
+    // is a little below where the rounded bottom touches it.
+    physics.cast_ray(center, -Vector3::y(), PLAYER_HALF_HEIGHT + 4.0 * GROUND_MARGIN, Some(id)).map(|hit| hit.normal)
 }
 
 pub fn on_ground(physics: &PhysicsWorld, id: &str) -> bool {

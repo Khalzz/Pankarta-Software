@@ -82,6 +82,10 @@ name = "water"
 path = "examples/3D/water/water.rs"
 
 [[example]]
+name = "grass"
+path = "examples/3D/grass/grass.rs"
+
+[[example]]
 name = "free_camera"
 path = "examples/3D/free_camera.rs"
 

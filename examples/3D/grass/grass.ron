@@ -1,0 +1,15 @@
+// grass.wgsl's settings - see engine::core::shader_library.
+(
+    // Too many thin blades to be worth drawing into the shadow maps; they
+    // still get the shadows of everything else.
+    casts_shadows: false,
+    // Colors are linear.
+    params: {
+        "root": (0.075, 0.200, 0.016, 1.0),
+        "tip": (0.400, 0.600, 0.060, 1.0),
+        "haze": (0.340, 0.560, 0.640, 1.0),
+        "wind_direction": (1.0, 0.4),
+        "wind_strength": 0.32,
+        "wind_speed": 5.0,
+    },
+)
